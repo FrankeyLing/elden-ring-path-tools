@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "elden-ring-path-tools"
-version = "1.0.0a14"
+version = "1.0.0a15"
 description = "Assemble and maintain verified local route generations"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-dependencies = ["elden-ring-path-runtime==1.0.0a5"]
+dependencies = ["elden-ring-path-runtime==1.0.0a6"]
 
 [tool.setuptools]
 packages = ["data_maintenance", "events", "evidence", "scripts", "scripts.diagnostics"]
