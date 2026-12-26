@@ -6,7 +6,7 @@ from scripts.player_projection import player_registries, player_starts, player_t
 class Projection(unittest.TestCase):
     def setUp(self):
         self.site = {"siteId": "pool", "access": {"routeId": "path", "origin": "paper", "level": "walk"}}
-        self.catalog = {"evidence": {"geometry": "review"}, "sources": [
+        self.catalog = {"items": [{"id": "key"}], "evidence": {"geometry": "review"}, "sources": [
             {"sourceId": "box", "items": ["star"], "sites": [self.site]},
         ]}
         self.registers = {
@@ -16,7 +16,8 @@ class Projection(unittest.TestCase):
                 "sites": {"pool": {"panel": "paper", "secret": True}}, "sameAction": {},
             },
             "player-trails": {"items": {}},
-            "walk-index": {"notices": {"path": "One-way drop", "retired": "Inactive"}},
+            "walk-index": {"mounted": [], "doorKeys": {}, "passages": {}, "harvests": {},
+                           "notices": {"path": "One-way drop", "retired": "Inactive"}},
             "grace-walks": {
                 "routes": {"grace-00000000000001": ["paper", "pool"]},
                 "pairs": {"paper": {"pool": "grace-00000000000001"}},
@@ -49,6 +50,22 @@ class Projection(unittest.TestCase):
         guide = player_registries(self.registers, self.catalog, {"guides": {}})["player-guide"]
         self.assertEqual(set(guide["siteRequirements"]), {"pool"})
         self.assertIn("瑟涅桑克斯", guide["siteRequirements"]["pool"])
+
+    def test_gate_equipment(self):
+        def needs():
+            return player_registries(self.registers, self.catalog, {"guides": {}})["player-guide"]["equipment"]
+
+        index = self.registers["walk-index"]
+        index["doorKeys"] = {"path": ["key"], "retired": ["missing"]}
+        self.assertEqual(needs(), {"path": [{"itemId": "key", "quantity": 1}]})
+        index["passages"]["path"] = {"kind": "stonesword_seal", "quantity": 2}
+        with self.assertRaisesRegex(ValueError, "Invalid equipment"):
+            needs()
+        self.catalog["items"].append({"id": "item_stonesword_key"})
+        self.assertEqual(needs()["path"][1]["quantity"], 2)
+        index["passages"]["path"]["quantity"] = True
+        with self.assertRaisesRegex(ValueError, "Invalid seal cost"):
+            needs()
 
     def test_proof_and_origin(self):
         starts = {"path": "paper", "grace-00000000000001": "paper", "retired": "paper"}

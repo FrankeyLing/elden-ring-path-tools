@@ -4,6 +4,7 @@
 
 
 from player_delivery import registered_routes
+from scripts.approach import equipment
 
 
 def _pick(row, *fields):
@@ -92,7 +93,8 @@ def player_registries(registries, catalog, featured):
     return {
         "player-guide": {**version, **_pick(guide, "assets", "denied", "graces", "travelPolicy"),
                          "guides": bookmarks(guide["guides"]), "notices": selected,
-                         "siteRequirements": requirements},
+                         "siteRequirements": requirements,
+                         "equipment": equipment(catalog, registries["walk-index"])},
         "player-trails": {**version, "items": bookmarks(registries["player-trails"]["items"])},
         "player-sources": {**version, "sources": sources, "sites": sites, "sameAction": aliases},
         "grace-walks": registries["grace-walks"],
