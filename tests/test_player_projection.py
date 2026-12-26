@@ -16,6 +16,7 @@ class Projection(unittest.TestCase):
                 "sites": {"pool": {"panel": "paper", "secret": True}}, "sameAction": {},
             },
             "player-trails": {"items": {}},
+            "walk-index": {"notices": {"path": "One-way drop", "retired": "Inactive"}},
             "grace-walks": {
                 "routes": {"grace-00000000000001": ["paper", "pool"]},
                 "pairs": {"paper": {"pool": "grace-00000000000001"}},
@@ -27,6 +28,17 @@ class Projection(unittest.TestCase):
         self.assertEqual(public["player-sources"]["sources"]["box"],
                          {"sites": ["pool", "retired"], "rewards": [{"item": "star"}]})
         self.assertEqual(public["player-sources"]["sites"], {"pool": {"panel": "paper"}})
+
+    def test_departure_notices(self):
+        def project():
+            return player_registries(self.registers, self.catalog, {"guides": {}})["player-guide"]
+
+        self.assertEqual(project()["notices"], {"path": "One-way drop"})
+        self.registers["walk-index"]["notices"]["path"] = " "
+        with self.assertRaisesRegex(ValueError, "Invalid departure notice"):
+            project()
+        del self.registers["walk-index"]["notices"]["path"]
+        self.assertEqual(project()["notices"], {})
 
     def test_proof_and_origin(self):
         starts = {"path": "paper", "grace-00000000000001": "paper", "retired": "paper"}

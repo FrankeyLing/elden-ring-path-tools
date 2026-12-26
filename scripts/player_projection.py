@@ -44,6 +44,8 @@ def player_registries(registries, catalog, featured):
     accepted = {source["sourceId"]: source for source in catalog["sources"]}
     sites = {}
     sources = {}
+    notices = registries["walk-index"]["notices"]
+    selected = {}
     for key, source in accepted.items():
         old = original["sources"][key]
         # Preserve the old cardinality so a retired site cannot turn a guess into a unique claim.
@@ -53,6 +55,14 @@ def player_registries(registries, catalog, featured):
         for site in source["sites"]:
             name = site["siteId"]
             sites[name] = {"panel": original["sites"][name]["panel"]}
+            # Notices belong to the chosen route, never to every reward in its source.
+            # 出发提醒只跟随选定路线，同组其他领取点不能沿用。
+            route = site["access"]["routeId"]
+            if route in notices:
+                text = notices[route]
+                if not isinstance(text, str) or not text.strip():
+                    raise ValueError(f"Invalid departure notice: {route}")
+                selected[route] = text
     aliases = {}
     for item, rows in original["sameAction"].items():
         kept = {key: name for key, name in rows.items() if name in accepted and item in accepted[name]["items"]}
@@ -65,7 +75,7 @@ def player_registries(registries, catalog, featured):
 
     return {
         "player-guide": {**version, **_pick(guide, "assets", "denied", "graces", "travelPolicy"),
-                         "guides": bookmarks(guide["guides"])},
+                         "guides": bookmarks(guide["guides"]), "notices": selected},
         "player-trails": {**version, "items": bookmarks(registries["player-trails"]["items"])},
         "player-sources": {**version, "sources": sources, "sites": sites, "sameAction": aliases},
         "grace-walks": registries["grace-walks"],
