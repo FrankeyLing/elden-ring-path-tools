@@ -7,6 +7,8 @@ from collections import Counter, defaultdict
 from events import EventIndex, Location, lot_chain
 from events.rewards import DIRECT, LOT, SHARED_LOT, TUTORIAL
 
+from .treasure import fixed_stack, reviewed
+
 
 def _event_key(source):
     site = Location(source["map"], source["eventId"], source["instructionIndex"])
@@ -39,8 +41,11 @@ def _slot(raw, table, entry):
 
 
 class Proofs:
-    def __init__(self, raw: dict, investigation: dict, index: EventIndex):
+    def __init__(self, raw: dict, investigation: dict, index: EventIndex, sites: dict, dialogue: dict):
         self.raw = raw
+        self.sites = sites
+        self.treasure = reviewed(index, dialogue)
+        self.instructions = {}
         self.updates = {(row["id"], row["item"]): row for row in investigation["memberUpdates"]}
         self.actors = defaultdict(set)
         self.enables = defaultdict(set)
@@ -65,6 +70,27 @@ class Proofs:
         self.roots = {int(k) for k in raw["treasure"]}
         self.roots.update(n for values in self.lots.values() for n in values)
         self.roots.update(values[1] for values in raw["npc"].values())
+
+    def _quest(self, sid, relation, product, source):
+        if (relation["method"] != "npc_map_drop" or len(source["sites"]) != 1
+                or relation["lot"]["param"] != "ItemLotParam_map"):
+            return None
+        site = self.sites[source["sites"][0]]
+        actors = self.actors[site["map"], site["part"]]
+        if len(actors) != 1:
+            return None
+        npc, entity = next(iter(actors))
+        result = self.treasure.get((site["map"], entity))
+        if not result:
+            return None
+        branch, location = result
+        if (self.raw["npc"][npc][1] != branch.root or relation["lot"]["rowId"] != branch.root
+                or not fixed_stack(self.raw["map"], self.roots, self.map_rows, branch, product)):
+            return None
+        if branch.action:
+            self.instructions[sid] = {"action": branch.action, "requirements": [branch.prerequisite]}
+        state = ",".join(map(str, branch.required))
+        return f"{location.file}:{location.event}:{location.index}/actor={entity}/flags={state}/lot={product['lot']}"
 
     def _relation(self, relation, product, source, item):
         method = relation["method"]
@@ -140,6 +166,10 @@ class Proofs:
                 if product["item"] != item:
                     continue
                 problem = self._relation(relation, product, source, item)
+                if problem == "unresolved_trigger" and (
+                        trace := self._quest(group["id"], relation, product, source)):
+                    proofs.extend((key, trace))
+                    continue
                 if problem:
                     failures.add(problem)
                 else:

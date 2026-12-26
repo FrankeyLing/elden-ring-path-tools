@@ -10,6 +10,7 @@ from pathlib import Path
 
 from data_maintenance.release_records import require
 from events import EventIndex, local_templates
+from events.authoring import dialogue_lines
 from player_delivery import read_registries
 from scripts.snapshot_reader import sha256_file
 
@@ -51,7 +52,8 @@ def audit(args):
     groups, raw, investigation = load_sources(args.acquisitions, book)
     checked = read_checks(args.geometry, args.routes, digest, book, walks)
     index = EventIndex.read(args.events, args.definitions, local_templates=local_templates(groups.values()))
-    proof = Proofs(raw, investigation, index)
+    dialogue = dialogue_lines(args.talks) if args.talks else {}
+    proof = Proofs(raw, investigation, index, book["sites"], dialogue)
     records = list(methods(catalog, book, groups, checked, walks, proof))
     missing = resolve(records)
     trial = selection(records, missing, True)
@@ -75,7 +77,8 @@ def audit(args):
         gaps.update(failures)
         by_item[method.item]["methods"].append({
             "sourceId": method.source, "proofs": method.proofs, "problems": failures,
-            "eventExists": method.event, "conditions": book["sources"][method.source]["requirements"],
+            "eventExists": method.event,
+            "conditions": proof.instructions.get(method.source, book["sources"][method.source])["requirements"],
             "needs": method.needs, "unmet": needs, "eligible": not failures,
             "structuralChoices": len(method.sites) if not failures else 0,
             "publicChoices": len(method.sites) if not failures and all(gates.values()) else 0,
@@ -93,10 +96,11 @@ def audit(args):
                 "excluded": candidates[0].excluded if candidates else {"not_listed": source["sites"]},
             }))
     write(args.output, "items.json", by_item)
+    instructions = {key: value for key, value in proof.instructions.items() if key in trial}
     write(args.output, "allowed.json", {**header, "audience": "public", "releaseAllowed": ready,
-                                       "sources": public})
+                                       "sources": public, "instructions": instructions if ready else {}})
     write(args.output, "structural.json", {**header, "audience": "internal", "releaseAllowed": False,
-                                          "sources": trial})
+                                          "sources": trial, "instructions": instructions})
     event_bytes = sha256()
     for name in sorted(index.sources):
         event_bytes.update(bytes.fromhex(sha256_file(args.events / f"{name}.json")))
@@ -108,6 +112,8 @@ def audit(args):
         "definitions": sha256_file(args.definitions), "events": event_bytes.hexdigest(),
         "geometry": sha256_file(args.geometry / "summary.json"), "routes": sha256_file(args.routes),
     }
+    if dialogue:
+        inputs["dialogue"] = sha256(encode(dialogue).encode()).hexdigest()
     summary = {
         **header, "inputs": inputs, "gates": gates, "releaseAllowed": ready,
         "items": len(by_item), "structural": checks, "public": official, "gapsByMethod": gaps,
@@ -128,6 +134,7 @@ def main():
     for option in ("runtime", "launch", "catalog", "acquisitions", "geometry", "routes",
                    "events", "definitions", "output"):
         parser.add_argument("--" + option, type=Path, required=True)
+    parser.add_argument("--talks", type=Path, help="Map-specific dialogue for quest treasure checks")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("Choose a new output directory")

@@ -12,7 +12,7 @@ Install the [tool package](../README.md). Use a read-only local runtime, the fro
 
 ```powershell
 & $python -I -B -X utf8 -m evidence.routes --runtime $runtime --output ./walks.jsonl
-& $python -I -B -X utf8 -m evidence --runtime $runtime --launch $launch --catalog $catalog --acquisitions $acquisitions --geometry $geometry --routes ./walks.jsonl --events $files --definitions $definitions --output ./review
+& $python -I -B -X utf8 -m evidence --runtime $runtime --launch $launch --catalog $catalog --acquisitions $acquisitions --geometry $geometry --routes ./walks.jsonl --events $files --definitions $definitions --talks $talks --output ./review
 & $python -I -B -X utf8 -m unittest discover -s tests/evidence -v
 ```
 
@@ -36,6 +36,10 @@ A recipe is eligible only when all required ingredients have a source. A chain o
 
 ## Frozen results / 冻结批次
 
-The frozen trial has 44,587 walks. Of these, 165 end at an approach point and 11 lack a verified floor transition. This review checks source records and route files. It does not simulate combat or the player's progress.
+The six quest branches use the 365 files under `talkesd-py-by-map`. For example, the Lusat event waits for Sellen’s progress and one of two conversations. The evaluator replays both paths, drops each required flag in turn, and tests the collected state. The actor must point to consecutive guaranteed awards sharing one collection flag. Without `--talks`, these branches stay unresolved.
 
-本批资料包含 44,587 条路线。其中 165 条只到目标附近，11 条缺少换层证据。按物品、来源及地点的组合统计，1,493 件只有一种可核对的取法，1,132 件有多个选择，13 件装备因角色掉落触发条件尚未确认而缺少可靠取法。当前许可和资料完工条件都未满足，所以公开清单为空。
+`$talks` 指向含 365 份对话的 `talkesd-py-by-map` 目录。六处任务遗物都要复验角色所在地图的事件分支。例如，玩家向瑟濂报告卢瑟特的位置后，必须把瑟濂的任务推进到大书库阶段，遗物才会出现。核查工具用两段可选对话复验同一分支，再逐个取消必要条件并检查已领取的情形。装备必须在角色掉落表中连续排列、逐件必得，并共用一个领取标志。省略 `--talks` 就会留下 13 件装备缺少可靠取法。
+
+The internal selection covers 2,638 items across 7,136 sources and 46,187 locations. Publication remains blocked by the data and resource gates.
+
+本批资料共有 44,587 条路线。核查工具排除了只到目标附近的 165 条路线和缺少换层证据的 11 条路线。内部试装可用 7,136 组来源和 46,187 个地点。按物品、来源和地点的组合统计，1,505 件物品有一种已核实的取法，1,133 件有多个选择。当前许可和资料完工条件都未满足，所以公开清单为空。
