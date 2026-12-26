@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
-"""Build the deterministic V5D semantic-repair review ledger.
-
-Route batches remain the source of route facts.  Promotion decisions come from
-the separately tracked explicit audit-facts ledger; an instruction, source
-digest, or old gate result can never promote a route by itself.  Routes without
-an explicit formal decision remain candidates.  Local references are generated
-from the copied game's parsed map instance, never from generated projections.
+"""Build the review ledger from route batches and captured map instances. A route stays a candidate
+until an explicit approval is recorded.
+用路线批次与原始地图实例生成复核台账。只有审核记录明确批准的路线才能转为正式路线。
 """
 from __future__ import annotations
 
@@ -37,10 +33,9 @@ def canonical(value: Any) -> str:
 
 
 def semantic_declaration(route: dict[str, Any]) -> dict[str, Any]:
-    """Return reviewed route facts, including the bound evidence semantics.
-
-    Proof text, support roles, joins, and source-version receipts are claim
-    inputs.  Changing one therefore invalidates the frozen review digest.
+    """Include proof text, roles, joins and source versions in the review digest so any change
+    requires rechecking.
+    把证据原文、用途、关联关系和来源版本纳入复核摘要，任一项变化都会触发重新核对。
     """
     try:
         sources = {
@@ -230,11 +225,9 @@ def validate_frozen_source_refs(refs: list[dict[str, Any]], snapshot_root: Path,
             raise ValueError(f"{route_id}: malformed frozen source ref")
         path = Path(path_value)
         if ref.get("kind") == "online":
-            # Resolve BOTH sides: an isolated clean rebuild reaches the evidence
-            # directory through a symlink, and an unresolved containment check
-            # would reject every reviewed ref and revoke the whole formal route
-            # set into unwitnessed candidates (reproduced 2026-09-17 from frozen
-            # ZCode commit cec6343).
+            # Resolve both paths before checking containment. A clean build may link to the
+            # evidence directory.
+            # 独立构建可能通过符号链接访问证据目录，因此判断路径是否越界前要解析两端的真实路径。
             path = (ROOT / path).resolve()
             allowed = (ROOT / ".local-work" / "route-evidence-article-text").resolve()
         elif ref.get("kind") == "local":

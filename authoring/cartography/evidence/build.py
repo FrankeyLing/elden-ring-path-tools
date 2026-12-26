@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Build the content-versioned evidence/source/route/component cache."""
+"""Index evidence, sources, routes and components by content version.
+按内容版本为证据、来源、路线和组成部分建立索引。
+"""
 from __future__ import annotations
 
 import json
@@ -49,9 +51,8 @@ def build() -> dict:
             if source_id:
                 cache.add_reference(route_id=route_id, source_id=source_id, components=components)
 
-    # Invalidation is only a prediction.  Consume it through the actual
-    # route-reference review/rebuild pass so the reported execution counters
-    # describe work performed by this build, not the size of a set.
+    # Invalidation predicts affected routes. Count the reviews actually performed in this pass.
+    # 失效分析用于预测受影响的路线，本轮工作量按实际复核次数统计。
     for route_id in sorted(cache.affected_route_ids()):
         source_ids = cache.route_index.get(route_id, set())
         reviewed = bool(source_ids) and all(
@@ -61,8 +62,8 @@ def build() -> dict:
         if not reviewed:
             continue
         cache.record_re_review(route_id)
-        # The route's derived evidence/reference index was rebuilt immediately
-        # above by add_reference; record that fact only after the pass succeeds.
+        # Count a rebuild only after all route references have been indexed.
+        # 该路线的全部引用写入索引后，才记为重建成功。
         cache.record_rebuild(route_id)
 
     payload = cache.save(extra_stats={

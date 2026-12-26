@@ -1,46 +1,11 @@
 #!/usr/bin/env python3
-"""Build the simplified route display geometry for one complete version.
+"""Build simplified routes from ordered edges and exact anchors in one edition.
+Reuse a road when endpoints, direction, mechanism and conditions match.
+Report invalid links individually and mark transfers separately from walking.
 
-WHY THIS EXISTS
----------------
-The player-facing map must show WHERE a route goes, but the runtime used to return
-``segments: []`` unconditionally, so the page could only draw two dots.  The user's
-2026-10-11 scope correction fixes the method:
-
-* routes are expressed as an evidence-backed SIMPLIFIED line - necessary endpoints,
-  turning points, floor, direction, condition and the key operation;
-* stairs / lifts / jumps / teleports are expressed SEPARATELY, never as an ordinary
-  flat walking line;
-* a complete native navigation mesh is NOT a prerequisite, but a line must never be
-  invented, and manual placement must be calibrated and checkable.
-
-This builder derives the display line ONLY from facts that already exist in the same
-version: a published composable V5 route's ordered path edges (``graph-v1.json``
-carries their mechanism/direction/conditions), and the two route node positions,
-which must each be an ``exact`` anchor in ``route-map-anchor-bindings.json``.
-
-SHARED ROADS
-------------
-A road is keyed by its stable topology identity (``shared_topology.edge_key``: from,
-to, mechanism, direction, requires).  Two acquisition instances that traverse the same
-physical road therefore reference ONE road record instead of copying the whole
-coordinate array per item - the user's requirement 1.
-
-WHAT IS REJECTED LOCALLY
-------------------------
-A pair of anchors is not a road.  A record is emitted only when all of these hold:
-
-* both endpoints are ``exact`` anchors on the SAME master tile;
-* for mechanisms that render as a link, the anchor distance is inside the measured
-  plausible band (below); a wildly separated pair (for example one Stormveil grace and
-  a Farum Azula endpoint, measured 3,037 px) is REJECTED with
-  ``anchor_distance_implausible`` rather than drawn as a line across the world.
-
-A grace in an overworld tile and an endpoint inside a local map instance are a NORMAL
-pair (measured on 29 of 56 routes), so differing native map ids are recorded as
-``crossMapInstance`` information instead of being rejected.
-
-Every rejection is reported per road; one bad pair never removes another road.
+用同一版本的有序路线边与精确锚点生成简图。
+端点、方向、机制和通行条件相同的路段可供多条路线共用。
+逐条报告异常连接，并单独标明换乘动作。
 """
 from __future__ import annotations
 
@@ -63,20 +28,20 @@ SHARED_TOPOLOGY = ENTITIES / "shared-topology-v1.json"
 OUTPUT = ENTITIES / "route-display-geometry-v1.json"
 SCHEMA = "elden-ring-route-display-geometry@1"
 
-#: Mechanisms that move the player without an ordinary walkable line between the two
-#: displayed points.  The scope correction requires these to be expressed separately.
+#: Show jumps, lifts and similar movements separately from ordinary walking segments.
+#: 跳跃、升降机等动作单独标注，以免玩家误以为可以步行直达。
 VERTICAL_MECHANISMS = {
     "jump_down", "ladder", "lift", "stairs", "portal", "spirit_spring",
     "sealed_chest", "chest", "locked_door",
 }
-#: Mechanisms that legitimately connect two different native map instances.
+#: These mechanisms can connect distinct map instances.
+#: 这些通行机制允许跨地图实例移动。
 CROSS_MAP_MECHANISMS = {"portal", "spirit_spring"}
 
-#: Measured plausible band for a single-link simplified display, in master-map pixels.
-#: Derivation (recorded, not guessed): over the drawable V5 routes the legitimate
-#: same-map links span 3.5..181.4 px; the two clearly bogus cross-continent pairs are
-#: 3,037 px and 4,933 px.  The cap is set well above the real band and far below the
-#: bogus one, and every rejected record names its measured distance.
+#: The cutoff separates measured links (3.5–181.4 pixels) from two false links
+#: across continents (3,037 and 4,933 pixels).
+#: 样本中有效路段长 3.5 至 181.4 个像素。两条误连大陆两端的路段长 3,037 和 4,933 个像素，
+#: 因此阈值取在两组之间。
 MAX_LINK_PIXELS = 400.0
 
 
@@ -94,7 +59,9 @@ def _anchor_index(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def _anchor_point(record: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Return the display point of an ``exact`` anchor, or None."""
+    """Return the display point only when the anchor is exact.
+    只有精确匹配的锚点才返回显示坐标。
+    """
     if not isinstance(record, dict) or record.get("bindingStatus") != "exact":
         return None
     point = record.get("marker") or record.get("anchor")
@@ -151,7 +118,9 @@ def _distance(a: dict[str, float], b: dict[str, float]) -> float:
 
 
 def road_identity(edge: dict[str, Any]) -> str:
-    """Stable identity of the physical road, independent of the item that uses it."""
+    """Identify a physical road independently of the items reached along it.
+    用路段本身识别道路，使沿途不同物品可以共用同一路段。
+    """
     return "road:" + edge_key({
         "fromNodeId": edge.get("from"),
         "toNodeId": edge.get("to"),
@@ -165,11 +134,8 @@ def road_identity(edge: dict[str, Any]) -> str:
 
 
 def render_kind(mechanism: str | None) -> str:
-    """How the page must express this movement (scope correction requirement 2).
-
-    Classification is by the mechanism's own words, so composite values measured in
-    the graph (``stairs_door_chest``, ``walk_chest``, ``walk_chest_triggered_encounter``)
-    are classified by what they contain and are never flattened into a plain walk.
+    """Classify compound movements by their components so stairs and doors remain visible.
+    逐项识别组合动作中的楼梯和门等机制，避免把整段误标为普通步行。
     """
     text = (mechanism or "").lower()
     if "portal" in text or "spirit_spring" in text:
@@ -229,9 +195,8 @@ def build() -> dict[str, Any]:
             "status": route_status,
         })
 
-    # Shared-topology scenes carry the queries where SEVERAL acquisition instances
-    # reuse one physical road.  They are projected here too, so the shared identity is
-    # visible in the same artifact instead of being copied per item.
+    # Shared scenes reference the same road record across all acquisition instances.
+    # 同一场景的多个获取实例可以引用同一条道路记录。
     shared_routes: list[dict[str, Any]] = []
     for scene in shared_topology.get("scenes") or []:
         scene_id = scene.get("sceneId")
@@ -325,11 +290,9 @@ def build() -> dict[str, Any]:
 
 
 def _plane_of(node_by_id: dict[str, Any], node_id: Any) -> dict[str, Any]:
-    """Plane and world-epoch facts a node actually carries.
-
-    ``floor`` is deliberately NOT returned: measured on the graph, the floor field holds
-    either null or an object name such as ``AEG099_630_9000``, so surfacing it would
-    present junk as a floor.  Only ``layer`` and ``worldEpoch`` are trustworthy.
+    """Use layer and world epoch. The floor field can contain an object name instead of a floor
+    number.
+    只采用图层与世界阶段信息，因为 floor 字段可能存放物件名。
     """
     node = node_by_id.get(node_id) if isinstance(node_id, str) else None
     if not isinstance(node, dict):
@@ -356,7 +319,8 @@ def _build_road(road_id: str, edge_id: str, edge: dict[str, Any],
     if from_plane and from_plane == to_plane:
         plane = dict(from_plane)
     elif from_plane or to_plane:
-        # The two ends disagree: report the transition instead of picking one side.
+        # Preserve both ends of a transition when their states differ.
+        # 两端状态不同时，保留完整的状态转换信息。
         plane = {"planeTransition": {"from": from_plane, "to": to_plane}}
     base = {
         "roadId": road_id,
@@ -379,11 +343,9 @@ def _build_road(road_id: str, edge_id: str, edge: dict[str, Any],
         return {**base, "status": "rejected", "reason": "endpoint_has_no_exact_anchor",
                 "missingEndpoints": missing}
     if from_point["master"] != to_point["master"]:
-        # Two exact anchors on DIFFERENT master tiles cannot be joined by a line on one
-        # basemap, and drawing one would be a fabricated cross-plane walk.  They are still
-        # fully expressible: both ends are located, so the movement is published as a
-        # cross-plane link (like a teleport) and the page shows each end on its own
-        # basemap plus a badge - never a line.
+        # Link different basemaps by marked endpoints. A continuous line would imply a walk across
+        # planes.
+        # 两端位于不同底图时，分别标记出入点和换层方式，以免连线误导玩家跨层步行。
         return {
             **base,
             "status": "cross_plane_link",
@@ -440,13 +402,9 @@ def _build_road(road_id: str, edge_id: str, edge: dict[str, Any],
 
 
 def write_output(payload: dict[str, Any], path: Any = None) -> Path:
-    """Write the artifact with ONE serialization so every producer writes the same bytes.
-
-    The maintenance generation step calls :func:`build` in-process, while a maintainer
-    can also run this script directly; both must produce a byte-identical file for the
-    same inputs, otherwise the snapshot digest of the same content would depend on which
-    entry ran.  The write is staged and then replaced, so a reader never sees a partial
-    file.
+    """Serialize once for every entry point and replace the staged file atomically to keep
+    snapshots reproducible.
+    各入口共用同一套序列化逻辑，写完后再原子替换目标文件，确保快照可复现。
     """
     target = Path(path or OUTPUT)
     target.parent.mkdir(parents=True, exist_ok=True)

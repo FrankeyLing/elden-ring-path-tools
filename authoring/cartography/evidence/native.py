@@ -1,7 +1,6 @@
-"""Join frozen assertions to the fixed PARAM/MSB inputs, independently of navigation.
-
-Only the exact native fields checked here are marked verified. A lot slot is
-not proof of an event trigger, NPC stage, travel edge or unconditional reward.
+"""Check frozen claims against the original parameter and map fields. A drop slot alone cannot
+prove its trigger.
+用原始参数表和地图字段核对冻结的结论。掉落栏位本身无法证实触发条件、角色阶段或通路。
 """
 from __future__ import annotations
 from collections import Counter, defaultdict
@@ -244,8 +243,8 @@ def build():
                     verification='native_slot_and_npc_pointer_verified',
                     sourceEvidence=[prov,dict(nativeSlot=slot['nativeKey'],nativeNpcPointer=pointer)],
                     integrationStatus='candidate_trigger_semantics'))
-    # NPC branch predicates and revocations remain separate semantic claims.
-    # Exact placements do not authorize combining every stage with every placement.
+    # Check each character stage and revocation separately before binding it to a placement.
+    # 逐项核对角色分支条件及撤销条件后，再关联对应的放置位置。
     for row in pending_npc:
         f=row['fact'];stage=f.get('stageEndpoint') or {};function=stage.get('esdFunction');talk=stage.get('talkId')
         candidates=list((SNAP/'extracted/talkesd-py').glob(f'**/t{talk}.py')) if talk is not None else []
@@ -256,8 +255,8 @@ def build():
         record('dsh-wb-npc-01','npc_stage',f['factId'],'native_function_verified' if exists else 'unresolved',
                {'stageId':stage.get('stageId'),'functionExists':exists,'conditionStatus':'semantic_review_required',
                 'rewardCount':len(f.get('rewardEdges',[])),'stagePlacementAssociation':'not_verified'},row['provenance'])
-    # Keep one consumable acquisition registry. Reviewed trigger overrides are
-    # pinned separately and never inferred from a slot weight or file name.
+    # Use reviewed trigger corrections. Neither slot weight nor file name establishes a trigger.
+    # 触发条件按已复核的修订写回同一份登记表，栏位权重和文件名都不足以判定触发条件。
     review_path=INPUT/'acquisition-reviews.json'
     reviews=json.loads(review_path.read_text(encoding='utf-8')) if review_path.is_file() else {'records':[]}
     review_by_id={r['relationId']:r for r in reviews['records']}

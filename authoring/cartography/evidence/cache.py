@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
-"""Content-addressed evidence parsing cache used by local builders.
-
-The cache is deliberately a build artifact under ``.local-work``.  Tracked
-route declarations and source manifests remain authoritative; this file only
-memoizes verified article text and indexes references by route, source, and
-semantic component.
+"""Cache verified text and references locally. Rebuild them from route declarations and source
+manifests.
+在本地缓存已核实的原文和引用关系，重建时以路线声明和来源清单为准。
 """
 from __future__ import annotations
 
@@ -24,7 +21,9 @@ def _sha256(raw: bytes) -> str:
 
 
 class EvidenceCache:
-    """Reuse verified source parsing while keeping all indexes deterministic."""
+    """Reuse verified parsing results with deterministic index order.
+    复用已核实的解析结果，并保持索引顺序稳定。
+    """
 
     def __init__(self, path: Path, *, root: Path | None = None) -> None:
         self.path = Path(path)
@@ -36,9 +35,8 @@ class EvidenceCache:
         self.component_index: dict[str, set[str]] = {}
         self._lines: dict[str, list[str]] = {}
         self.changed_source_ids: set[str] = set()
-        # Dependency invalidation predicts the routes that need attention.  A
-        # builder must explicitly record the routes it actually re-reviewed
-        # and rebuilt; those counters must not be inferred from the prediction.
+        # Record actual reviews and rebuilds separately from the predicted invalidations.
+        # 预测失效的范围可能大于本轮工作量，因此要另行记录实际复核和重建的路线。
         self.re_reviewed_route_ids: set[str] = set()
         self.rebuilt_route_ids: set[str] = set()
         self._started = False
@@ -122,15 +120,21 @@ class EvidenceCache:
                 self.component_index.setdefault(str(component), set()).add(str(route_id))
 
     def record_re_review(self, route_id: str) -> None:
-        """Record a route whose evidence was actually re-reviewed this build."""
+        """Record a completed review of this route's evidence.
+        记录本轮已完成证据复核的路线。
+        """
         self.re_reviewed_route_ids.add(str(route_id))
 
     def record_rebuild(self, route_id: str) -> None:
-        """Record a route whose derived output was actually rebuilt this build."""
+        """Record a completed rebuild of this route's derived data.
+        记录本轮已完成衍生数据重建的路线。
+        """
         self.rebuilt_route_ids.add(str(route_id))
 
     def affected_route_ids(self) -> set[str]:
-        """Return the dependency prediction for the current source changes."""
+        """Predict which routes depend on the changed sources.
+        据来源变动找出可能受影响的路线。
+        """
         previous_source_index = self.previous.get("indexes", {}).get("source", {})
         affected_route_ids: set[str] = set()
         for source_id in self.changed_source_ids:

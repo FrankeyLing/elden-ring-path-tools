@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
-"""Generic shared-topology validation and projection helpers.
-
-The document handled here is a compatibility adapter for the existing route
-families.  A query case owns a path *reference*; a shared edge is owned by the
-topology registry and may be referenced by many query cases.
+"""Validate paths that reference shared edges owned by the topology registry.
+核对路径引用的共用路段。路网登记表统一保存这些路段，供多个查询复用。
 """
 from __future__ import annotations
 
@@ -14,7 +11,9 @@ from typing import Any, Iterable
 
 
 class SharedTopologyError(ValueError):
-    """Raised when a shared topology document is malformed or disconnected."""
+    """Report a malformed or disconnected shared route graph.
+    报告共用路网的格式错误或断路。
+    """
 
 
 def canonical(value: Any) -> str:
@@ -26,7 +25,9 @@ def digest(value: Any) -> str:
 
 
 def edge_identity(edge: dict[str, Any]) -> dict[str, Any]:
-    """Return the topology identity, excluding route/display/provenance text."""
+    """Identify an edge by topology alone, excluding display and provenance text.
+    只用路网属性标识连接，排除显示文字与来源说明。
+    """
     return {
         "fromNodeId": edge.get("fromNodeId"),
         "toNodeId": edge.get("toNodeId"),
@@ -170,18 +171,16 @@ def validate_document(document: dict[str, Any]) -> dict[str, Any]:
             _require_string(negative.get("caseId"), f"{scene_id}.negative.caseId")
             if negative.get("expected") != "rejected":
                 raise SharedTopologyError(f"{scene_id}: negative case must be rejected")
-            # Validate the attempted path as a directed graph only when it is
-            # intentionally a real forward path; reverse/blocked examples are
-            # checked by the runtime acceptance test.
+            # Check direction on forward paths. Acceptance tests exercise deliberately blocked and
+            # reversed examples.
+            # 正向路径在这里核对方向，特意设置的阻断和逆行样例留给验收测试。
         result_scenes.append({**scene, "_edges": edges, "_startIds": start_ids})
     return {**document, "_scenes": result_scenes}
 
 
 def isolate_document(document: dict[str, Any]) -> dict[str, Any]:
-    """Validate independent facts first, then only quarantine their dependents.
-
-    The strict validator remains available to authors. The integration loader
-    uses this adapter so one missing edge or malformed condition is local.
+    """Validate each fact independently and quarantine only records that depend on invalid facts.
+    独立验证每条事实，发现问题时只隔离依赖这条事实的记录。
     """
     if document.get("schema") != "elden-ring-shared-topology@1":
         raise SharedTopologyError("unsupported shared topology schema")

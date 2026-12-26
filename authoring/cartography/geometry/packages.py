@@ -18,9 +18,8 @@ from cartography.inputs import failpoint
 SCHEMA_PACKAGE = "elden-ring-package@1"
 SCHEMA_MANIFEST = "elden-ring-manifest@1"
 
-# Package ids are stable publication units. A node goes to exactly one package;
-# the mapping below is mechanical (epoch > region > layer) and must not be
-# changed casually, because package ids appear in released manifests.
+# Published package names use a stable priority order, starting with epoch, then region and layer.
+# 已发布清单依赖固定的归包顺序，先检查世界阶段，再检查区域和图层。
 PACKAGE_TITLES = {
     "surface-main-world": "主世界地表（宁姆格福/利耶尼亚/盖利德/亚坛/巨人山顶/化圣雪原等）",
     "underground": "地下世界（希芙拉河/安瑟尔河/诺克隆/深根底层/腐败湖/蒙格温王朝）",
@@ -57,7 +56,9 @@ SHADOW_EPOCHS = {"shadow_realm", "shadow_realm_enir_ilim"}
 
 
 def package_for_node(node: dict) -> str:
-    """Assign a node to exactly one package (mechanical, deterministic)."""
+    """Assign each node to one package deterministically.
+    按固定规则将每个节点归入一个包。
+    """
     epoch = node.get("worldEpoch") or ""
     region = node.get("region") or ""
     layer = node.get("layer") or ""
@@ -96,25 +97,24 @@ def build_packages(graph_path: Path, out_dir: Path, generated_at: str) -> dict:
     edges = graph["edges"]
     conditions = graph["conditions"]
 
-    # 1. assign nodes (entity-layer nodes without a region are not part of the
-    #    reachability packages; they live in the entity/acquisition registries)
+    # Entities without a region stay in the entity and acquisition registries.
+    # 缺少区域的实体保留在实体及获取登记表中。
     node_package: dict[str, str] = {}
     for node in nodes:
         if node.get("region") is None:
             continue
         node_package[node["id"]] = package_for_node(node)
 
-    # 1b. a node without a region that is still the endpoint of a published
-    #     edge (for example a formal route landmark resolved as a location
-    #     node) must itself be published, otherwise the bridge edge dangles.
-    #     These anchors travel with the bridge package alongside the edges
-    #     that reference them.
+    # Include unassigned anchors referenced by published edges in the bridge package to avoid
+    # dangling ends.
+    # 已发布的边若引用尚未归包的锚点，就将锚点放入桥接包，避免终点失联。
     referenced_ids = {edge["from"] for edge in edges} | {edge["to"] for edge in edges}
     for node in nodes:
         if node.get("region") is None and node["id"] in referenced_ids:
             node_package[node["id"]] = "bridge"
 
-    # 2. assign edges (intra stays, cross goes to bridge)
+    # Keep internal links with their nodes and send cross-package links to the bridge.
+    # 包内连接随节点保存，跨包连接统一写入桥接包。
     package_edges: dict[str, list[dict]] = defaultdict(list)
     bridge_edges: list[dict] = []
     for edge in edges:
@@ -123,12 +123,12 @@ def build_packages(graph_path: Path, out_dir: Path, generated_at: str) -> dict:
         if from_pkg is not None and from_pkg == to_pkg:
             package_edges[from_pkg].append(edge)
         else:
-            # cross-package or dangling-edge endpoints: recorded in the bridge
-            # package so the loader can quarantine them with a reason instead of
-            # silently dropping the edge from the data model.
+            # Preserve unresolved endpoints so the loader can report why a link was quarantined.
+            # 保留无法解析的端点，加载时才能说明隔离这条连接的原因。
             bridge_edges.append(edge)
 
-    # 3. conditions referenced per package
+    # Collect only the conditions referenced by each package.
+    # 逐包收集实际引用的通行条件。
     condition_by_id = {c["id"]: c for c in conditions}
     def referenced_conditions(edge_list):
         ids = set()
@@ -136,7 +136,8 @@ def build_packages(graph_path: Path, out_dir: Path, generated_at: str) -> dict:
             ids.update(edge.get("requires") or [])
         return [condition_by_id[cid] for cid in sorted(ids) if cid in condition_by_id]
 
-    # 4. write packages
+    # Write the packages before computing the manifest.
+    # 各包写入完成后才能生成清单。
     out_dir.mkdir(parents=True, exist_ok=True)
     # Identify the source by content. Moving the workspace must not alter the packages.
     # 记录来源内容的摘要，保证迁移工作区后分包内容一致。
@@ -159,7 +160,8 @@ def build_packages(graph_path: Path, out_dir: Path, generated_at: str) -> dict:
         layers = sorted({n.get("layer", "") for n in pkg_nodes})
         epochs = sorted({n.get("worldEpoch", "") for n in pkg_nodes})
 
-        # cross-package dependencies: other packages this package's edges touch
+        # Track other packages touched by this package's edges.
+        # 记录当前包的边所引用的其他包。
         deps = set()
         for edge in pkg_edges:
             if node_package.get(edge["from"]) == pkg_id and node_package.get(edge["to"]) not in (None, pkg_id):
@@ -200,7 +202,8 @@ def build_packages(graph_path: Path, out_dir: Path, generated_at: str) -> dict:
         (out_dir / f"{pkg_id}.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
     failpoint("after-package-generation")
-    # 5. manifest
+    # Publish the manifest after all package digests are available.
+    # 所有包的摘要就绪后再写入清单。
     manifest = {
         "schema": SCHEMA_MANIFEST,
         "version": "1.0.0",

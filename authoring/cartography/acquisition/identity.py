@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
-"""Stable physical-instance identity for player read-model projections.
-
-Acquisition relation IDs and source row numbers are provenance.  They are not
-part of the identity of the world object reached by two independently parsed
-relations.  World-stage/layer fields remain identity inputs when present so
-that same-coordinate objects in different states are not merged.
+"""Identify a physical object by its occurrence, layer and world state across independent source
+relations.
+用出现位置、图层和世界状态识别实物，使不同来源的记录能指向同一实例。
 """
 from __future__ import annotations
 
@@ -48,9 +45,9 @@ def physical_instance_identity(endpoint: dict[str, Any]) -> dict[str, Any]:
         "map": normalize_map_id(endpoint.get("map")),
         "position": position,
     }
-    # These identify the native occurrence/layer when the source supplies
-    # them.  Deliberately excluded: relation id, lot row, source position
-    # index, article/source id, and array index.
+    # Exclude provenance such as relation, drop table and array position from the physical
+    # identity.
+    # 关系编号、掉落表和数组下标只标识资料来源，不参与实物身份匹配。
     for key in (
         "part", "instanceId", "entityId", "npcParamId", "talkId",
         "mapStudioLayer", "worldStage", "worldState", "phase",

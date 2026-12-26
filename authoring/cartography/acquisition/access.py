@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
-"""Load the formal access associations consumed by player projections.
-
-The historical V4 access file remains the owner of occurrence-route v3
-associations.  V5 composable routes are a separate verified projection, but
-their association-only bindings must reach the same player read paths.  This
-module joins both inputs in memory without rewriting the V4 contract or
-promoting V5 candidates.
+"""Join legacy access records with verified composable routes in memory, preserving both input
+formats.
+在内存中把旧版通行记录与已验证的组合路线关联起来，保留两份输入的原有格式。
 """
 from __future__ import annotations
 
@@ -25,12 +21,8 @@ def _read(path: Path) -> dict[str, Any]:
 
 
 def load_player_formal_access() -> dict[str, Any]:
-    """Return the exact formal association set used by player consumers.
-
-    Only V5 routes present in the verified route list are joined.  Candidate
-    routes and route topology remain owned by their own registries; this
-    function contributes only the association fields the existing consumer
-    path already understands.
+    """Load player access bindings without promoting candidates or changing the route graph.
+    只载入经过核实的玩家通行关系，保留候选状态和原有路网。
     """
     review = ROOT / "data/v1/central-integration/adjudications.json"
     return combine_player_formal_access(
@@ -83,9 +75,9 @@ def combine_player_formal_access(v4_payload: dict, v5_payload: dict, graph: dict
                     and q.get("endNodeId") == binding.get("routeNodeId")]
         if not matching or binding.get("routeNodeId") not in active_endpoints:
             continue
-        # Traversal conditions belong to graph paths, not an AND across all
-        # alternative paths to this shared endpoint. Acquisition conditions
-        # stay on the exact relation and the planner checks the chosen path.
+        # Check traversal conditions on the chosen path. Alternative paths can reach the same
+        # reward.
+        # 多条路线可能通向同一奖励，因此只检查所选路线的通行条件，领取条件保留在对应关系上。
         records.append({**binding, "routeId": matching[0]["queryId"],
                         "sharedQueryIds": [q["queryId"] for q in matching],
                         "verification": "shared_topology_v1_verified"})

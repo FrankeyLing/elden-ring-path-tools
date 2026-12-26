@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
-"""Build the split Version 5 route, graph, formal, and map projections.
-
-Tracked V5 batches contain the online traversal facts and exact local relation
-coordinates.  This builder joins those facts only through the canonical local
-endpoint identity and regenerates the six-array composable registry plus the
-normal player-facing projections.  It owns no route-specific data.
+"""Join route batches by canonical local endpoint to rebuild the route registry, graph, player
+catalog and map.
+按本地终点的正式标识关联各批路线，重建路线登记表、路网、玩家目录和地图。
 """
 from __future__ import annotations
 
@@ -65,16 +62,17 @@ ANCHORS = ENTITIES / "route-map-anchor-bindings.json"
 SHARED_TOPOLOGY = ENTITIES / "shared-topology-v1.json"
 SEMANTIC_REVIEWS = ENTITIES / "formal-occurrence-route-semantic-reviews.json"
 OCCURRENCE_EVIDENCE = ENTITIES / "formal-occurrence-route-evidence.json"
-#: Route node ids published as explicit `missing` records (expected but unplaceable).
+#: Expected nodes that have no verifiable position remain explicitly missing.
+#: 预期存在但无法核实位置的节点会明确标为缺失。
 MISSING_ANCHORS_RECORDED: list[str] = []
-#: Route node ids whose pixel was re-derived from the tile calibration so the published label
-#: is independently recomputable (the authoritative binding rounded to 0.1 px).
+#: Recompute rounded positions from tile calibration so reviewers can reproduce them.
+#: 按图块校准值重算取整过的位置，便于复核像素坐标。
 ANCHOR_PIXELS_REDERIVED: list[str] = []
-#: Route node ids whose anchor was dropped because every route it was bound to is reviewed
-#: and NOT semantically verified (demoted / pending evidence).  Reported in the build summary.
+#: Report anchors dropped when none of their reviewed routes retain valid evidence.
+#: 若某个锚点关联的路线经复核均缺少有效证据，就撤下锚点并记入报告。
 ANCHORS_DROPPED_BY_REVIEW: list[str] = []
-#: Route node ids whose `exact` record kept two DISAGREEING coordinate carriers; reported so a
-#: human resolves them instead of the projection silently choosing one.
+#: Keep conflicting coordinates visible for review even when the input claims an exact anchor.
+#: 即使输入标明锚点精确，坐标来源互相矛盾时也须列出冲突供复核。
 ANCHOR_CARRIER_CONFLICTS: list[str] = []
 V5_STATUS = "composable_route_v5_verified"
 V5_GRAPH_STATUS = "composable_traversal_v5_verified"
@@ -89,16 +87,8 @@ EXECUTION_METRICS = ROOT / ".local-work" / "acquisition-workbench" / "v5-executi
 PROJECTION_CACHE = ROOT / ".local-work" / "acquisition-workbench" / "v5-projection-cache.json"
 
 def fold_text(text: str) -> str:
-    """Fold the differences that separate a proof needle from its captured block text.
-
-    MEASURED: of the 31 routes whose only recorded blocker was "proof atom has no generated
-    block", 16 match a single block once case and typographic marks are folded, and the other 15
-    additionally SPAN several blocks. None is absent from the capture. The differences are
-    exactly: needles are lower-case while captures are Title Case; captures contain en/em dashes;
-    and needles may span the line breaks the capture introduces.
-
-    This folds ONLY those, and is applied to both sides, so it cannot make a needle match text
-    that is not there.
+    """Normalize case, punctuation and whitespace on both sides of an evidence match.
+    匹配证据时，对引文和原文统一处理大小写、排印符号与空白。
     """
     text = text.replace("\u2019", "'").replace("\u2018", "'")
     text = text.replace("\u201c", '"').replace("\u201d", '"')
@@ -108,20 +98,15 @@ def fold_text(text: str) -> str:
 
 
 class SourceBlockLookup(dict[tuple[str, str], dict[str, Any]]):
-    """Lookup of readable source blocks plus partition-local input failures.
-
-    ``folded`` holds a SECOND index used only by :func:`atom_block`: folded text per source, both
-    per block and as joined runs of consecutive blocks. It is kept separate from the primary dict
-    so that everything iterating ``lookup.items()`` (notably the per-source digest computation)
-    sees exactly the same content it saw before this index existed.
+    """Keep normalized spans separate so ordinary iteration returns only original, readable blocks.
+    标准化的跨段文本单独存放，常规遍历只返回可读的原始文本块。
     """
 
     def __init__(self) -> None:
         super().__init__()
         self.failures: dict[str, list[str]] = {}
-        #: source_id -> list of (raw_text, folded_text, row) covering single blocks and runs.
-        #: BOTH forms are kept: storing only the folded text would make the "exact" test below a
-        #: folded-to-folded comparison, silently defeating the preference for exact matches.
+        #: Preserve both forms so the first pass can still prefer a literal quotation.
+        #: 同时保留原文和标准化文本，首轮匹配才能优先采用逐字引文。
         self.folded: dict[str, list[tuple[str, str, dict[str, Any]]]] = {}
 
     def record_failure(self, source_id: str, message: str) -> None:
@@ -131,10 +116,8 @@ class SourceBlockLookup(dict[tuple[str, str], dict[str, Any]]):
         self.folded.setdefault(source_id, []).append((text, fold_text(text), row))
 
     def match_folded(self, source_id: str, needle: str) -> dict[str, Any] | None:
-        """Return the earliest block supporting ``needle``, or None.
-
-        Exact RAW containment is tried first; a folded containment is accepted only when no exact
-        match exists, so an unambiguous quotation never depends on folding.
+        """Find the first supporting block. Try normalized text only if no literal match exists.
+        找出最早支持引文的文本块。逐字匹配落空后再尝试标准化文本。
         """
         folded_needle = fold_text(needle)
         if not folded_needle:
@@ -145,7 +128,8 @@ class SourceBlockLookup(dict[tuple[str, str], dict[str, Any]]):
                            if folded_needle in folded]
         if not chosen:
             return None
-        # Prefer the earliest ordinal, then the shortest span, then the block id.
+        # Break ties by source order, then span length and block identifier.
+        # 依次按原文顺序、跨度和文本块编号选取匹配项。
         return sorted(
             chosen,
             key=lambda pair: (pair[1].get("ordinal", 0),
@@ -155,7 +139,9 @@ class SourceBlockLookup(dict[tuple[str, str], dict[str, Any]]):
 
 
 def runtime_snapshot_targets() -> list[str]:
-    """Return one complete server-visible projection set for this build."""
+    """Return the complete set of projections produced for this edition.
+    返回本次构建产生的完整投影集合。
+    """
     targets = [
         "data/v1/graph.json",
         "data/v1/graph-v1.json",
@@ -188,13 +174,9 @@ def runtime_snapshot_targets() -> list[str]:
 
 
 def refresh_route_display_geometry() -> dict[str, Any]:
-    """Rebuild the simplified route display linework from THIS generation's inputs.
-
-    The 2026-10-11 scope correction requires the display line shape to belong to the
-    same version as the route facts, so it is regenerated here rather than carried over
-    from an older build.  It is derived only from published route edges plus ``exact``
-    anchors; an endpoint without an exact anchor yields a reported refusal, never an
-    invented line, and the road record is shared by every instance that uses it.
+    """Rebuild display lines from this edition's published edges and exact anchors to avoid stale
+    geometry.
+    用本版已发布的路线边和精确锚点重建显示线，避免沿用旧版几何数据。
     """
     payload = display.build()
     display.write_output(payload)
@@ -209,8 +191,8 @@ def emit_runtime_snapshot(program_version: str, tool_version: str) -> dict[str, 
         raise RuntimeError("routing context inputs are missing; refusing an incomplete snapshot")
     display_summary = refresh_route_display_geometry()
     if BUILD_METRICS is not None:
-        # Recorded as a projection stage: it re-derives display linework from the same
-        # source facts, and the metric surface only accepts the declared stage names.
+        # Attribute line generation to the projection stage in the build metrics.
+        # 构建计时将路线绘制数据的生成归入投影阶段。
         BUILD_METRICS.add("projection", detail=json.dumps(
             {"unit": "route_display_geometry",
              "roads": display_summary.get("roadCount"),
@@ -342,21 +324,16 @@ def iter_routes(*, report: Path | None = None) -> list[dict[str, Any]]:
     return routes
 
 
-# A no-change re-run must not re-read every block.  Measured before this change: 379 reads, 379
-# decodes and 2.824s of wall time on EVERY build, including a run where nothing changed, because
-# `block_lookup()` runs before the no-op fast path decides there is nothing to republish.
-#
-# The cache is keyed on the BLOCK MANIFEST's own content digest plus each block file's (size,
-# mtime_ns).  On a run where every stat matches, the stored text is reused and the file is NOT read;
-# any mismatch - a different manifest, a resized or touched block, a missing entry - falls back to
-# reading that file, so a change can never be served from a stale entry.  The cached text is
-# byte-identical to what a read would yield, so no digest, verdict or served byte can differ; this is
-# a read-avoidance cache, not an invalidation-skipping one.
+# Group cached text by manifest digest. Size and modification time describe the last
+# verified read of each block.
+# 按清单摘要划分文本缓存。文件大小和修改时间记录每个文本块上次核验时的状态。
 _BLOCK_TEXT_CACHE = ROOT / ".local-work" / "acquisition-workbench" / "v5-block-text-cache.json"
 
 
 def _block_cache_key() -> str:
-    """Content digest of the block manifest: the cache is only usable against THIS manifest."""
+    """Identify the source manifest that owns a cached set of text blocks.
+    用摘要标识这组缓存文本所属的来源清单。
+    """
     return canonical(read(BLOCK_MANIFEST))
 
 
@@ -411,8 +388,9 @@ def block_lookup(metrics: ExecutionMetrics | None = None, *, persist_cache: bool
         if not block_path.is_file():
             lookup.record_failure(source_id, f"block {block_id!r} is missing: {block_path}")
             continue
-        # Verify the bytes even when size and mtime are unchanged. Cache metadata
-        # and a manifest claim cannot authenticate a modified evidence file.
+        # Read and verify every file. Its bytes can change without changing its length or
+        # modification time.
+        # 每次都要读取文件并校验摘要，因为内容改变后文件长度和修改时间可能保持不变。
         try:
             started = time.perf_counter()
             raw = block_path.read_bytes()
@@ -434,12 +412,12 @@ def block_lookup(metrics: ExecutionMetrics | None = None, *, persist_cache: bool
             "text": text,
         }
         lookup[(source_id, text.rstrip("\n"))] = row
-        # Index this block for folded lookup, singly and as part of runs with the next few
-        # blocks of the SAME source. A needle that spans a line break can only be found in a
-        # joined run, because each block is a single line. Runs are built per source in ordinal
-        # order below, once every block is known.
+        # Group lines by source so a quotation can span blocks without crossing into another
+        # article.
+        # 按来源整理各行，引文可以跨越相邻文本块，但不得跨到其他文章。
         folded_rows.setdefault(source_id, []).append((row.get("ordinal", 0), text, row))
-    # Build joined runs of consecutive blocks per source, capped so the work stays linear-ish.
+    # Bound the number of adjacent blocks joined at each starting line.
+    # 限制每个起点可拼接的相邻文本块数，避免长文产生过多组合。
     for source_id, rows in folded_rows.items():
         rows.sort(key=lambda item: (item[0], str(item[2].get("blockId", ""))))
         for index, (_ordinal, text, row) in enumerate(rows):
@@ -466,9 +444,8 @@ def atom_block(atom: dict[str, Any], lookup: dict[tuple[str, str], dict[str, Any
         raise ValueError(f"source partition unavailable {source_id}: {detail}")
     matches = [row for (sid, line), row in lookup.items() if sid == source_id and needle in line]
     if not matches:
-        # Fall back to the folded index: needles are lower-case while captures are Title Case, and
-        # a needle may span the line breaks between consecutive blocks of the same source. Exact
-        # matches above are still preferred, so an unambiguous quotation never depends on this.
+        # A literal miss can still be a case difference or a quotation split across lines.
+        # 逐字匹配失败时，继续核对大小写差异和跨行引文。
         folded_match = getattr(lookup, "match_folded", None)
         if callable(folded_match):
             found = folded_match(source_id, needle)
@@ -487,7 +464,9 @@ def candidate_by_key() -> dict[tuple[str, int], dict[str, Any]]:
 
 
 def semantic_review() -> dict[str, dict[str, Any]]:
-    """Return explicit reviewed route decisions; missing input fails closed."""
+    """Require an explicit decision in the review ledger before granting access.
+    开放路线前须在复核台账中查到明确的批准记录。
+    """
     if not REVIEW.is_file():
         raise ValueError(f"missing explicit V5 semantic review: {REVIEW}")
     payload = read(REVIEW)
@@ -515,19 +494,9 @@ def qualify_formal_routes(
     dependency_plan: dict[str, Any] | None = None,
     persist_cache: bool = True,
 ) -> tuple[list[dict[str, Any]], list[str], dict[str, str]]:
-    """Consume frozen review facts before any formal projection is built.
-
-    A stale or malformed formal fact is revoked into a visible candidate in the
-    same build.  It cannot keep the old formal record alive, and it cannot stop
-    unrelated valid routes from publishing.
-
-    `persist_cache=False` makes the call PURE with respect to the on-disk
-    qualification cache.  Only the real build (which runs under `build_lock`)
-    may write that shared file: diagnostics and tests call this function
-    directly, and an unlocked concurrent write raced the build and produced a
-    STALE published verdict (one route withheld, reproduced 2026-09-18).  The
-    cache is a build artifact, so callers that are not the locked build must
-    leave it alone.
+    """Recheck frozen evidence before projection. Return stale routes to candidate status
+    individually and honor persist_cache when writing results.
+    生成投影前复核冻结证据。证据过期的路线逐条退回候选，是否写入缓存按 persist_cache 控制。
     """
     if not FROZEN_FACTS.is_file():
         raise ValueError(f"missing frozen review facts: {FROZEN_FACTS}")
@@ -556,9 +525,9 @@ def qualify_formal_routes(
     errors: dict[str, str] = {}
     for route in routes:
         if not isinstance(route, dict):
-            # A malformed candidate is handled by the route-boundary
-            # quarantine below; it must not abort qualification of unrelated
-            # declarations.
+            # Defer malformed candidates to route-level quarantine so unrelated routes can still
+            # qualify.
+            # 格式异常的候选交给单条路线的隔离检查，其他路线可继续核验。
             continue
         route_id = route.get("routeId")
         review = review_rows.get(route_id, {})
@@ -636,16 +605,14 @@ def qualify_formal_routes(
     return formal_routes, revoked, errors
 
 
-# Terms that evidence a directed traversal, an origin identity, or a map change.
-# They are matched case-insensitively against the atom's own needle (per-atom
-# claims) or the edge's whole ordered context (leg-level claims).
+# Match movement, origin and transition terms in the claim text or in the ordered context of a
+# complete leg.
+# 单项证据查自身引文，整段路线按原文顺序核对移动、起点和换图用语。
 _SOURCE_MANIFEST_CACHE: dict[str, dict[str, Any]] | None = None
 
-# Compound compass directions are genuine movement evidence even though they contain
-# a cardinal word as a substring ("southeast" contains "south").  Listed explicitly so
-# the word-boundary rule does not have to guess, and so "southeastern" (a place
-# description such as "the southeastern area of Gatefront Ruins") still counts as the
-# direction it names.
+# Match “southeast” as a complete direction. The adjective “southeastern” may only describe a
+# place.
+# “southeast”是完整方向词，“southeastern”可能只是方位形容词，应用词界区分。
 _COMPOUND_DIRECTIONS = (
     "northeast", "northwest", "southeast", "southwest",
     "northward", "southward", "eastward", "westward",
@@ -653,12 +620,8 @@ _COMPOUND_DIRECTIONS = (
 )
 
 
-# A rule change MUST invalidate cached verdicts, and relying on a human to remember
-# to bump the declared version has already failed TWICE in this lane (the
-# cross-map-mechanism gate, then the word-aware movement rule were each silently
-# masked by cache hits after the rule changed).  So the effective logic version is
-# DERIVED from the source of the rule functions themselves: editing a rule changes
-# the fingerprint automatically, with no memory required.
+# This list documents the checks. Cache invalidation uses the full module digest below.
+# 此表列出主要核验规则。缓存失效检查采用下方完整模块的摘要。
 _RULE_FUNCTIONS = (
     "justification_errors_for_edge",
     "_term_present",
@@ -669,26 +632,24 @@ _RULE_FUNCTIONS = (
     "cross_instance_mechanism_errors",
     "_host_diversity_errors",
     "_source_host",
-    # Movement must not be evidenced by an enemy drop-table row.  Registered here so the rule
-    # fingerprint MOVES when this behaviour changes - the same masking trap that caught this guard
-    # three times before (a behaviour change that left the fingerprint byte-identical).
+    # A drop-table row can describe a reward without implying movement.
+    # 掉落表中的奖励信息不能单独证明玩家移动过。
     "_is_enemy_drop_row",
     "movement_context_of",
-    # The REVERSE mechanism check: a DECLARED mechanism must be named by its own ordered context.
-    # Registered for the same reason as the others - a behaviour change that left the fingerprint
-    # byte-identical would silently reuse stale reviews.
+    # The ordered traversal text must name the declared mechanism.
+    # 路线声明的通行机制须在有序行路文本中有对应描述。
     "declared_mechanism_errors",
-    # The atom-level POSITIVE-EVIDENCE check: a `mechanism` claim must be named by its own atom text.
+    # Each mechanism claim also needs support in its own quotation.
+    # 每项机制结论也须由自身的引文支持。
     "mechanism_claim_positive_evidence_errors",
-    # The CONDITION LABEL must agree with its own conditions - registered for the same masking reason.
+    # Compare each condition label with the conditions it describes.
+    # 逐项比对条件标签与实际限制。
     "condition_label_consistency_errors",
 )
 
 
-# Rule BEHAVIOUR lives in two places: the functions AND the data they read.  Hashing
-# only the function sources missed the term lists, so adding a mechanism (or editing
-# any list) did NOT move the fingerprint - the masking bug a third time, in this very
-# guard.  Both halves are hashed now.
+# Terms and patterns affect verdicts even when the functions using them stay unchanged.
+# 即使调用函数不变，修改词表或匹配规则也可能改变核验结果。
 _RULE_DATA = (
     "_JUSTIFY_MOVEMENT_TERMS",
     "_JUSTIFY_TRANSITION_TERMS",
@@ -697,11 +658,8 @@ _RULE_DATA = (
     "_FORCED_MECHANISM_TERMS",
     "_WORD_BOUNDED_MECHANISM_TERMS",
     "_FAST_TRAVEL_PATTERNS",
-    # The proper-name compass PATTERN is behaviour, not decoration: it decides which spans can
-    # supply movement evidence.  `inspect.getsource(movement_context_of)` does NOT include this
-    # definition, so editing the pattern without registering it here would leave the fingerprint
-    # byte-identical and silently reuse stale reviews - the exact masking bug this guard has caught
-    # three times.  Registered for that reason.
+    # Compass words inside proper names cannot establish a movement direction.
+    # 专名中出现的方位词不能单独证明行进方向。
     "_PROPER_NAME_COMPASS_RE",
     "_ENEMY_ROW_NUMBER_RE",
     "_WIKI_UI_RE",
@@ -711,28 +669,9 @@ _RULE_DATA = (
 
 
 def rule_implementation_digest() -> str:
-    """Fingerprint the qualification rules by the SOURCE of the module that defines them.
-
-    History of this guard, because the shape of the fix is the answer to it:
-
-    1. Hashing a hand-written list of rule FUNCTION sources missed the DATA those rules
-       consulted, so editing a term list left the fingerprint byte-identical.
-    2. Hashing the functions AND the data still missed helpers the functions CALLED:
-       `_map_area`, `physical_only_text` and the text-stripping helpers are reached from
-       registered rules but were not themselves registered, so changing one changed
-       verdicts while `effective_logic_version()` stayed exactly the same and the
-       qualification and projection caches were reused.  A curated list is only as
-       complete as the last person to edit it.
-    3. The fix is to stop curating.  Every rule in this module is DEFINED HERE, so the
-       digest is taken over the module's own source text - all functions, all module
-       constants, every helper they call and the imported module sources they depend on.
-       A call the author forgets to register is inside the hashed text anyway, so the
-       class of defect is closed rather than the instance.
-
-    Scope is bounded deliberately: the hashed text is THIS module plus the sibling
-    modules it imports (whose bytes the rules transitively depend on).  It is not the
-    whole repository, and it is not re-read per request - the digest is computed once
-    per process and memoised.
+    """Hash whole rule modules so edits to helpers or term lists invalidate cached reviews
+    automatically.
+    对规则模块全文计算摘要，改动辅助函数或词表后就会自动使旧复核缓存失效。
     """
     return _module_content_digest()
 
@@ -763,14 +702,9 @@ _MODULE_CONTENT_DIGEST_CACHE: str | None = None
 
 
 def _module_content_digest() -> str:
-    """One digest over every byte that can change a rule's verdict.
-
-    The module's own source already contains every rule function, every helper they
-    call, every module constant they read, and the call sites that wire them together -
-    so a change anywhere in that behaviour moves the digest WITHOUT needing anyone to
-    remember to register it.  Sibling modules are added because the rules reach into
-    them, and their filenames are included so a module appearing or disappearing also
-    moves the result.  Memoised: the files are read once per process, not per request.
+    """Compute one process-local digest over all installed rule modules and their declared
+    dependencies.
+    对已安装的规则模块及列明的依赖计算统一摘要，每个进程只需计算一次。
     """
     global _MODULE_CONTENT_DIGEST_CACHE
     if _MODULE_CONTENT_DIGEST_CACHE is not None:
@@ -778,8 +712,9 @@ def _module_content_digest() -> str:
     digest = hashlib.sha256()
     for path in _rule_source_paths():
         payload = path.read_bytes()
-        # The NAME and the LENGTH frame each file, so a rename or a truncation cannot
-        # collide with a different file's contents.
+        # Frame each contribution with its file name and byte length so renamed modules change the
+        # digest.
+        # 给每段内容加上文件名和字节数，模块改名后摘要也会变化。
         digest.update(path.name.encode("utf-8"))
         digest.update(b"\x00")
         digest.update(str(len(payload)).encode("ascii"))
@@ -791,11 +726,9 @@ def _module_content_digest() -> str:
 
 
 def _stable_rule_data(value: Any) -> str:
-    """A deterministic text form for rule data of any container type.
-
-    Rule data mixes tuples, frozensets and dicts of tuples, which `canonical` (JSON)
-    cannot serialise directly; sets/frozensets are sorted and everything is rendered
-    with repr so the fingerprint is stable across runs.
+    """Render nested rule collections deterministically, sorting unordered sets before
+    serialization.
+    序列化嵌套的规则集合前先对无序集合排序，确保输出稳定。
     """
     def render(node: Any) -> Any:
         if isinstance(node, dict):
@@ -813,41 +746,28 @@ def _stable_rule_data(value: Any) -> str:
 
 
 def effective_logic_version() -> str:
-    """The declared version extended by the rule implementation digest."""
+    """Combine the declared version and the digest of the installed rules.
+    把声明的版本号与已安装规则的摘要合并为实际版本号。
+    """
     return f"{QUALIFICATION_LOGIC_VERSION}+rules:{rule_implementation_digest()[:16]}"
 
 
-# The rule functions are DEFINED BELOW this point, so the version cannot be baked
-# in at import time (doing so hashed "<missing>" for every rule and made the whole
-# guard a no-op - caught by probing rather than assumed).  It is resolved on first
-# access, after the module body has finished defining the rules.
+# Read the digest after module initialization so all dependencies are available.
+# 在模块初始化完成后读取摘要，确保所需依赖已就绪。
 
 
 
 def _compound_direction_present(text: str) -> bool:
-    """True when a compound compass direction appears, hyphen-insensitively.
-
-    A compound direction is often written hyphenated ("north-northeast") or with a
-    slash, so the hyphen must NOT act as a word boundary here.  Only the compound
-    list is matched this way; single-word terms keep hyphens word-internal so
-    "Cat-headed" cannot supply the movement term "head".
+    """Match compound directions such as north-northeast across hyphens and slashes.
+    匹配复合方向词时统一处理连字符和斜线，例如 north-northeast。
     """
     flattened = re.sub(r"[-/]", " ", text)
     return _contains_any(flattened, _COMPOUND_DIRECTIONS)
 
 
 def _term_present(term: str, text: str) -> bool:
-    """Word-aware presence test for a movement/transition term.
-
-    A bare substring test is wrong here for the same reason it was wrong for
-    mechanisms: "southeastern" contains "south", "leftover" contains "left", and
-    "mistake" contains "take ", so an unrelated sentence could supply movement
-    evidence it does not actually contain.  Rules:
-      * match at a leading word boundary;
-      * allow simple inflections (s/es/ed/ing) with a trailing word boundary;
-      * a term that already ends in a separator (e.g. "from ") carries its own
-        trailing boundary;
-      * CJK terms stay plain substring matches (no word boundaries).
+    """Require word boundaries so “leftover” cannot supply a turn to the left.
+    按完整词匹配，避免把 leftover 中的 left 误判为左转。
     """
     if not term:
         return False
@@ -856,18 +776,14 @@ def _term_present(term: str, text: str) -> bool:
     if term.endswith((" ", "-")):
         pattern = re.compile(r"(?<![a-z0-9-])" + re.escape(term))
     else:
-        # A hyphen is word-INTERNAL: "Cat-headed" must not supply the movement term
-        # "head", and "spirit-spring" is handled as its own explicit variant rather
-        # than by letting "spring" match loosely.
+        # Keep hyphens inside ordinary words so “Cat-headed” does not imply movement.
+        # 普通词内部的连字符不算词界，避免把 Cat-headed 中的 head 当作移动指令。
         pattern = re.compile(
             r"(?<![a-z0-9-])" + re.escape(term) + r"(?:s|es|ed|ing)?(?![a-z0-9-])")
     return bool(pattern.search(text))
 
-# Movement evidence must be evidence of TRAVEL.  A bare "from " is NOT: it appears
-# in drop descriptions ("dropped from an Omenkiller"), so it would grant
-# directed_movement to a route whose text describes a drop rather than a journey.
-# Removed after measuring that 1 live formal route relied on "from " alone, and its
-# text really did describe a drop.
+# Exclude “from” alone. It can identify the enemy that dropped an item.
+# from 也可以引出掉落物品的敌人，因此不能单凭这个词判定移动。
 _JUSTIFY_MOVEMENT_TERMS = (
     "go ", "walk", "head", "travel", "follow", "turn", "exit", "enter",
     "take ", "climb", "jump", "drop down", "drop onto", "drop to", "continue",
@@ -883,26 +799,24 @@ _JUSTIFY_TRANSITION_TERMS = (
 
 
 def _contains_any(text: str, terms: tuple[str, ...]) -> bool:
-    """Word-aware: any term present as a WORD (see _term_present)."""
+    """Check the vocabulary with the shared word-boundary rules.
+    按统一的词界规则查找词表中的任一条目。
+    """
     return any(_term_present(term, text) for term in terms)
 
 
-# An ENEMY DROP TABLE row from a wiki: a damage/rune number, a comma-separated drop list, and a
-# trailing dash ("Giant Land Octopus 707 Land Octopus Ovary , Octopus Head , Strip of White Flesh -").
-# Such a row is a DROP TABLE, not travel prose, and it must not supply movement evidence: the two
-# `Octopus Head` rows satisfied `directed_movement` for the published
-# physical-v5-drop-vulgar-militia-precipice purely because the ITEM NAME contains the noun "Head",
-# which matched the movement verb `head`.  Reproduced 2026-09-18; dropping both rows made the edge
-# report 8 directed_movement errors.
+# A drop row can include names such as “Octopus Head”, where “Head” describes loot.
+# 掉落表可能出现 Octopus Head 这样的物品名，其中的 Head 指掉落物的一部分。
 #
-# The predicate is deliberately NARROW - all three shapes must hold - because the alternative
-# (dropping the word "head", or requiring every atom to carry every claim kind) would discard real
-# evidence.  Measured on the corpus: it matches 10 rows and NONE of them contains travel prose.
+# Require a number, a comma-separated list and a trailing dash to avoid discarding travel prose.
+# 只有数字、逗号分隔的列表和末尾短横线同时存在时才识别为掉落行，以免漏掉行路说明。
 _ENEMY_ROW_NUMBER_RE = re.compile(r"\b\d{1,6}\b")
 
 
 def _is_enemy_drop_row(text: str) -> bool:
-    """True for a wiki enemy drop-table row, which is never traversal evidence."""
+    """Recognize enemy drop rows before searching for traversal evidence.
+    查找移动证据前先识别敌人掉落表中的行。
+    """
     value = text.strip()
     if not value.endswith("-"):
         return False
@@ -911,90 +825,64 @@ def _is_enemy_drop_row(text: str) -> bool:
     return bool(_ENEMY_ROW_NUMBER_RE.search(value))
 
 
-# A COMPASS word that begins a PROPER NAME is not a direction of travel: "West Capital Rampart",
-# "East Windmill Pasture", "North Site of Grace".  The movement term list contains the bare compass
-# words, so such a name supplied `directed_movement` on its own.  Measured on the corpus: this
-# pattern affects 7 atoms and NONE of them is a genuine instruction - the risk case (a capitalized
-# compass following a movement verb, e.g. "Head West") does not occur anywhere in the corpus.
+# In “West Capital Rampart”, West belongs to the destination name.
+# West Capital Rampart 中的 West 属于地名，不能据此推断行进方向。
 #
-# Only a CAPITALISED compass immediately followed by another capitalised word is removed, so
-# lowercase directions ("head west", "north of the grace") are untouched and the compound-direction
-# detector still sees them.
+# Match two consecutive capitalized words so instructions such as “head west” survive.
+# 要求连续两个词都以大写字母开头，保留 head west 等小写指令。
 _PROPER_NAME_COMPASS_RE = re.compile(
     r"\b(?:North|South|East|West|Northern|Southern|Eastern|Western)\s+(?=[A-Z][a-z])")
 
-# WIKI UI FURNITURE is not evidence.  "Map Link" is a hyperlink label a wiki appends after a
-# location description, and the transition term list contains "map", so an appended link label
-# supplied `map_transition` for physical-v5-dexterity-knot-boilprawn - whose only transition evidence
-# was that label.  Same family as the item name "Octopus Head" supplying `head` and the place name
-# "West Capital Rampart" supplying `west`: a LABEL matched a term.
+# A “Map Link” label points readers to a website. It gives no evidence of a map change.
+# Map Link 是网页上的链接文字，不能据此判定玩家切换了地图。
 #
-# Only wiki furniture is listed.  Locative phrases ("north of X") are NOT excluded: the compass
-# words are deliberate movement terms, so treating a positional phrase as insufficient is a SEMANTIC
-# rule decision affecting 6 published routes - recorded for the coordinator, not taken here.
+# Keep relative descriptions such as “north of” for the location checks.
+# 保留 north of 等相对方位，供后续位置核查使用。
 _WIKI_UI_RE = re.compile(
     r"(?:\bMap\s+Link\b|\bSee the below gif[^.]*|\bgif for a quick guide[^.]*)", re.I)
 
-# A MAP'S OWN NAME can contain a compass word: "Liurnia, North's Map", "Limgrave, West's Map".  The
-# movement term list holds the bare compass words, so physical-v5-map-liurnia-north satisfied
-# `directed_movement` on the compass inside the name of the very item it acquires - the same
-# circularity as "West Capital Rampart" (the route's origin name) supplying `west`.
+# Map titles such as “Liurnia, North’s Map” may contain a direction word.
+# 地图道具名称可能带有方向词，例如 Liurnia, North’s Map 中的 North。
 #
-# ONLY the compass word is removed, not the whole name: a zero-width match keeps "'s Map" intact.
-# That is deliberate.  Removing the whole name would also delete the word "Map", which 3 further
-# published routes use for `map_transition` - and whether the word "Map" inside an item's own name can
-# support `map_transition` is a SEMANTIC question of the same kind as the locative one, so it is
-# recorded for the coordinator rather than settled by a name-stripping side effect.  Measured: the
-# narrow form flips 1 published route; the blanket form would flip 4.
+# Remove only the direction here. A separate rule evaluates the meaning of “Map”.
+# 这里只去掉方向词，将 Map 留给专门的换图规则判断。
 _MAP_NAME_COMPASS_RE = re.compile(
     r"\b(?:North|South|East|West)(?=(?:'s|s')\s+Map\b)")
 
 
 def _strip_wiki_ui(text: str) -> str:
-    """Remove wiki UI furniture (link labels, "see the below gif" pointers) from evidence text."""
+    """Strip link labels and media instructions from the source text.
+    去除原文中的链接标签与查看图片的提示。
+    """
     return _WIKI_UI_RE.sub(" ", str(text or ""))
 
 
-# The word "Map" is a TRANSITION TERM, but in practice it appears in these declarations only as an
-# ITEM NAME or a wiki PRODUCT LABEL - never as an action of switching maps.  The coordinator's audit
-# named this precisely: an acquired map's own name is an ITEM IDENTITY, not a map-transition event, so
-# it must not supply `map_transition`; the genuine evidence for a transition is ordered connection
-# prose ("enter the waygate", "take the lift", "use the sending gate") or a real location sentence.
+# Exclude map titles from transition evidence to avoid confusing the item with a change of area.
+# 核对换图证据时排除地图道具名称，避免误判为跨区域移动。
 #
-# Measured before landing: of the 12 published routes where "map" appears, removing these spans
-# removes the word entirely; 6 of them then have NO transition evidence at all (physical-v5-map-altus,
-# map-leyndell-royal-capital, map-limgrave-east, map-limgrave-west, map-liurnia-west, map-mt-gelmir,
-# map-weeping-peninsula - the routes the audit named), while 5 keep real evidence (grace/enter/reach)
-# and stay published.  Only the TRANSITION role is affected: the same text remains available for
-# IDENTITY and relative-LOCATION claims.
+# Retain the original wording for identity and relative-location checks.
+# 核对物品身份和相对位置时仍使用原文。
 _MAP_AS_ITEM_NAME_RE = re.compile(
-    r"(?:[\w’'\-]*'s\s+Map\b"          # "Mt. Gelmir's Map", "Limgrave, West's Map"
-    r"|\bMap\s*\([^)]*\)"               # "Map (Altus Plateau)"
-    r"|\bMap:\s*[\w,'’\- ]*"            # "Map: Limgrave, West"
-    r"|\b(?:Elden Ring|Shadow of the Erdtree)\s+Map\b)",  # "Elden Ring Map here"
+    # Match “Mt. Gelmir's Map”, “Map (Altus Plateau)”, “Map: Limgrave, West” and “Elden Ring Map”.
+    # 依次匹配所有格地名、括号地名、冒号后的地名和游戏地图标签。
+    r"(?:[\w’'\-]*'s\s+Map\b"
+    r"|\bMap\s*\([^)]*\)"
+    r"|\bMap:\s*[\w,'’\- ]*"
+    r"|\b(?:Elden Ring|Shadow of the Erdtree)\s+Map\b)",
     re.I)
 
 
 def _strip_item_name_map(text: str) -> str:
-    """Remove spans where "Map" is an ITEM NAME or a wiki product label, not a transition action."""
+    """Remove item titles and site labels before looking for map transitions.
+    判断换图动作前，先滤掉地图道具名称和网页标签。
+    """
     return _MAP_AS_ITEM_NAME_RE.sub(" ", str(text or ""))
 
 
 def movement_context_of(atom_texts: list[str]) -> str:
-    """The part of a route's PHYSICAL evidence that may establish MOVEMENT.
-
-    Two kinds of text are excluded, both PER ATOM, exactly as fast-travel sentences are stripped per
-    atom by `physical_only_text`:
-
-      * ENEMY DROP-TABLE ROWS - an item name such as "Octopus Head" must not supply the movement verb
-        `head`.  Per-atom (not per-sentence) granularity is required because table rows carry no
-        sentence punctuation, so a cheap sentence split merged several rows into one fragment and the
-        'Octopus Head' row survived - measured, and the first version of this function did exactly
-        that;
-      * PROPER-NAME COMPASS WORDS - "West Capital Rampart" is a place name, not a direction.
-
-    Neither exclusion drops a whole ATOM: the text is kept with only the offending span removed, so a
-    route may still combine SEVERAL atoms into one leg and genuine travel prose is preserved verbatim.
+    """Extract possible movement instructions per quotation, excluding drops and compass words in
+    names.
+    逐条引文提取可能的移动指令，排除掉落表和专名中的方位词。
     """
     kept = []
     for raw in atom_texts:
@@ -1011,62 +899,44 @@ def movement_context_of(atom_texts: list[str]) -> str:
 
 _FORCED_MECHANISM_TERMS = {
     "spirit_spring": ("spirit spring", "spiritspring", "spirit-spring", "灵泉"),
-    # `sending gate` is the in-game name of the Four Belfries portals; measured on
-    # physical-v5-stormhawk-deenh-four-belfries, whose only mechanism sentence reads
-    # "Use the sending gate" - a genuine synonym missing from this table.
+    # The Four Belfries instructions call a portal a “sending gate”.
+    # 四钟楼的行路说明用 sending gate 指传送门。
     "portal": ("portal", "waygate", "teleport", "传送", "trap chest",
                "trapped chest", "陷阱箱", "sending gate"),
     "elevator_lift": ("elevator", "shortcut lift", "lift", "电梯", "升降"),
     "ladder": ("ladder", "梯子", "下梯"),
-    # The gerund/bare forms are the same downward motion: measured on
-    # physical-v5-accessory-dragoncrest-shield-plus-two, whose evidence says
-    # "gotten to by jumping off the side of a staircase" - no literal "jump down".
+    # “Jumping off” a staircase also describes a downward jump.
+    # 楼梯旁的 jumping off 也表示向下跳。
     "jump_down": ("drop down", "jump down", "descend", "跳下", "落下",
                   "jumping off", "jump off"),
     "coffin": ("coffin", "棺材"),
-    # Fast travel is a MENU mechanism, not a physical traversal, so a cross-instance
-    # edge declared as `walk` whose text commands it must be refused like any other
-    # hidden mechanism.  Found by sweeping the gate for the fast-travel blind spot
-    # that let a fast-travel-only route be published (previous round): the origin and
-    # movement checks were fixed there, but the mechanism gate was still blind.
+    # Fast travel requires a menu action. A cross-area walk cannot silently rely on it.
+    # 快速旅行需要操作菜单，跨区步行路线若依赖传送就必须明确标出。
     "fast_travel": ("fast travel", "fast-travel", "fasttravel", "quick travel"),
-    # --- Vocabulary extended to the kinds whose mechanism IS well-defined in its own text, measured rather than
-    # assumed: per-kind coverage of the atom text is stairs 3/3, sealed_chest 2/2, locked_door 5/6, and each table
-    # refuses 0 PUBLISHED routes in BOTH directions (they also enable the FORWARD guard, which refuses a plain
-    # `walk` whose text names the mechanism - measured, 0 published for each of these four).
-    # NOT added, deliberately:
-    #   * `chest` - a bare "chest" term collides with the TRAP-CHEST PORTAL, which the `portal` table already
-    #     covers as "trap chest".  Adding it refused a PUBLISHED route (physical-v5-promotion-pickup-lot10000960,
-    #     a cross-instance edge whose text says "head west to spot a chest") even though opening a chest is not
-    #     how that edge traverses.  A chest mechanism needs a phrase scoped to opening/looting, not the noun;
-    #   * `talk` (coverage 2/20), `npc_death` (13/16), `enemy_drop` (8/27) - their evidence is NARRATIVE ("talk to
-    #     Ranni", "defeating the boss", "foes drop X") so a vocabulary test would measure prose style, not the
-    #     mechanism.  They stay UNCHECKED by construction and that limitation is reported, not hidden.
+    # Match stairs, sealed chests and locked doors against the wording in their own evidence.
+    # 楼梯、封印宝箱和上锁的门都要用对应引文中的实际措辞核对。
     "stairs": ("stairs", "staircase", "stairway"),
     "sealed_chest": ("sealed", "seal", "unlock"),
     "locked_door": ("locked door", "locked", "stonesword key", "imp seal", "imp statue"),
     "illusory_wall": ("illusory", "hidden wall", "reveal a room"),
 }
 
-# Mechanisms whose words are often part of a LONGER, unrelated word.  For these a
-# bare substring test is wrong: "uplift"/"liftside" must not read as a lift ride.
-# Reproduced while building the portal fixture.
+# Require word boundaries around “lift” to avoid matching “uplift” or “liftside”.
+# 用词界限制 lift 的匹配范围，避免把 uplift 或 liftside 误认作升降机。
 _WORD_BOUNDED_MECHANISM_TERMS = frozenset({
     "lift", "elevator", "portal", "ladder", "coffin", "descend", "ladder down",
 })
 
 
 def _mechanism_term_present(term: str, context: str) -> bool:
-    """True when `term` occurs as a WORD (tolerating simple inflections).
-
-    Delegates to the shared word-aware matcher so mechanisms and movement terms
-    cannot drift apart: "uplift"/"liftside" must not read as a lift ride, and
-    "coffins" is just a plural.
+    """Apply the same word rules to mechanism names and movement, allowing simple inflections.
+    通行机制和移动指令共用词界规则，并保留常见词形变化。
     """
     return _term_present(term, context)
 
 
-# Phrases that turn a mechanism word into a PLACE NAME rather than a traversal.
+# These phrases can make a mechanism word part of a place name.
+# 这些固定搭配里的机制词可能是地名的一部分。
 _PLACE_NAME_CONTEXT = (
     "site of grace", "abandoned coffin", "coffin site", "coffin grace",
     "church", "catacomb", "ruins", "cave", "tunnel", "village", "manor",
@@ -1074,11 +944,8 @@ _PLACE_NAME_CONTEXT = (
 
 
 def _is_place_name_mention(mechanism: str, context: str) -> bool:
-    """True when the mechanism word appears only as part of a PLACE name.
-
-    Currently only a concern for `coffin`, which is both a traversal and the name
-    of the Abandoned Coffin grace.  Kept narrow and explicit rather than heuristic:
-    the mechanism word must be adjacent to a place/location word.
+    """Distinguish a ride in a coffin from a reference to the Abandoned Coffin grace.
+    区分乘坐石棺移动的动作和对“弃置棺材”赐福的引用。
     """
     if mechanism != "coffin":
         return False
@@ -1086,7 +953,8 @@ def _is_place_name_mention(mechanism: str, context: str) -> bool:
     if index < 0:
         return False
     window = context[max(0, index - 40):index + 40]
-        # a traversal reads as an ACT, so require a travel verb nearby to believe it
+        # Look for a nearby action verb before treating the coffin as transport.
+        # 附近出现对应的移动动词时，才能把石棺认作交通工具。
     travel_verbs = ("ride", "climb", "enter", "get in", "get inside", "inside the",
                     "take the", "drop into", "descend", "travel in")
     if any(verb in window for verb in travel_verbs):
@@ -1098,20 +966,8 @@ def declared_mechanism_errors(
     edge: dict[str, Any],
     atoms: list[dict[str, Any]],
 ) -> list[str]:
-    """The REVERSE of `cross_instance_mechanism_errors`: a DECLARED mechanism must be SUPPORTED.
-
-    The forward check refuses a plain `walk` whose text names a mechanism.  Nothing checked the other
-    direction, so a declaration could name a mechanism its own evidence never mentions - measured: 4
-    published routes did, and a single Gatefront Ruins atom was borrowed to carry `supports=["mechanism"]`
-    on 26 edges.  This closes that asymmetry.
-
-    Scope, deliberately narrow so it cannot over-reject:
-      * only mechanisms with a term table are checked, since the others have no vocabulary to match;
-      * only edges that are NOT plain walk, because `walk` is the absence of a mechanism and is what the
-        forward check targets;
-      * only when the edge CARRIES at least one atom, since an edge with no evidence is a different defect;
-      * the whole ordered context is used, matching the composer's documented rule that a later sentence of
-        the same edge may carry the fact.
+    """Check that the ordered evidence for an edge names its declared mechanism.
+    逐段核对行路证据是否提到了该段路线声明的通行机制。
     """
     mechanism = str(edge.get("mechanism") or "")
     terms = _FORCED_MECHANISM_TERMS.get(mechanism)
@@ -1130,29 +986,13 @@ def mechanism_claim_positive_evidence_errors(
     edge: dict[str, Any],
     atoms: list[dict[str, Any]],
 ) -> list[str]:
-    """An atom CLAIMING `mechanism` support must name a mechanism in its own text.
-
-    Measured defect this closes: of the 198 atoms carrying `supports=["mechanism"]`, 61 name NO mechanism word -
-    not a synonym, not a translation - so the claim asserts something its own evidence does not say.  The reverse
-    check already refuses an edge whose DECLARED mechanism is unsupported; this refuses the atom-level CLAIM.
-
-    SCOPE, and WHY it is narrow - the protection is the PER-MECHANISM TABLE LOOKUP, which I checked rather than
-    assumed: using the VOCABULARY-WIDE test instead (any mechanism word from ANY table satisfies the claim)
-    refuses **17 PUBLISHED edges**, and **9** even when a generous word list is added.  Looking up only the
-    DECLARED mechanism's own terms refuses **0** published edges while still refusing the measured defects.
-    NOTE: `walk` is NOT a mechanism - it is the ABSENCE of one and has no term table - so the lookup already
-    excludes it, and an explicit walk clause would be REDUNDANT.  I checked that before claiming it: the table
-    lookup alone is what protects.  The same lookup also leaves the 10 declared kinds that have no term table
-    (talk, enemy_drop, chest, npc_death, locked_door, stairs, sealed_chest, illusory_wall, puzzle, boss_gate)
-    untouched, which is a real limitation rather than a virtue: they have no vocabulary to test against.
-      * only when the edge CARRIES at least one mechanism-claiming atom, and only when EVERY such atom is silent:
-        one atom that names the mechanism is enough, matching the composer's rule that atoms of the same edge
-        combine.
-    Result on the corpus: 30 declarations refused, 0 published.
+    """A quotation claiming a mechanism must contain the supporting wording itself.
+    某条引文若用于证明通行机制，依据必须出现在这条引文自身。
     """
     mechanism = str(edge.get("mechanism") or "")
     if mechanism not in _FORCED_MECHANISM_TERMS:
-        # This covers `walk` too: walk is not a mechanism and has no term table.
+        # Ordinary walking has no mechanism vocabulary and cannot support this claim.
+        # 普通步行没有对应的机制词表，不能用于证明特殊通行机制。
         return []
     terms = _FORCED_MECHANISM_TERMS[mechanism]
     claiming = [atom for atom in atoms if "mechanism" in (atom.get("supports") or [])]
@@ -1169,18 +1009,8 @@ def mechanism_claim_positive_evidence_errors(
 
 
 def condition_label_consistency_errors(edge: dict[str, Any]) -> list[str]:
-    """A route's `conditionStatus` label must AGREE with its own `requires` list.
-
-    Measured defect this closes: the perfect correlation between the two was an AUTHORING CONVENTION, not an
-    enforced invariant.  Relabelling a published edge `required` -> `none_required` while KEEPING its `requires`
-    produced ZERO errors - so a future declaration could carry a label that misinforms a consumer about whether the
-    route has a prerequisite.  The declaration-side validator enforces that each value is individually legal but
-    never compares the two.
-
-    Deliberately narrow, and measured before landing: only the DIRECT CONTRADICTION is refused - `required` with an
-    EMPTY `requires`, or `none_required` with a NON-EMPTY one.  Any other status is left alone, because a status
-    this rule does not know must not be silently reinterpreted.  Blast radius on the corpus: 0 edges, so no
-    existing route changes verdict; the rule exists to stop the CONTRADICTION being introduced.
+    """Reject a condition label that contradicts the actual requirement list.
+    条件标签与实际限制列表矛盾时，拒绝该声明。
     """
     status = str(edge.get("conditionStatus") or "")
     requires = edge.get("requires") or []
@@ -1194,8 +1024,9 @@ def condition_label_consistency_errors(edge: dict[str, Any]) -> list[str]:
 
 
 def _map_area(map_id: str) -> str:
-    """Coarse area component (m60/m12/...), used to tell a TILE change from a
-    real MAP-INSTANCE transition."""
+    """Extract the area prefix to distinguish a tile boundary from a change of map instance.
+    提取区域前缀，用来区分同一区域内的图块边界与地图实例切换。
+    """
     return str(map_id or "").split("_")[0]
 
 
@@ -1203,30 +1034,27 @@ def cross_instance_mechanism_errors(
     edge: dict[str, Any],
     atoms: list[dict[str, Any]],
 ) -> list[str]:
-    """A change of map INSTANCE declared as plain `walk` needs a mechanism.
-
-    Crossing between m60 tiles is normally walking the same place, but moving
-    between two different map AREAS (m32 -> m60, m60 -> m11, ...) is a real map
-    instance transition.  Declaring that as `walk` with no mechanism support is
-    the reported "单段 walk 声明缺机制证明" defect.  When the edge's own text
-    names a forced mechanism (a spirit spring, a portal, a lift, ...) the
-    declaration must not be plain walk.
+    """Check that a change of map area has a supported mechanism. Ordinary tile boundaries allow
+    walking.
+    跨地图区域时须核对传送门、升降机等通行机制。同一区域内跨图块可以按步行处理。
     """
     from_area = _map_area(str(edge.get("fromMapId") or ""))
     to_area = _map_area(str(edge.get("toMapId") or ""))
     if not from_area or not to_area or from_area == to_area:
-        return []                       # same area: normal tile traversal
+        # Missing or matching prefixes do not establish a change of area.
+        # 前缀缺失或相同时无法确认跨区。
+        return []
     if str(edge.get("mechanism") or "") != "walk":
-        return []                       # an explicit mechanism is already declared
+        # Check explicit mechanisms separately against their supporting text.
+        # 已经声明的机制由单独的引文核对规则检查。
+        return []
     context = " ".join(str(atom.get("needle") or "") for atom in atoms).lower()
     for mechanism, terms in _FORCED_MECHANISM_TERMS.items():
         if not any(_mechanism_term_present(term, context) for term in terms):
             continue
         if _is_place_name_mention(mechanism, context):
-            # The word names a PLACE, not the traversal mechanism.  "Abandoned
-            # Coffin" is a grace; "Coffin" in a site-of-grace name must not be read
-            # as riding a coffin across a map instance.  Same distinction I first
-            # applied only in the test file - it belongs in the gate itself.
+            # The Abandoned Coffin grace shares its name with a means of transport.
+            # “弃置棺材”是赐福名，不能仅凭地名推断玩家乘坐了石棺。
             continue
         return [
             "cross-map-instance edge declared as plain walk but its ordered "
@@ -1235,11 +1063,8 @@ def cross_instance_mechanism_errors(
 
 
 def _source_host(source_id: str) -> str:
-    """Network host of a source, or '' when it is not an online source.
-
-    Used only to detect the "one network host masquerading as two independent
-    spatial sources" case: a host is ONE publisher, so two source ids from the
-    same host are not independent spatial evidence for a leg-level claim.
+    """Identify the publisher by network host, returning an empty string for offline sources.
+    按网络主机识别发布方，离线来源返回空字符串。
     """
     sources = _source_manifest()
     url = str((sources.get(source_id) or {}).get("url") or "")
@@ -1267,13 +1092,9 @@ def _source_manifest() -> dict[str, dict[str, Any]]:
 
 
 def _host_diversity_errors(atoms: list[dict[str, Any]]) -> list[str]:
-    """Refuse two "independent" online sources that are the SAME publisher.
-
-    A leg-level fact (a directed crossing) must rest on genuinely distinct
-    evidence.  Two source ids from one network host are one publisher, so using
-    them as two independent sources is a duplicate masquerade.  A single online
-    source plus native/param sources stays allowed - that is one online witness
-    plus the game's own data, which is the normal shape here.
+    """Treat references from the same host as one publisher when checking independent traversal
+    evidence.
+    核对通行证据是否相互独立时，同一主机下的多个来源按一个发布方计算。
     """
     hosts: dict[str, set] = {}
     online_ids = []
@@ -1305,23 +1126,21 @@ _FAST_TRAVEL_PATTERNS = (
 
 
 def _is_fast_travel(text: str) -> bool:
-    """True when the text instructs FAST TRAVEL rather than physical movement."""
+    """Identify instructions that use the fast-travel menu.
+    识别要求玩家通过菜单快速旅行的指令。
+    """
     lowered = text.lower()
     return any(pattern in lowered for pattern in _FAST_TRAVEL_PATTERNS)
 
 
 def physical_only_text(text: str) -> str:
-    """Return `text` with any FAST-TRAVEL SENTENCE removed.
-
-    Exclusion is sentence-level, not atom-level: a source often writes
-    "Fast Travel to the grace, then walk north to the chest", where the walk IS real
-    traversal evidence.  Dropping the whole atom would discard it, so only the
-    sentences that command fast travel are stripped.
+    """Remove fast-travel clauses while preserving walking instructions in the same quotation.
+    去除快速旅行的分句，保留同一引文内的步行指令。
     """
     if not _is_fast_travel(text):
         return text
-    # Split on sentence ends AND on the clause connectors sources actually use
-    # ("Fast Travel to X, then walk north" - a comma, not a full stop).
+    # A comma before “then” can separate a fast-travel command from the walk that follows.
+    # then 前的逗号也可能把传送指令和后续步行分开。
     sentences = re.split(
         r"(?<=[.!?;])\s+|,\s*(?=(?:then|and then|afterwards?|next)\b)",
         text, flags=re.IGNORECASE)
@@ -1335,31 +1154,22 @@ def justification_errors_for_edge(
     route: dict[str, Any],
     atoms: list[dict[str, Any]],
 ) -> list[str]:
-    """Return the reasons an edge's claimed route facts are not justified.
-
-    A support label written into the declaration is a CLAIM, not proof.  This
-    checks the claim against the atom's own resolved needle text (per-atom facts)
-    and against the edge's ordered context (leg-level facts).  Nothing here reads
-    coordinates or invents prose: it only refuses to promote a fact the cited
-    text does not contain.
+    """Verify each claim against its own quotation and each leg against the evidence in traversal
+    order.
+    用各自的引文核对每项结论，再按行进顺序验证整段路线的证据。
     """
-    # The edge's ORDERED composable context: the atoms in declaration order,
-    # concatenated.  Leg-level facts must be covered by the whole context; a
-    # single destination sentence must not grant the whole route.
+    # Combine quotations in declaration order so a destination alone cannot establish a whole leg.
+    # 按声明顺序汇合引文，避免只凭终点描述认定整段路线。
     context = " ".join(str(atom.get("needle") or "") for atom in atoms).lower()
-    # Traversal evidence must come from PHYSICAL text: the fast-travel SENTENCES are
-    # stripped (sentence-level, so a genuine walk written after a fast-travel clause in
-    # the SAME atom is preserved), and an atom containing only fast travel contributes
-    # nothing.  If no physical evidence remains the edge is refused.
+    # Remove menu travel per clause to preserve a physical walk described in the same evidence.
+    # 按分句排除菜单传送，保留这段证据中描述的实际行走过程。
     physical_context = " ".join(
         _MAP_NAME_COMPASS_RE.sub(
             " ", _strip_item_name_map(_strip_wiki_ui(physical_only_text(str(atom.get("needle") or "")))))
         for atom in atoms
     ).lower()
-    # Movement evidence specifically must not come from an ENEMY DROP TABLE row: the item name
-    # "Octopus Head" contains the noun "head", which matched the movement verb `head` and made a
-    # published edge's `directed_movement` pass on drop-table text alone.  Only whole drop-table ATOMS
-    # are removed, so genuine multi-atom evidence and real travel prose still work.
+    # Reject loot rows before checking movement verbs such as “head”.
+    # 识别 head 等行进动词前先剔除掉落表行，以免误读物品名。
     movement_context = movement_context_of([str(atom.get("needle") or "") for atom in atoms])
     errors_pre = _host_diversity_errors(atoms)
     errors_pre.extend(cross_instance_mechanism_errors(edge, atoms))
@@ -1380,17 +1190,9 @@ def justification_errors_for_edge(
                 "enemy DROP TABLE row is not movement evidence) "
                 f"({atom.get('atomId')})")
         if "origin_identity" in supports and origin_name:
-            # Cover the origin by NAME TOKENS, not only the exact string: sources
-            # paraphrase ("Fort Haight West" vs "Fort Haight").  Every significant
-            # token of the origin name must appear somewhere in the edge's ordered
-            # context; a single missing token means the text does not name this
-            # starting grace, which is exactly the reported defect class.
-            # The origin must be named by the PHYSICAL (non-fast-travel) context:
-            # "Fast Travel back to X" does not prove the route physically STARTS at
-            # X.  Reproduced on physical-v5-east-windmill-noble-set, whose only
-            # origin-naming atom is
-            #   "Fast Travel back to the Forest-Spanning Greatbridge ... use the
-            #    Sending Gate to return to Goldmask's location."
+            # Require every significant part of the grace name in the physical route. A menu
+            # destination cannot prove the origin.
+            # 起点赐福名中的主要词语都须出现在实际行路说明中，传送菜单里的目的地不能证明出发位置。
             tokens = [t for t in re.split(r"[^a-z0-9]+", origin_name) if len(t) > 3]
             if tokens and not all(token in physical_context for token in tokens):
                 missing = [token for token in tokens if token not in physical_context]
@@ -1401,10 +1203,8 @@ def justification_errors_for_edge(
                     f"origin (missing {missing} in {atom.get('atomId')})")
         if "map_transition" in supports and not _contains_any(
                 physical_context, _JUSTIFY_TRANSITION_TERMS):
-            # Physical context, for the same reason as movement and origin: a
-            # fast-travel instruction moves the player through a MENU, so it cannot
-            # establish a map transition of the traversable route.  Latent when found -
-            # no live declaration relied on it - but the three checks must agree.
+            # A transfer through a menu cannot establish how a walker crosses a map boundary.
+            # 菜单传送记录无法说明玩家如何步行跨越地图边界。
             errors.append(
                 "map_transition claimed but the edge's ordered PHYSICAL context has no "
                 f"transition term (fast-travel text is not a traversal) "
@@ -1437,7 +1237,9 @@ def build_shared_projection(
     acquisitions: dict[str, dict[str, Any]],
     lookup: SourceBlockLookup,
 ) -> dict[str, Any]:
-    """Join real local relations to a shared edge/query compatibility layer."""
+    """Join local acquisition relations to shared route edges and queries.
+    将本地获取关系关联到共用路线边和查询记录。
+    """
     scenes: list[dict[str, Any]] = []
     all_edges: dict[str, dict[str, Any]] = {}
     all_proof_bundles: list[dict[str, Any]] = []
@@ -1514,8 +1316,9 @@ def build_shared_projection(
                 relation, endpoint = relation_endpoint(acquisitions, binding)
                 if binding["entityId"] not in {i.get("item") for i in relation.get("items", [])}:
                     raise ValueError("entity is not yielded by this relation")
-                # A product may reuse an endpoint only when its complete physical
-                # identity agrees. Neither name nor coordinate proximity is a join.
+                # Reuse an endpoint only on a complete physical match. Nearby coordinates and
+                # identical names can be ambiguous.
+                # 只有实物标识完整匹配时才能共用终点，同名或位置接近的物件可能属于不同实例。
                 matching = [nid for nid, ep in endpoint_by_node.items()
                             if physical_identity(ep) == physical_identity(endpoint)]
                 node_id = binding.get("routeNodeId")
@@ -1616,12 +1419,9 @@ def build_registry(
         dependency_digest = canonical([dependency_routes.get(route_id, {}).get("digest"),
                                        (review_rows or {}).get(route_id)])
         cached_fragment = projection_cache.get(route_id, {})
-        # The projection cache must be keyed by the RULE too, not only by the
-        # route's input digest: a qualification/justification rule change alters
-        # the verdict for unchanged inputs.  Without this check a rule change was
-        # silently masked (reproduced 2026-09-17: the cross-map-mechanism gate
-        # revoked 6 routes in-process, yet the build republished the previous 77
-        # from cache with noOpFastPath=True).
+        # Include the rule version in the cache key because revised checks can change an unchanged
+        # route's verdict.
+        # 核验规则改变后，同一路线也可能得到不同结论，因此缓存键须包含规则版本。
         if (
             route_id not in changed_route_ids
             and cached_fragment.get("digest") == dependency_digest
@@ -1722,19 +1522,9 @@ def build_registry(
                 requires = edge.get("requires", [])
                 if not isinstance(requires, list) or any(not isinstance(value, str) for value in requires):
                     raise ValueError(f"{edge_id}: requires must be a list of strings")
-                # A declared proof atom cannot confer a route fact by merely
-                # carrying a self-written support label.  Every claimed
-                # `directed_movement` / `origin_identity` must be JUSTIFIED by the
-                # atom's own needle text, and facts shared by the whole edge must
-                # appear somewhere in the edge's ordered context:
-                #   * directed_movement -> a movement term in that atom's needle;
-                #   * origin_identity   -> the route's origin name in that atom's
-                #     needle OR in the edge's context (a later sentence may name
-                #     the leg, so the whole-edge context is accepted);
-                #   * map_transition    -> a transition term in the edge context.
-                # A route that fails this is revoked to a candidate with a precise
-                # reason instead of being published as formal, and unrelated
-                # routes are untouched.
+                # Check the wording behind each claimed movement and origin before validating the
+                # full leg.
+                # 核验整段行程前，先检查移动和起点结论是否有对应原文支持。
                 justification_errors = justification_errors_for_edge(edge, route, atoms)
                 if justification_errors:
                     raise ValueError("; ".join(justification_errors))
@@ -1956,7 +1746,9 @@ def project_graph(graph: dict[str, Any], routes: list[dict[str, Any]], acquisiti
 
 
 def project_shared_graph(graph: dict[str, Any], shared: dict[str, Any], acquisitions: dict[str, dict[str, Any]]) -> None:
-    """Project the shared adapter without turning its edges into route-owned V5 edges."""
+    """Project shared edges by reference so individual routes cannot acquire private copies.
+    路线通过引用复用共用路段，避免逐条复制。
+    """
     graph["nodes"] = [
         node for node in graph.get("nodes", [])
         if not (
@@ -2148,11 +1940,9 @@ _MASTER_RE = re.compile(r"^([a-z0-9_]+)-to-(M\d+):")
 
 
 def master_from_projection_id(projection_id: str) -> tuple[str, str]:
-    """Return (source map id, master tile) from a trusted projection identity.
-
-    Only the strict "-to-Mxx:" identity form carries a master.  Anything
-    else (unprojected-local-coordinate, a bare batch formula) is rejected:
-    never guess a master from string prefixes such as "m60_11_09_".
+    """Read the source map and basemap from a strict projection identifier. Reject guesses from
+    tile prefixes.
+    从符合格式的投影标识读取来源地图与底图，不能仅凭图块前缀猜测底图。
     """
     match = _MASTER_RE.match(str(projection_id))
     if not match:
@@ -2161,10 +1951,9 @@ def master_from_projection_id(projection_id: str) -> tuple[str, str]:
 
 
 def physical_key(game_world: dict[str, Any]) -> tuple | None:
-    """Physical identity of an endpoint: map instance + exact world position.
-
-    Entity ids live in different id spaces across record families (NPC param
-    vs map entity), so the exact world position is the shared physical key.
+    """Match map instances and exact world positions across registries that use different object
+    identifiers.
+    不同登记表的物件编号可能不同，因此要用地图实例与精确世界坐标匹配实物。
     """
     map_id = game_world.get("mapId")
     pos = game_world.get("position")
@@ -2182,11 +1971,9 @@ def physical_key(game_world: dict[str, Any]) -> tuple | None:
 
 
 def authoritative_master_index(records: list[dict[str, Any]]) -> dict[tuple, dict[str, Any]]:
-    """Index authoritative exact bindings by physical identity.
-
-    Two bindings claiming different masters for the same physical endpoint
-    are a contradiction and abort the projection; the caller isolates the
-    offending input instead of publishing a guess.
+    """Index exact bindings by endpoint and reject contradictory basemaps for a single physical
+    location.
+    按终点索引精确绑定，同一位置若对应互相矛盾的底图就报错。
     """
     index: dict[tuple, dict[str, Any]] = {}
     for row in records:
@@ -2218,12 +2005,9 @@ def derive_anchor_master(
     game_world: dict[str, Any],
     index: dict[tuple, dict[str, Any]],
 ) -> str | None:
-    """Deterministic master for one anchor, or None when genuinely local-only.
-
-    The projection identity is the primary source; an authoritative exact
-    binding for the same physical endpoint is the secondary source and must
-    agree with the identity.  Map-instance mismatches and master conflicts
-    abort the projection instead of silently picking one.
+    """Prefer the declared basemap and verify it against any exact binding. Without either, retain
+    local coordinates.
+    优先采用声明的底图并与现有精确绑定交叉核对。两者都缺失时只保留本地坐标。
     """
     match = _MASTER_RE.match(str(anchor.get("projectionId", "")))
     key = physical_key(game_world)
@@ -2275,22 +2059,9 @@ def calibrated_projection(
     pixel: dict[str, Any] | None,
     calibrations: dict[str, dict[str, Any]],
 ) -> tuple[str, dict[str, Any] | None]:
-    """Reconcile a declared projection pixel with the endpoint's own tile.
-
-    Two cases, both restricted to the endpoint's OWN map instance:
-
-    * a map-less batch formula (no ``<map>-to-<master>:`` identity) is replaced
-      by the tile calibration when one exists;
-    * an identity-carrying formula (e.g. the area-grid
-      ``pixelX=gridX*256+128+x-7168``) keeps its master, but when the tile also
-      has an authoritative calibration and the declared pixel disagrees with it
-      materially, the calibration WINS and the correction is recorded in the
-      identity.  This closes the real defect where an area-grid formula applied
-      outside its valid m60_33..54 / m61_44..54 range produced an out-of-bounds
-      (negative) pixel on a legacy tile.
-
-    A tile without a calibration keeps the declared pixel; a missing position
-    keeps the declared pixel.  Nothing is ever borrowed across map instances.
+    """Recompute missing or inconsistent pixels from the endpoint's own calibrated tile, respecting
+    the rounding tolerance.
+    像素坐标缺失或偏差超过舍入容差时，按终点所属图块的校准值重新计算。
     """
     calibration = calibrations.get(str(game_world.get("mapId")))
     tile_pixel = project_pixel(calibration, game_world.get("position"))
@@ -2322,13 +2093,8 @@ def calibrated_projection(
 
 
 def reviewed_route_status() -> dict[str, str]:
-    """Map every reviewed route id to its review status ({} when unreadable).
-
-    The anchor projection used to keep a binding for ANY route that was not removed in the
-    current build, which left anchors attached to routes the semantic review had DEMOTED
-    (measured: exactly one such record, ``acq_endpoint_v4_ecf15cdef3f51488`` bound to
-    ``physical-v4-patches-margit-shackle-murkwater`` / ``demoted_map_discontinuity``).
-    A demoted route must not keep presenting an exact binding.
+    """Load review status per route. An unreadable ledger cannot justify removing any anchor.
+    按路线读取复核状态。台账不可读时，没有依据撤下锚点。
     """
     try:
         payload = read(SEMANTIC_REVIEWS)
@@ -2345,12 +2111,9 @@ def reviewed_route_status() -> dict[str, str]:
 
 
 def orphaned_by_review(row: dict[str, Any], reviewed: dict[str, str]) -> bool:
-    """Whether a retained record is bound ONLY to reviewed-and-not-verified routes.
-
-    Deliberately narrow: a record is dropped only when it has routeIds, EVERY one of them
-    appears in the review ledger, and NONE of them is ``semantically_verified``.  A route
-    the ledger does not cover keeps its record (conservative - the projection does not know
-    that route's outcome).
+    """Remove a binding only when every linked route was reviewed and none passed semantic
+    verification.
+    只有关联路线全部经过复核且均未通过语义验证时才移除绑定。
     """
     route_ids_of_row = [r for r in (row.get("routeIds") or []) if isinstance(r, str)]
     if not route_ids_of_row or not reviewed:
@@ -2362,17 +2125,9 @@ def orphaned_by_review(row: dict[str, Any], reviewed: dict[str, str]) -> bool:
 
 
 def reconcile_exact_binding(row: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
-    """Make an ``exact`` record carry exactly ONE coordinate carrier.
-
-    The artifact is written by two builders (``build-formal-route-map-bindings.py`` writes
-    ``marker``; this module's anchor projection writes ``anchor``), and nothing ever removed
-    the losing one.  Measured: exactly one record carried BOTH - and its ``marker`` was a
-    degraded stub (``sourceType``/``precision``/``projectionId`` all null) whose pixel and
-    master were IDENTICAL to the richer ``anchor``.
-
-    Rule: drop the ``marker`` only when it is provably redundant (same pixel AND same master)
-    or empty of evidence; if the two carriers DISAGREE, keep both and return a conflict note
-    so a human sees it - the projection never silently picks a winner.
+    """Remove a redundant or unevidenced marker. Preserve conflicting coordinates for manual
+    review.
+    标记与锚点的底图和像素都相同，或标记没有依据时，才删除标记。若证据相互矛盾，就保留两份坐标供复核。
     """
     if row.get("bindingStatus") != "exact" or not row.get("anchor") or not row.get("marker"):
         return row, None
@@ -2389,10 +2144,8 @@ def reconcile_exact_binding(row: dict[str, Any]) -> tuple[dict[str, Any], str | 
 
 
 def affine_label(map_id: str, master: str, calibration: dict[str, Any]) -> str:
-    """Canonical affine spelling for a tile calibration (6 decimals).
-
-    Spelled the way the anchor guard re-evaluates a projection, so the published label can be
-    checked against the stored pixel instead of merely naming a source.
+    """Use six decimal places for tile transforms so readers can recompute the published pixel.
+    图块的仿射系数保留六位小数，方便按公开公式复算像素位置。
     """
     sign_x = calibration.get("signX", 1)
     sign_z = calibration.get("signZ", -1)
@@ -2405,13 +2158,8 @@ def affine_label(map_id: str, master: str, calibration: dict[str, Any]) -> str:
 
 
 def expected_occurrence_nodes() -> dict[str, str]:
-    """Route node -> evidence route id, for the semantically verified occurrence routes.
-
-    These are the nodes the published anchor table is EXPECTED to describe (the anchor guard
-    rebuilds its expectation from exactly this source).  Returning them lets the projection
-    state a node it cannot place as an explicit ``missing`` record with a reason, instead of
-    silently omitting it - which is what left seven Stormveil landmarks expected-but-absent
-    and made the guard's set comparison fail.
+    """Map each required node to the verified routes that justify its anchor.
+    列出每个必要节点所依据的已验证路线，便于复核锚点。
     """
     try:
         evidence = read(OCCURRENCE_EVIDENCE)
@@ -2434,11 +2182,8 @@ def expected_occurrence_nodes() -> dict[str, str]:
 
 
 def expected_shared_nodes() -> set[str]:
-    """Nodes the shared-topology scenes reference (same collection the anchor guard makes).
-
-    The guard expects every node its sources mention, so a shared-topology scene node with no
-    evidence-based position must be stated as `missing` too - otherwise the published table
-    silently omits it (measured: seven Stormveil landmark nodes).
+    """Include nodes from shared paths in the expected set even when their positions are missing.
+    核对预期节点时也要包含共用路线引用的节点，即使暂时无法定位。
     """
     try:
         shared = read(SHARED_TOPOLOGY)
@@ -2470,13 +2215,9 @@ def expected_shared_nodes() -> set[str]:
 
 
 def project_missing_anchors(anchors: dict[str, Any]) -> None:
-    """Record every expected-but-unplaceable node as ``missing`` WITH a reason.
-
-    Kept strictly non-coordinate: a missing record carries no marker/anchor/gameWorld, so it
-    can never be mistaken for a position.  Only nodes with no record at all are added.
-    Two expectation sources are covered, matching the anchor guard: the semantically verified
-    occurrence-evidence nodes (which carry a route id) and the shared-topology scene nodes
-    (which carry an empty routeIds list, exactly as the guard expects).
+    """Record why a required node lacks a position without inventing an anchor or overwriting an
+    existing binding.
+    必要节点缺少位置时，只记录缺失原因，保留已有绑定并避免虚构坐标。
     """
     expected = {node: [route_id] for node, route_id in expected_occurrence_nodes().items()}
     for node in expected_shared_nodes():
@@ -2520,8 +2261,8 @@ def project_anchors(anchors: dict[str, Any], routes: list[dict[str, Any]], acqui
             continue
         retained.append(row)
     if dropped_by_review:
-        # Surfaced in the build summary rather than via a new metrics key (metrics.counts is
-        # a fixed stage map) or a new artifact key (the anchor artifact has a schema).
+        # Keep diagnostics in the build summary to preserve the metric and artifact schemas.
+        # 将诊断信息写入构建摘要，保留指标和产物的既有字段结构。
         ANCHORS_DROPPED_BY_REVIEW.extend(dropped_by_review)
     additions = []
     master_index = authoritative_master_index(retained)
@@ -2541,11 +2282,9 @@ def project_anchors(anchors: dict[str, Any], routes: list[dict[str, Any]], acqui
             "part": endpoint.get("part"),
             "position": position(endpoint.get("position")),
         }
-        # A map-less batch formula is a pseudo-projection: when the endpoint's
-        # own tile has an authoritative calibration, derive master+pixel from
-        # it (missing per-tile formula bucket).  Never borrow another tile's
-        # calibration, which is how a single underground instance used to
-        # default into M00.
+        # Resolve incomplete projections from the endpoint's own calibration. Adjacent tiles may
+        # use different transforms.
+        # 投影信息不完整时只采用终点所在图块的校准值，因为相邻图块的变换可能不同。
         projection_id, pixel = calibrated_projection(
             game_world, projection_id, pixel if isinstance(pixel, dict) else None, calibrations)
         if not isinstance(pixel, dict) or not all(axis in pixel for axis in ("x", "y")):
@@ -2561,8 +2300,9 @@ def project_anchors(anchors: dict[str, Any], routes: list[dict[str, Any]], acqui
                 "category": "acquisition_endpoint",
                 "sourceType": "local_game_projection",
                 "projectionId": projection_id,
-                # An anchor without a trusted master is not a calibrated map
-                # pixel: keep the formula evidence but never claim "point".
+                # Preserve the formula as evidence until a trusted basemap establishes a drawable
+                # point.
+                # 先保留公式供核查，确定可信底图后才能标出位置。
                 "precision": "point" if master else "uncalibrated",
                 "pixel": {"x": pixel["x"], "y": pixel["y"]},
                 **({"master": master} if master else {}),
@@ -2608,9 +2348,8 @@ def project_shared_anchors(
                 continue
             endpoint = relation["endpointInstances"][node.get("endpointIndex", 0)]
             pixel = node.get("pixelPosition")
-            # The real merchant endpoint has an exact local coordinate but no
-            # existing image projection.  Keep it searchable and explicitly
-            # mark the visual anchor as local-only instead of drawing a fake pixel.
+            # Keep a locally positioned merchant searchable even when no map pixel is available.
+            # 已知商人的本地位置但缺少底图像素时，保留搜索入口并标明只有本地坐标。
             anchor = {
                 "id": f"shared-local-only:{node_id}",
                 "name": node.get("label") or scene.get("title") or node_id,
@@ -2636,23 +2375,18 @@ def project_shared_anchors(
             if calibrated_pixel is not None and _MASTER_RE.match(projection_id):
                 anchor.update(projectionId=projection_id, pixel=calibrated_pixel,
                               master=master_from_projection_id(projection_id)[1], precision="point")
-            # An authoritative exact binding for the same physical endpoint is
-            # a trusted master/pixel source; without one the anchor stays
-            # local-only (never fabricated).  Both anchors must not silently
-            # disagree, so a binding/projection conflict aborts this projection.
+            # Check the projection against the exact binding for the same endpoint before accepting
+            # the basemap.
+            # 确定底图前，先用同一终点的精确绑定核对投影结果。
             binding = master_index.get(physical_key(game_world))
             anchor_master = derive_anchor_master(anchor, game_world, master_index)
             if binding is not None and binding.get("pixel"):
                 anchor["master"] = binding["master"]
                 anchor["pixel"] = dict(binding["pixel"])
                 anchor["precision"] = "point"
-                # Record the binding source as its OWN field instead of overwriting the
-                # formula: a label that says only "authoritative-binding:<source>" cannot be
-                # recomputed by a reader (the anchor guard reports it as unparseable), and the
-                # binding's pixel is rounded to 0.1 px, so no formula can reproduce THAT
-                # value at the guard's 0.001 px tolerance.  Publish the calibration-derived
-                # value together with the affine that produces it, and keep the binding
-                # source alongside it.
+                # Store provenance separately so the calibration formula remains available for
+                # independent checks.
+                # 将来源单独保存在另一字段，保留完整校准公式供独立复算。
                 anchor["authoritativeBindingSource"] = str(binding.get("source"))
                 calibration = calibrations.get(str(game_world.get("mapId")))
                 derived_pixel = project_pixel(calibration, game_world.get("position"))
@@ -2933,9 +2667,8 @@ def build(program_version: str, tool_version: str) -> dict[str, Any]:
             removed_route_ids=route_ids,
         )
         project_shared_anchors(anchors, shared, acquisitions)
-    # Two builders write coordinate carriers into this artifact (marker / anchor).  Make
-    # every `exact` record carry exactly one, and surface any genuine disagreement instead
-    # of silently picking a winner.
+    # Consolidate duplicate marker and anchor positions, reporting conflicting pairs for review.
+    # 合并重复的标记和锚点位置，把互相矛盾的坐标对列入复核清单。
     _reconciled: list[dict[str, Any]] = []
     for _row in anchors.get("records", []):
         _merged, _conflict = reconcile_exact_binding(_row)
@@ -2943,8 +2676,8 @@ def build(program_version: str, tool_version: str) -> dict[str, Any]:
         if _conflict:
             ANCHOR_CARRIER_CONFLICTS.append(_conflict)
     anchors["records"] = _reconciled
-    # Expected-but-unplaceable nodes get an explicit `missing` record with a reason, so a gap
-    # is stated rather than silently omitted.
+    # Account for every required node by recording any remaining location gaps with their reasons.
+    # 为剩余的定位缺项逐条登记原因，确保每个必要节点都可追查。
     project_missing_anchors(anchors)
     # A cached route alone cannot vouch for the catalog, its source data or the package files.
     # 路线缓存命中后，必须同时核对目录输入及上一轮实际产出的所有文件。

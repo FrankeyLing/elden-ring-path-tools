@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
-"""Build the player-facing entity and acquisition query projection.
-
-This is deliberately separate from the route packages. Entity records remain
-searchable even when they have no formal route node or topology anchor yet.
+"""Build the searchable acquisition catalog, including entities that lack a route or map anchor.
+建立玩家可搜索的获取目录，同时保留缺少路线或地图锚点的实体。
 """
 
 from __future__ import annotations
@@ -30,9 +28,8 @@ BELL_BEARING_ACQ_FILE = DATA / "entities" / "material-shop-bell-bearing-acquisit
 BOSS_REWARD_ENDPOINTS_FILE = DATA / "entities" / "boss-reward-endpoints.json"
 FORMAL_OCCURRENCE_ROUTE_EVIDENCE_FILE = DATA / "entities" / "formal-occurrence-route-evidence.json"
 
-# Category aliases are search vocabulary, not extra entities.  They keep a
-# category query complete when an official display name omits the category
-# word, as happens for unique Spirit Ash names such as Lhutel the Headless.
+# Category aliases make named summons such as Lhutel the Headless searchable by type.
+# 为“无头骑士”露缇尔等名字中缺少类别词的召唤物补充搜索别名，玩家就能按骨灰查找。
 CATEGORY_SEARCH_ALIASES = {
     "spirit_ash": ["骨灰", "Spirit Ash", "Spirit Ashes"],
     "armor": ["防具", "护甲", "Armor"],
@@ -42,9 +39,8 @@ CATEGORY_SEARCH_ALIASES = {
     "note": ["讯息", "情报", "便条", "文书", "纸条", "Note", "Letter", "Document"],
     "scroll": ["卷轴", "Scroll"],
     "prayerbook": ["祷书", "祷告书", "Prayerbook"],
-    # Chapter-4 category vocabulary: official names often omit the category
-    # word, so the category words themselves must stay searchable (contract
-    # 5.x "可搜索" and stage-two category queries).
+    # Keep category terms searchable even when the official name omits the category.
+    # 即使官方名称省略了类别，玩家也可以用类别词搜索。
     "landmark": ["地标", "Landmark"],
     "multiplayer_item": ["联机", "联机道具", "multiplayer"],
     "elite": ["精英", "精英敌人", "精英怪", "Elite"],
@@ -95,8 +91,8 @@ WEAPON_FAMILY_SEARCH_ALIASES = {
     "perfume": ["调香瓶武器", "調香瓶武器", "Perfume"],
 }
 
-# Graph-derived route records remain available for topology research, but do
-# not represent additional game entities in the default player catalog.
+# Keep graph-derived routes out of the entity count. They describe connections between entities.
+# 路网推导出的路线描述实体之间的连接，因此统计实体时要排除这些路线。
 TECHNICAL_NODE_COORDINATE_TYPES = {"evidence_route_semantic_node"}
 TECHNICAL_NODE_KINDS = {"acquisition_endpoint"}
 TECHNICAL_NODE_ENTITY_TYPES = {"pickup_point"}
@@ -155,11 +151,9 @@ def compact_acquisition(
 
 
 def iter_relation_targets(items):
-    """Yield each item row with a flag for its first entity target in this relation.
-
-    One native relation may list the same item in multiple drop slots or marker
-    rows.  Those rows stay in the compact relation payload, but the player index
-    stores one relation edge per canonical target entity.
+    """Flag the first row per entity so duplicate drop slots share one index edge while preserving
+    every slot.
+    同一物品可能占多个掉落栏。标出每个实体的首行后，索引只建一条关联，原数据保留全部栏位。
     """
 
     seen_targets: set[str] = set()
@@ -196,11 +190,9 @@ def main() -> int:
         DATA / "entities" / "local-abstract-topology-graph.json"
     )
 
-    # Keep route-state requirements attached to the exact formal endpoint
-    # rather than collapsing them into the acquisition relation.  A relation
-    # may have several physical endpoints and several routes with different
-    # quest/phase requirements; the selected endpoint must not inherit the
-    # wrong state from a sibling route.
+    # Different routes to one reward may require different quest states. Bind each state to its
+    # endpoint.
+    # 同一物品的不同获取路线可能要求不同的任务进度，因此要把状态绑定到相应终点。
     graph_edges_by_id = {
         str(edge.get("id")): edge
         for edge in graph.get("edges", [])
@@ -274,9 +266,8 @@ def main() -> int:
         for signifier in entity.get("signifiers", []):
             aliases.extend(value for value in signifier.values() if isinstance(value, str))
         aliases.extend(CATEGORY_SEARCH_ALIASES.get(entity.get("category"), []))
-        # Role-vocabulary aliases for friendly characters (contract 4.9):
-        # official names often omit the role word, but the contract requires
-        # the category words themselves to be searchable vocabulary.
+        # Add missing role words so players can find friendly characters by occupation.
+        # 为友方角色补上名字中省略的身份词，方便按职业查找。
         if entity.get("kind") == "npc":
             en_name = str((entity.get("name") or {}).get("en", ""))
             if "Finger Reader" in en_name or "Finger Maiden" in en_name:
@@ -293,8 +284,8 @@ def main() -> int:
         aliases.extend(WEAPON_FAMILY_SEARCH_ALIASES.get(weapon_family, []))
         if entity.get("category") == "map_fragment":
             aliases.extend(["地图碎片", "地图残片", "Map Fragment"])
-        # Manual entities are model-identified (no official NpcName/GoodsName);
-        # their names are community convention and must be marked non-official.
+        # Model-derived names follow community usage and need a non-official label.
+        # 从模型识别的实体采用社区通称，须注明名称来自民间。
         manual = any(s.get("type") == "manual" for s in entity.get("signifiers", []))
         properties = dict(entity.get("properties") or {})
         if manual:
@@ -310,8 +301,8 @@ def main() -> int:
             properties=properties,
         )
 
-    # Names are searchable labels, never evidence of shared physical identity.
-    # Only explicit registry aliases may merge a route target with an entity.
+    # Merge targets only through registered aliases. Distinct objects can have the same name.
+    # 同名物件可能分处不同地点，只有登记在册的别名才能用于合并目标。
     origin_bindings = json.loads(
         (DATA / "entities" / "abstract-origin-bindings.json").read_text(encoding="utf-8")
     )
@@ -335,7 +326,8 @@ def main() -> int:
                 properties=entity.get("properties"),
                 verification=entity.get("verification"),
             )
-            # Retain a name association as a candidate, not a located occurrence.
+            # A name match suggests a candidate. Locating the instance requires placement evidence.
+            # 名称匹配后先列为候选，取得放置记录后才能确定实例位置。
             entity_name = str((entity.get("name") or {}).get("en") or "").strip()
             grace_binding = grace_by_name.get(entity_name.casefold())
             if grace_binding:
@@ -483,8 +475,8 @@ def main() -> int:
             continue
         source_name = str(gap.get("externalSourceName") or "").strip()
         if not source_name:
-            # Empty source names remain in coverageGaps, but cannot produce a
-            # useful search record.  This is intentionally not a guessed name.
+            # Record missing names in coverageGaps and skip empty search entries.
+            # 缺失名称记入 coverageGaps，搜索索引跳过空名称。
             continue
         status = str(gap.get("status") or "source_item_unmatched")
         entity_id = source_only_id(gap)
@@ -614,10 +606,9 @@ def main() -> int:
         incident_edges[edge["from"]] += 1
         incident_edges[edge["to"]] += 1
 
-    # Canonical names win over route-graph labels: registry, catalogs and the
-    # reinforcement catalog carry the official bilingual names; the graph loop
-    # below is the first place some ids appear (armor sets, teleports, ...),
-    # so gather the preferred names before it can create a label-only record.
+    # Collect official names first so graph abbreviations cannot become the primary names of newly
+    # seen entities.
+    # 先收集正式名称，以免首次遇到套装或传送点时把图中的简称用作主名称。
     preferred_names: dict[str, dict[str, str]] = {}
     for entity in registry.get("entities", []):
         preferred_names.setdefault(entity["id"], entity.get("name"))
@@ -626,9 +617,9 @@ def main() -> int:
             preferred_names.setdefault(entity["id"], entity.get("name"))
     for armor_set in reinforce.get("armor_sets", []):
         preferred_names.setdefault(armor_set["id"], armor_set.get("name"))
-    # Official zh node labels (official-zh-mapping): the mapping carries the
-    # authoritative Chinese display for graph nodes; use it for the primary
-    # zh name so 5.1-official names are searchable (癫火封印, 月光祭坛, ...).
+    # Use official Chinese node names so searches for the Frenzied Flame Proscription match the
+    # graph.
+    # 采用官方中文节点名，玩家就能用“癫火封印”等游戏地名查到图中的对应节点。
     zh_mapping_payload = {}
     zh_mapping_path = DATA / "zh-cn" / "official-zh-mapping.json"
     if zh_mapping_path.is_file():
@@ -638,10 +629,8 @@ def main() -> int:
         for node_id, entry in (zh_mapping_payload.get("nodes") or {}).items()
         if (entry.get("label") or {}).get("zh")
     }
-    # Official map place names (FMG PlaceName bilingual pairs): graph labels
-    # that describe a named location get the official name (5.1) so the
-    # official Chinese name is searchable even when the label is a derived
-    # display summary.
+    # Use the official place-name pairs so players can search by the original Chinese name.
+    # 采用官方双语地名，玩家就能用游戏中的中文原名搜索地点。
     place_vocab_path = DATA / "entities" / "place-name-vocab.json"
     place_vocab: list[dict[str, Any]] = []
     if place_vocab_path.is_file():
@@ -660,35 +649,20 @@ def main() -> int:
             graph_relations_by_source[source_id].append(relation)
 
     for node in graph["nodes"]:
-        # Merchant interaction nodes are graph route endpoints and package
-        # records, not player-visible canonical entities.  Keeping them out
-        # avoids inflating the canonical entity denominator.
+        # A merchant interaction marks the end of a route. Counting it separately would duplicate
+        # the merchant.
+        # 商人交互点标记路线终点，单独计入实体总数会重复统计商人。
         if node.get("kind") == "merchant":
             continue
-        # `target` nodes with an abstract-layout coordinate are route-graph
-        # PLACEHOLDERS, not canonical entities.  Measured: the committed graph has
-        # exactly ONE such node (`item_bolt_of_gransax`, kind="target",
-        # coordinateType="abstract_layout", carrying zero acquisitions of its own).
-        #
-        # Materialising it as an entity makes it SHADOW the authoritative mapping:
-        # the tracked `formal-route-acquisition-overrides.json` declares it as the
-        # route node OF `weapon_bolt_of_gransax`, and this builder registers it as an
-        # alias, but `resolve_entity_id` consults the ENTITY table before the alias
-        # table, so a query for `item_bolt_of_gransax` returned the placeholder itself
-        # instead of canonicalising to the weapon.  Skipping it lets the alias resolve,
-        # which is what the tracked input intends.
-        #
-        # Scoped deliberately narrowly -- kind AND coordinate type -- because the other
-        # override route nodes are real `grace`/`boss` nodes and 9 of them carry
-        # acquisitions of their own; suppressing those would lose facts.  Measured: this
-        # predicate matches exactly ONE node in the committed graph.
+        # Entity lookup precedes alias lookup. Skip abstract targets that would mask real
+        # items, keeping graces and bosses that may have rewards of their own.
+        # 实体查询优先于别名查询。跳过会遮蔽物品别名的抽象目标，保留可能有独立奖励的赐福和首领。
         if (node.get("kind") == "target"
                 and node.get("coordinateType") == "abstract_layout"):
             continue
         record_id = entity_aliases.get(node["id"], node["id"])
-        # Route-graph labels are display shorthand for entities also defined
-        # by the canonical registry/catalog.  Preferred canonical names win
-        # (5.1 official bilingual names); the graph label remains an alias.
+        # Keep the graph shorthand as an alias when an official name exists.
+        # 已有正式名称时，把图中简称保留为别名。
         vocab_match = next(
             (entry for entry in place_vocab
              if str(node.get("label") or "").casefold().startswith(entry["en"].casefold())),
@@ -868,12 +842,9 @@ def main() -> int:
                 if relation.get("method") == "purchase":
                     source.setdefault("shopSales", []).append(compact)
 
-    # Formal occurrence routes are an association-only projection, but they
-    # are still a required input to the player-facing read model.  Without
-    # this join, the route graph can contain a verified acquisition edge while
-    # the entity query continues to report only a semantic coordinate
-    # endpoint.  Join by canonical entity + real acquisition relation and
-    # fail closed on any broken route-node reference or missing relation.
+    # Match entity and relation together. Reject broken node references before exposing a route to
+    # players.
+    # 实体和获取关系须同时匹配。若引用的路线节点不存在，应在生成玩家目录前报错。
     consumer_isolation = []
     formal_access_by_key: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for binding in formal_access_bindings.get("records", []):
@@ -1017,8 +988,9 @@ def main() -> int:
             "evidence": relation.get("sourceEvidence", []),
         }
         records[record_from_id]["topology"]["relations"].append(attached)
-        # An explicit relation may expose its existing graph target. Labels and
-        # shared prefixes cannot create a boss gate or transfer a physical instance.
+        # Boss gates and shared instances require an explicit relation. Name prefixes can coincide
+        # by chance.
+        # 名称前缀可能偶然相同，因此绑定首领条件或复用实体位置时须有明确的关系记录。
         target_id = to_id
         if target_id in graph_node_summaries and all(
             node.get("id") != target_id
@@ -1026,10 +998,8 @@ def main() -> int:
         ):
             records[record_from_id]["topology"]["graphNodes"].append(graph_node_summaries[target_id])
 
-    # Apply tracked formal-route acquisition overrides after all source
-    # acquisitions have been materialized.  This is the only place where a
-    # manually-evidenced formal route anchor may be added to the generated
-    # player index; the source of truth is the small tracked JSON input.
+    # Apply reviewed endpoint overrides once, after loading every source acquisition.
+    # 载入全部原始获取记录后，统一应用已核实的终点修订。
     for override in formal_route_overrides.get("records", []):
         entity_id = override.get("entityId")
         acq_id = override.get("acquisitionId")
@@ -1042,26 +1012,10 @@ def main() -> int:
         record = records.get(entity_id)
         if record is None:
             raise ValueError(f"formal route override target entity missing: {entity_id}")
-        # Register the tracked route node ids as SEARCH ALIASES for this entity.
-        #
-        # WHY HERE: the override record's `routeNodeIds` are the authored, tracked
-        # identity of this acquisition endpoint (the fixture's own note says it "must be
-        # rebuilt from this tracked input").  Until now they were consumed ONLY as
-        # topology anchors, so a player searching or querying by the route node id
-        # (`item_bolt_of_gransax`) never resolved to the canonical entity
-        # (`weapon_bolt_of_gransax`) -- the entity query endpoint answered with the
-        # alias id itself.  Measured before this change: the served read model's
-        # `entity_aliases` table had no such row, so `resolve_entity_id` fell through to
-        # "not found" and no canonicalisation happened.
-        #
-        # WHY NOT IN entity-registry.json: that file's `/entityAliases` is the
-        # SPELL/GOODS compatibility table -- `audit-acquisition.py` requires every target
-        # to be `kind == "spell"` and pins the count at 212.  Route-node aliases must not
-        # go there; `scripts/test-alias-authority.py` guards that boundary.
-        #
-        # This is the same pattern already used just below for the common alias
-        # vocabulary: append to the per-entity `aliases` list, which the read-model
-        # builder turns into searchable alias rows.
+        # Reserve entityAliases for spells. Store route names alongside community aliases
+        # so item_bolt_of_gransax resolves to weapon_bolt_of_gransax.
+        # entityAliases 专用于法术兼容。路线节点名与社区通称共用搜索入口，
+        # 例如搜索 item_bolt_of_gransax 就能找到 weapon_bolt_of_gransax。
         for node_id in route_nodes:
             if node_id not in record.setdefault("aliases", []):
                 record["aliases"].append(node_id)
@@ -1107,22 +1061,22 @@ def main() -> int:
                     new_acq[key] = override[key]
             record["acquisitions"].append(new_acq)
 
-    # Bell-bearing pre-requisite formal routes.  These are not shop purchases;
-    # they make the 15 bell-bearing items formally navigable so the purchase
-    # conditions can be satisfied by a real route.
+    # Anchor the bell bearing itself so players can reach the prerequisite for a purchase.
+    # 为铃珠本身标明获取路线，玩家才能先取得解锁购买所需的铃珠。
     for bell_rec in bell_bearing_acq.get("records", []):
         entity_id = bell_rec.get("bellBearingId")
         route_node = bell_rec.get("routeNodeId")
         if not entity_id or not route_node:
-            # Explicit unresolved bell-bearing endpoint; no fake route is created.
+            # Keep an unresolved bell bearing visible until its route is verified.
+            # 保留尚未定位的铃珠，等路线通过核实后再提供导航。
             continue
         record = records.get(entity_id)
         if record is None:
             raise ValueError(f"bell-bearing entity missing: {entity_id}")
         acq_relation_id = bell_rec.get("acquisitionRelationId")
         if acq_relation_id:
-            # Promote the real acquisition rather than inventing a relation
-            # with endpointInstanceCount=0.
+            # Promote the existing acquisition so its real endpoint count survives.
+            # 沿用已有的获取记录，保留其中核实过的终点数量。
             existing = next((a for a in record["acquisitions"] if a.get("id") == acq_relation_id), None)
             if existing is not None:
                 if not existing.get("endpointInstances") and bell_rec.get("endpointKind") == "boss_reward":
@@ -1174,16 +1128,17 @@ def main() -> int:
                 },
             })
 
-    # Apply the tracked material-shop batch: every named purchase is bound to
-    # its real merchant interaction node.  A merchant node with a formal access
-    # edge is routeable; a node without an access edge remains a real endpoint
-    # but must not claim routeReady.
+    # Bind each purchase to its seller. Only sellers with a verified access edge support
+    # navigation.
+    # 每笔购买都绑定到对应商人。商人有经过验证的通行路线时才启用导航。
     for shop_rel in material_shop_batch.get("canonicalShopRelations", []):
         entity_id = shop_rel.get("itemId")
         relation_id = shop_rel.get("relationId")
         merchant_node = shop_rel.get("endpointId")
         if not entity_id or not relation_id or not merchant_node:
-            continue  # unresolved seller remains an explicit gap
+            # Keep the missing seller in the coverage report.
+            # 未确定的商人会留在缺项报告中。
+            continue
         record = records.get(entity_id)
         if record is None:
             continue
@@ -1225,10 +1180,8 @@ def main() -> int:
                 "note": "孪生老妪商店仅在交付对应铃珠后开放该购买行",
             }
 
-    # Enrich occurrences and source-only endpoints as well as acquisition
-    # endpoints.  Pickup bindings that are joined from the independent pickup
-    # snapshot enter here, so they receive the same exact map/layer evidence
-    # without becoming route edges.
+    # Attach map and layer evidence to source-only and pickup locations without adding route edges.
+    # 为原始资料中的地点和独立拾取记录补齐地图与图层证据，保留原有路线连接。
     for record in records.values():
         for occurrence in record.get("occurrences", []):
             enrich_endpoint(occurrence, topology_map_index)
@@ -1241,10 +1194,8 @@ def main() -> int:
             acquisition.setdefault("topologyBinding", {}).update(
                 summarize_endpoint_map_bindings(endpoints)
             )
-        # Inject category vocabulary at the final normalization boundary.
-        # Records can be created by several independent sources; applying the
-        # aliases here guarantees that a category query remains searchable
-        # even when the record was created before its category-specific pass.
+        # Normalize category aliases after all sources have had a chance to create records.
+        # 所有来源都可能新增实体，因此要在汇总后统一补齐类别别名。
         record["aliases"].extend(CATEGORY_SEARCH_ALIASES.get(record.get("category"), []))
         record["aliases"] = sorted({alias for alias in record["aliases"] if alias and alias not in record["name"].values()})
         record["sources"] = sorted(set(record["sources"]))
@@ -1404,8 +1355,8 @@ def main() -> int:
                     relations.append(boss_rel.copy())
                     record.setdefault("counts", {})["acquisitions"] = len(relations)
 
-    # Weapon family search aliases so family words (盾牌, ...) surface the
-    # whole family like the user expects (ch11 盾牌 word check).
+    # Index the weapon family so searches such as “shield” find every matching member.
+    # 将武器族名加入索引，搜索“盾牌”时就能找到该类的全部成员。
     FAMILY_SEARCH_ALIASES = {
         "shield": ["盾牌", "盾"],
     }
@@ -1416,13 +1367,13 @@ def main() -> int:
             continue
         record.setdefault("properties", {})["familySearchAliases"] = list(family_aliases)
         existing = [str(value) for value in record.get("aliases", [])]
-        # Family words always lead the alias list so family-word queries
-        # surface the family regardless of alias ordering/truncation.
+        # Put family names first so shortening an alias list preserves category searches.
+        # 将族名放在最前面，截短别名列表时仍可按类别查询。
         record["aliases"] = family_aliases + [value for value in existing]
         record["aliases"] = list(dict.fromkeys(record["aliases"]))
 
-    # Common alias vocabulary: community names register as search aliases
-    # without changing canonical names (contract 5.2).
+    # Community names extend search while preserving the canonical display name.
+    # 社区通称只扩展搜索范围，显示时沿用正式名称。
     common_alias_path = DATA / "entities" / "common-alias-vocab.json"
     if common_alias_path.is_file():
         for row in json.loads(common_alias_path.read_text(encoding="utf-8")).get("records", []):
@@ -1433,9 +1384,8 @@ def main() -> int:
                 if alias not in alias_record.get("aliases", []):
                     alias_record.setdefault("aliases", []).append(alias)
 
-    # Official zh label merge: graph-derived entities whose canonical record
-    # lacks a zh name take the official-zh-mapping label (level official) so
-    # the official Chinese name is both displayed and searchable (5.1).
+    # Fill missing Chinese names only from entries verified as official.
+    # 补录中文名时只采用已核实为官方名称的条目。
     for record in records.values():
         label_entry = (zh_mapping_payload.get("nodes") or {}).get(record.get("id"))
         zh_label = ((label_entry or {}).get("label") or {}).get("zh")
@@ -1450,11 +1400,9 @@ def main() -> int:
         if ((label_entry.get("label") or {}).get("level")) in {"official", "already_zh"}:
             record.setdefault("properties", {})["officialZhName"] = True
 
-    # 5.1 explicit markers for non-official names.  Official bilingual names
-    # come from the registry/catalog FMG tables; graph- and instance-derived
-    # labels (拾取点, gate names, summon pools, teleports, world states, ...)
-    # are display summaries that do not exist as official item names.  A
-    # missing official Chinese name is marked the same way.
+    # Mark derived place labels and missing official translations explicitly to preserve name
+    # provenance.
+    # 为推导出的地点标签和缺少正式译名的记录标明来源，便于识别游戏原名。
     OFFICIAL_NAME_SOURCES = {"entity-registry", "location-catalog", "place-name-vocab"}
     for record in records.values():
         name = record.get("name") or {}
@@ -1464,7 +1412,8 @@ def main() -> int:
             props["officialEnName"] = False
         if not (name.get("zh") or "").strip():
             props["officialZhName"] = False
-    # Native field checks enrich detail without modifying routing authorization.
+    # Field checks add details without changing route authorization.
+    # 原始字段核查只补充详情，不改变路线开放状态。
     native_path = ROOT / ".local-work/central-integration/native-facts.json"
     if native_path.is_file():
         native = json.loads(native_path.read_text(encoding="utf-8"))

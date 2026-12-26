@@ -1,8 +1,6 @@
-"""Resolve endpoint map identifiers to copied local topology map records.
-
-This module deliberately stops at exact map-instance and, when the endpoint
-contains it, exact native map-layer evidence.  It never turns a coordinate,
-map instance, or native layer into a formal route node or navigation edge.
+"""Resolve map instances and native layers. Coordinates alone cannot establish a traversable
+connection.
+核对终点所属的地图实例及原生图层。仅凭坐标无法确定通行路线。
 """
 
 from __future__ import annotations
@@ -30,7 +28,9 @@ def _clean_map_token(value: Any) -> str | None:
 
 
 def load_map_index(path: Path) -> dict[str, Any]:
-    """Load only map and native-layer identity records from the topology file."""
+    """Load only map and layer identities from the topology file.
+    只从路网文件读取地图与原生图层标识。
+    """
     if not path.is_file():
         return {
             "available": False,
@@ -97,7 +97,9 @@ def _map_candidates(token: str, index: dict[str, Any]) -> list[str]:
 
 
 def enrich_endpoint(endpoint: dict[str, Any], index: dict[str, Any]) -> dict[str, Any]:
-    """Add exact map/layer evidence to one endpoint without changing route fields."""
+    """Attach exact map and layer matches without changing the endpoint's route.
+    补入终点匹配的地图和图层证据，保留原路线。
+    """
     binding = dict(endpoint.get("topologyBinding") or {})
     raw_map = endpoint.get("map")
     token = _clean_map_token(raw_map)
@@ -184,7 +186,9 @@ def enrich_endpoint(endpoint: dict[str, Any], index: dict[str, Any]) -> dict[str
 
 
 def summarize_endpoint_map_bindings(endpoints: list[dict[str, Any]]) -> dict[str, Any]:
-    """Summarize endpoint map evidence for a relation-level topology binding."""
+    """Summarize endpoint evidence for the acquisition relation.
+    按获取关系汇总各终点的地图证据。
+    """
     bindings = [endpoint.get("topologyBinding") or {} for endpoint in endpoints]
     exact = [b for b in bindings if b.get("mapIds")]
     candidates = [b for b in bindings if b.get("mapCandidateIds")]
@@ -232,7 +236,9 @@ def summarize_endpoint_map_bindings(endpoints: list[dict[str, Any]]) -> dict[str
 
 
 def enrich_relations(relations: list[dict[str, Any]], index: dict[str, Any]) -> dict[str, Any]:
-    """Enrich every acquisition endpoint and return auditable aggregate counts."""
+    """Enrich every acquisition endpoint and return counts for review.
+    给每个获取终点补齐地图资料，返回供复核的统计值。
+    """
     counts = Counter()
     layer_count = 0
     for relation in relations:

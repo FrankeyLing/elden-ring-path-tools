@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""Build the atomic SQLite player-entity read model.
-
-The legacy expanded index is an input compatibility source for derived player
-presentation fields, while the normative entity and acquisition registries are
-loaded and audited independently.  The server never reads the expanded index.
+"""Build the player database atomically. Audit canonical registries separately from legacy display
+fields.
+以原子替换方式生成玩家数据库。正式登记表独立核验，旧索引仅提供兼容的展示字段。
 """
 from __future__ import annotations
 
@@ -51,9 +49,13 @@ def _process_alive(pid: int, started_at: float | None = None) -> bool | None:
         handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not handle:
             err = kernel32.GetLastError()
-            if err == 87:  # ERROR_INVALID_PARAMETER (process definitely does not exist)
+            # Windows error 87 means no process has this identifier.
+            # 在此处，系统错误 87 表示找不到对应进程。
+            if err == 87:
                 return False
-            # ERROR_ACCESS_DENIED (5) or others: ambiguous / cannot verify without elevation -> unknown
+            # Access denied and other errors leave ownership unknown, so the staged file stays in
+            # place.
+            # 若访问被拒或出现其他错误，就无法确认文件归属，因此要保留临时文件。
             return None
         try:
             creation = ctypes.wintypes.FILETIME()
@@ -65,12 +67,16 @@ def _process_alive(pid: int, started_at: float | None = None) -> bool | None:
                 return None
             t_val = (creation.dwHighDateTime << 32) + creation.dwLowDateTime
             unix_ts = (t_val - 116444736000000000) / 10000000
-            # If process was created after the file was modified, PID was recycled by a newer process
+            # A process started after the last write may have inherited the previous owner's
+            # number.
+            # 最后一次写入后才启动的进程可能复用了原进程号。
             if started_at is not None:
                 if unix_ts > (started_at + 10.0):
                     return False
                 if unix_ts < (started_at - 86400 * 7):
-                    # Long-lived daemon created long before file; not the short-lived build process
+                    # Treat processes more than a week older than the file as unrelated to this
+                    # short build.
+                    # 如果进程比文件早启动一周以上，就按与本次短时构建无关的进程处理。
                     return False
             has_exited = (exit_t.dwLowDateTime != 0 or exit_t.dwHighDateTime != 0)
             if has_exited:
@@ -88,18 +94,9 @@ def _process_alive(pid: int, started_at: float | None = None) -> bool | None:
 
 
 def reclaim_stale_temp_builds(out: Path) -> list[str]:
-    """Remove staged build files left behind by a build that was killed.
-
-    The build writes to ``<out>.tmp-<pid>`` and renames it into place, cleaning
-    the staging file in an ``except`` block.  A SIGTERM/SIGKILL (a capacity
-    stop, an interrupted test, a killed shell) never reaches that handler, so the
-    partially written ``.tmp-<pid>`` and its ``-journal`` were left on disk.  In
-    this lane that accumulated roughly 1.8 GiB of dead staging files next to the
-    live database.
-
-    Only files that match this builder's own naming pattern AND whose owning pid
-    is gone are removed, so a concurrent live build is never disturbed.  Returns
-    the names removed so the caller can report them.
+    """Reclaim interrupted builds and return the removed file names. Keep files with a live or
+    unknown owner.
+    清理中断构建留下的文件并返回文件名。若原进程仍在运行或无法确认归属，就保留文件。
     """
     removed: list[str] = []
     parent = out.parent
@@ -107,12 +104,12 @@ def reclaim_stale_temp_builds(out: Path) -> list[str]:
         return removed
     for candidate in sorted(parent.glob(f"{out.name}.tmp-*")):
         stem = candidate.name
-        # Accept "<out>.tmp-<pid>" and "<out>.tmp-<pid>-journal" only.
+        # Only the staged database and its journal belong to this builder.
+        # 本程序只会生成临时数据库及其对应的日志文件。
         tail = stem[len(f"{out.name}.tmp-"):]
-        # Accept EXACTLY the two forms this builder creates: "<out>.tmp-<pid>" and
-        # "<out>.tmp-<pid>-journal".  A looser "starts with a dead pid" test also matched
-        # "<out>.tmp-<pid>-anything", which is not a file this builder ever writes and could belong to
-        # something else - reclamation must stay inside the smallest possible blast radius.
+        # Require the complete suffix to avoid deleting unrelated files that share a process
+        # number.
+        # 匹配完整后缀，避免误删使用同一进程号的其他文件。
         pid_text, separator, suffix = tail.partition("-")
         if not pid_text.isdigit() or (separator and suffix != "journal"):
             continue
@@ -151,12 +148,8 @@ def canonical_json(value: Any) -> str:
 
 
 def merge_relation_variants(rows: list[dict[str, Any]]) -> tuple[dict[str, Any], list[tuple[int, str, str, str]]]:
-    """Merge duplicate registry rows without losing their distinct item facts.
-
-    The acquisition registry historically used one relation id for a boss and
-    emitted one row per reward.  The read model has a relation-id primary key,
-    so the canonical row unions list-valued facts and keeps every original row
-    in relation_variants for an auditable migration trail.
+    """Merge facts for a shared reward relation and retain each original row in relation_variants.
+    同一首领的多项奖励可能共用一个关系编号。合并奖励时用 relation_variants 保留所有原始行。
     """
     ordered = sorted(rows, key=canonical_json)
     merged = dict(ordered[0])
@@ -281,9 +274,8 @@ def build(
         )
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    # Reclaim staging files from earlier builds that were killed before their
-    # cleanup handler could run.  Only this builder's own naming pattern with a
-    # dead owning pid is touched, so a live concurrent build is never disturbed.
+    # Reclaim only abandoned staging files before starting a new build.
+    # 开始构建前只回收已确认废弃的临时文件。
     reclaimed = reclaim_stale_temp_builds(out)
     if reclaimed:
         print(
@@ -296,9 +288,9 @@ def build(
     connection = sqlite3.connect(temporary)
     try:
         connection.executescript(SCHEMA_SQL)
-        # The database is built off to the side and atomically renamed only
-        # after commit.  DELETE journaling keeps an interrupted build from
-        # accumulating a second, often larger, WAL copy of the snapshot.
+        # Commit before the atomic rename. DELETE journaling avoids a second snapshot-sized
+        # write-ahead log.
+        # 先提交事务再原子改名。采用 DELETE 日志模式可避免额外保留一份接近快照大小的预写日志。
         connection.execute("PRAGMA journal_mode=DELETE")
         connection.execute("PRAGMA synchronous=NORMAL")
         entity_rows = []
@@ -328,9 +320,9 @@ def build(
                     "registry": registry_entities.get(entity_id),
                     "legacyIndex": legacy_payload.get("schema"),
                 }),
-                # Materialised so the default search can index it: 1 when
-                # properties.technicalNode is truthy, else 0. Kept in lockstep with the
-                # JSON it is derived from, in the same tuple, so they cannot diverge.
+                # Derive the indexed flag and the serialized properties from the same record to
+                # keep them in sync.
+                # 索引标记与序列化属性取自同一条记录，避免两处的技术节点标记不一致。
                 1 if (row.get("properties") or {}).get("technicalNode") else 0,
             ))
             terms = {
@@ -347,11 +339,8 @@ def build(
                     alias_rows.append((alias_norm, entity_id, str(alias)))
             for value in (row.get("properties", {}).get("familySearchAliases") or []):
                 terms.add((normalize_search(value), "family"))
-            # ``terms`` is a set, so its iteration order depends on Python's
-            # per-process hash seed.  Sorting before the insert keeps the
-            # physical row order (and therefore the file bytes) identical
-            # across rebuilds.  The logical content is unchanged: the set of
-            # (entity_id, term, term_type) rows is exactly the same.
+            # Sort the set before insertion so hash randomization cannot change the database bytes.
+            # 插入前对集合排序，避免随机散列顺序改变数据库文件的字节内容。
             term_rows.extend(
                 (entity_id, term, term_type)
                 for term, term_type in sorted(terms)
@@ -366,16 +355,13 @@ def build(
             entity_rows,
         )
         connection.executemany("INSERT OR IGNORE INTO entity_terms VALUES (?, ?, ?)", term_rows)
-        # Overlapping bigram postings so a substring search can seek an index
-        # instead of scanning all 78187 term rows.  (ngram, entity_id) is the
-        # primary key, so OR IGNORE de-duplicates terms that share a bigram.
-        # Generated deterministically from the sorted term_rows.
+        # Index overlapping character pairs. The composite key removes pairs repeated across an
+        # entity's terms.
+        # 用相邻字符对建立子串索引。复合主键会去除同一实体不同词条中重复的字符对。
         ngram_rows = []
         seen_ngrams: set[tuple[str, str]] = set()
-        # Distinct single characters per entity, so a one-character query can use
-        # an index instead of scanning every term row.  Note this is per ENTITY,
-        # not per term: the posting (c, E) means "some term of E contains c",
-        # which is exactly the one-character query predicate.
+        # One posting per character and entity is enough to answer single-character searches.
+        # 单字搜索只关心实体的任一词条是否包含该字，因此每个字对每个实体只登记一次。
         char_rows = []
         seen_chars: set[tuple[str, str]] = set()
         for entity_id, term, _term_type in term_rows:
@@ -388,11 +374,9 @@ def build(
                     continue
                 seen_ngrams.add(key)
                 ngram_rows.append(key)
-            # ``set(term)`` iteration order depends on Python's per-process hash seed, and
-            # entity_terms_char1 is a ROWID table, so an unsorted walk stores the same rows in a
-            # different physical order and changes the file bytes across rebuilds.  Sort it, exactly as
-            # ``term_rows`` is already sorted above.  Logical content is unchanged: the set of
-            # (character, entity_id) postings is identical.
+            # Sort characters before assigning row numbers so repeated builds produce identical
+            # bytes.
+            # 分配行号前先给字符排序，确保重复构建生成相同的文件内容。
             for character in sorted(set(term)):
                 if not character:
                     continue
@@ -419,10 +403,8 @@ def build(
             if isinstance(row, dict) and isinstance(row.get("id"), str) and row.get("id")
         ]
         normative_relation_ids = {row["id"] for row in relations}
-        # A small compatibility layer preserves source-only and historical
-        # relations that intentionally are not promoted into the normative
-        # acquisition registry.  They remain visibly audited as imported
-        # compatibility facts; they are not allowed to replace registry rows.
+        # Keep imported historical relations for audit without letting them replace registry facts.
+        # 保留旧关系供追溯，同时防止导入的历史记录覆盖正式登记内容。
         legacy_relation_rows: dict[str, list[dict[str, Any]]] = {}
         legacy_relation_overlays: dict[str, dict[str, Any]] = {}
         for legacy_entity_id, legacy_entity in legacy_entities.items():
@@ -472,10 +454,9 @@ def build(
             merged, variants = merge_relation_variants(grouped_relations[relation_id])
             overlay = legacy_relation_overlays.get(relation_id)
             if overlay is not None:
-                # The normative registry owns acquisition identity and item
-                # facts.  Older projection-only aggregate topology/status
-                # fields are retained when the registry intentionally stores
-                # those bindings at endpoint level.
+                # Use registered identities and items. Preserve aggregate fields where only
+                # endpoint details were registered.
+                # 物品与编号采用正式登记值。登记表只列终点明细时，保留旧索引的汇总字段。
                 for key in (
                     "topologyBinding", "sourceGapStatus", "sourceCoverageGapId",
                     "acquisitionCondition",
@@ -675,9 +656,9 @@ def build(
             "physical_instance_count": len(physical_rows),
             "read_model_source": "entity-registry + acquisition-registry + legacy presentation fields",
             "formal_access_binding_count": len(formal_access_payload.get("records", [])),
-            # These are bounded quality/provenance summaries, not the legacy
-            # expanded entity graph.  Keeping them in metadata lets the UI
-            # retain its coverage denominator without reopening the old JSON.
+            # Store coverage totals in metadata so the player can show them without loading the old
+            # graph.
+            # 将覆盖统计写入元数据，玩家页面显示总数时就不用重新读取旧图。
             "quality_stats": legacy_payload.get("stats", {}),
             "quality_coverage_gaps": legacy_payload.get("coverageGaps", []),
             "quality_online_source_gaps": legacy_payload.get("onlineSourceGaps", []),
@@ -723,9 +704,8 @@ def build(
         connection.close()
         os.replace(temporary, out)
     except Exception:
-        # Best-effort cleanup: a failure here must not mask the original error,
-        # and an extra safety net exists because the next build reclaims any
-        # staging file whose owning pid is gone.
+        # Keep the original error visible. The next build can reclaim any abandoned file.
+        # 清理失败时保留最初的错误信息，下一次构建可继续回收残留文件。
         try:
             connection.close()
         except sqlite3.Error:
