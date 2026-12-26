@@ -127,7 +127,8 @@ class EventIndex:
         self.calls: dict[tuple[str, int], list[Instruction]] = defaultdict(list)
 
     @classmethod
-    def read(cls, files: Path, definitions: Path) -> "EventIndex":
+    def read(cls, files: Path, definitions: Path, *,
+             local_templates: dict[Location, int] | None = None) -> "EventIndex":
         raw = definitions.read_bytes()
         if sha256(raw).hexdigest() != DEFINITION_DIGEST:
             raise ValueError("Unverified event instruction definitions")
@@ -146,7 +147,24 @@ class EventIndex:
                 raise ValueError(f"Invalid event source {path.name}: {error}") from error
         if not index.sources:
             raise ValueError("No parsed event sources")
+        if local_templates:
+            index._bind_local(local_templates)
         return index
+
+    def _bind_local(self, overrides: dict[Location, int]) -> None:
+        # Only an independently recorded call can refer to a file-local replacement.
+        # 只有原始账本明确指出的调用才可以改用本地图的模板。
+        for site, event in overrides.items():
+            local, shared = (site.file, event), ("common_func", event)
+            calls = self.calls.get(shared, [])
+            matches = [call for call in calls if call.location == site]
+            if shared in self.events or local not in self.events or len(matches) != 1:
+                raise ValueError(f"Unproven local event {event} at {site}")
+            call, = matches
+            calls.remove(call)
+            self.calls[local].append(call)
+            if not calls:
+                del self.calls[shared]
 
     def _add(self, name: str, data: dict, layouts: dict[Opcode, Layout]) -> None:
         if (data["schema"] != "elden-ring-local-emevd-file@1" or data["format"] != "Sekiro"

@@ -35,6 +35,12 @@ The complete type layout matched all 107,169 instructions. Another definition di
 
 这批资料有 589 份文件、4,893 个事件和 16,547 次调用。各参数按自身宽度对齐，每条指令补齐到 4 字节的整数倍。只有初始化调用带可变长度的尾部参数。新版本的定义文件必须通过独立的实物核对才能加入读取器。
 
+### Local event evidence / 本地图的调用证据
+
+The evidence audit supplies `local_templates(groups)` when the ledger identifies a map-specific template. Shared definitions always block this override.
+
+原始账本记录了两次黑夜骑兵发奖调用。公共文件里缺少相应模板，账本明确给出了同一地图中的模板编号。逐件核查时，读取器会逐一核对调用位置和目标编号，只有两项都吻合才能使用本地图的模板。若公共定义中已有同号模板，读取器就会拒绝覆盖。
+
 ## Verification / 复验
 
 The first command uses synthetic counterexamples. The second command requires the original script directory, frozen bindings and the official bilingual name index. It reads the two old mapping literals without executing either generator.
@@ -57,3 +63,7 @@ The first command uses synthetic counterexamples. The second command requires th
 The migration check prints every rejected label. The generated relations use numeric references, so a spelling variant cannot create a new reward.
 
 复验命令会逐一列出未匹配的旧名称。官方名称 `Elden Remembrance` 对应艾尔登的追忆。两份旧表都漏掉了死龙、山猪骑士、融泥、神祇与王的追忆，较短的表也漏掉了舞狮的追忆。
+
+The historical investigation recorded an input digest beginning with `7aff5509`. The reconstructed file begins with `016b04db`. The archived original is unavailable for a byte comparison.
+
+历史调查登记的输入摘要以 `7aff5509` 开头，重建文件的摘要以 `016b04db` 开头。原文件缺失，无法逐字节追查差别。核验时保留了原调查记录，另用旧读取程序逐项复查了 878 次正编号发奖调用和 335 次商店调用。

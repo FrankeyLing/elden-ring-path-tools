@@ -6,11 +6,22 @@ import json
 from pathlib import Path
 from struct import iter_unpack
 
-from .index import EventIndex
+from .index import EventIndex, Location
 from .rewards import _rows
 
 LABELS = ("RoleParam", "ShopLineupParam", "ItemLotParam_map", "NpcParam",
           "ItemLotParam_enemy", "CharaInitParam", "EquipParamGem", "EquipParamCustomWeapon")
+
+
+def local_templates(groups) -> dict[Location, int]:
+    overrides = {}
+    for group in groups:
+        if trigger := group.get("trigger"):
+            site = Location(trigger["map"], trigger["event"], trigger["instruction"])
+            if site in overrides and overrides[site] != trigger["template"]:
+                raise ValueError(f"Conflicting local event at {site}")
+            overrides[site] = trigger["template"]
+    return overrides
 
 
 def source_inputs(index: EventIndex, params: Path, talks: Path, labels: Path) -> dict:

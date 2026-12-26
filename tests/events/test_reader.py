@@ -66,6 +66,19 @@ class Reader(unittest.TestCase):
                              ["common_func", "common_func", "west", "east"])
             self.assertTrue(all(row.instruction.values[0] == 0 for row in rows))
 
+    def test_local_override_is_scoped_to_one_verified_call(self):
+        template = event(12, [(LOT, bytes(4))], (0, 0, 0, 4))
+        call = event(0, [(SHARED, struct.pack("<3I", 0, 12, 41))])
+        index = EventIndex()
+        add(index, "west", template, call)
+        add(index, "east", template, call)
+        self.assertEqual([r.values for r in index.resolve(LOT)], [(None,), (None,)])
+        index._bind_local({Location("west", 0, 0): 12})
+        self.assertEqual([r.values for r in index.resolve(LOT)], [(41,), (None,)])
+        add(index, "common_func", template)
+        with self.assertRaisesRegex(ValueError, "Unproven local event"):
+            index._bind_local({Location("east", 0, 0): 12})
+
     def test_missing_argument_is_not_zero(self):
         index = EventIndex()
         data = struct.pack("<B3xiII", 3, 9101, 0, 1)
