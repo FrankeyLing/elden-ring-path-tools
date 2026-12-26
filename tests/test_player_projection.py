@@ -1,7 +1,8 @@
+from copy import deepcopy
 import unittest
 
 from scripts.map_calibration import route_frames
-from scripts.player_projection import player_registries, player_starts, player_trace
+from scripts.player_projection import _WYNDHAM_INPUTS, player_registries, player_starts, player_trace
 
 
 class Projection(unittest.TestCase):
@@ -116,6 +117,44 @@ class Projection(unittest.TestCase):
         lift["levers"].pop()
         with self.assertRaisesRegex(ValueError, "Invalid tower lift"):
             player_trace(route)
+
+    def test_wyndham_seal(self):
+        statue = dict(_WYNDHAM_INPUTS, kind="wyndhamStatue", stage="statue", entity=30071570, stoneswordKeys=1)
+        fog = dict(_WYNDHAM_INPUTS, kind="wyndhamSeal", stage="seal", entity=30071573)
+        gaps = [{"reason": "switch_door", "mechanism": actor} for actor in (statue, fog)]
+        route = {"id": "crypt", "guide": {"steps": [[0, 0, 0, "Start"]]}, "parts": [],
+                 "receipt": {"map": "m30_07_00_00", "endMap": "m30_07_00_00", "gaps": gaps}}
+        original = deepcopy(route)
+        expected = [{"reason": "switch_door", "mechanism": {"kind": "wyndhamStatue", "flag": 30070570,
+                                                            "stoneswordKeys": 1}},
+                    {"reason": "switch_door", "mechanism": {"kind": "wyndhamSeal", "flag": 30070570}}]
+        self.assertEqual(player_trace(route)["receipt"]["gaps"], expected)
+        self.assertEqual(route, original)
+        statue.update(flag=30070570, event=90005620)
+        fog.update(flag=30070570, event=90005621)
+        self.assertEqual(player_trace(route)["receipt"]["gaps"], expected)
+
+        for index, field, value in (
+            (0, "flag", 1038520570), (1, "flag", 30070570.0), (0, "entity", 30071573), (1, "entity", 30071570),
+            (0, "kind", "wyndhamSeal"), (1, "stage", "statue"), (1, "event", 90005620), (0, "events", "old"),
+            (1, "common", "other"), (1, "scene", "mismatch"), (0, "stoneswordKeys", True),
+            (0, "stoneswordKeys", 2), (1, "stoneswordKeys", 1), (1, "stoneswordKeys", None),
+        ):
+            with self.subTest(index=index, field=field, value=value), self.assertRaisesRegex(ValueError, "Wyndham"):
+                broken = deepcopy(route)
+                broken["receipt"]["gaps"][index]["mechanism"][field] = value
+                player_trace(broken)
+        for change in ({"gaps": gaps[::-1]}, {"gaps": gaps[1:]}, {"gaps": gaps[:1]}, {"gaps": gaps * 2},
+                       {"gaps": [gaps[0], {}, gaps[1]]}, {"map": "m60_38_52_00"}, {"crossMap": True}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "Wyndham"):
+                player_trace(dict(route, receipt={**route["receipt"], **change}))
+
+    def test_wyndham_ruins_keep_their_own_seal(self):
+        actor = {"kind": "stonesword_seal", "flag": 1038520570, "entity": 1038521570, "stoneswordKeys": 1}
+        route = {"id": "ruins", "guide": {"steps": [[0, 0, 0, "Start"]]}, "parts": [],
+                 "receipt": {"map": "m60_38_52_00", "gaps": [{"mechanism": actor}]}}
+        gate = player_trace(route)["receipt"]["gaps"][0]["mechanism"]
+        self.assertEqual(gate, {"kind": "stonesword_seal", "flag": 1038520570, "stoneswordKeys": 1})
 
     def test_gap_and_direction(self):
         part = {"faces": [[9]], "points": [[1, 2, 3]]}

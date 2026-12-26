@@ -127,6 +127,57 @@ def _gap(gap):
     return data
 
 
+# In m30_07_00_00, initialization calls 26 and 27 share one flag. Only the statue spends a key.
+# 威达姆地下墓地的第 26、27 号初始化指令共用标记。只有雕像会消耗一把钥匙。
+_WYNDHAM_INPUTS = {
+    "scene": "6b0911af4a83b0da0033189e6ae172fa738574f4784208016ceb4398da20a93b",
+    "events": "2bb4ce1602386096611920c2b407cac09e08d39b75ab5681e2cf5666ea2f9fa6",
+    "common": "f4f98def2012450ede4e7235fb312fea6d4cfd0e324d59905e3d379ab48ea799",
+}
+_WYNDHAM_FLAG = 30070570
+_WYNDHAM_PAIR = (
+    ("wyndhamStatue", "statue", 30071570, 90005620),
+    ("wyndhamSeal", "seal", 30071573, 90005621),
+)
+
+
+def _player_gaps(receipt):
+    gaps = receipt.get("gaps", [])
+    projected = [_gap(gap) for gap in gaps]
+    pair = []
+    for index, gap in enumerate(gaps):
+        actor = gap.get("mechanism")
+        if not actor:
+            continue
+        if actor.get("flag") == _WYNDHAM_FLAG or any(
+            actor["kind"] == kind or actor.get("entity") == entity for kind, _, entity, _ in _WYNDHAM_PAIR
+        ):
+            pair.append(index)
+    if not pair:
+        return projected
+    if (len(pair) != 2 or pair[1] != pair[0] + 1 or receipt.get("map") != "m30_07_00_00"
+            or receipt.get("endMap") != "m30_07_00_00" or receipt.get("crossMap")):
+        raise ValueError("Invalid Wyndham statue and fog pairing")
+    for index, (kind, stage, entity, event) in zip(pair, _WYNDHAM_PAIR, strict=True):
+        gap = gaps[index]
+        actor = gap["mechanism"]
+        expected = {**_WYNDHAM_INPUTS, "kind": kind, "stage": stage, "entity": entity}
+        if stage == "statue":
+            expected["stoneswordKeys"] = 1
+        elif "stoneswordKeys" in actor:
+            raise ValueError("Unexpected key cost at Wyndham fog")
+        if "event" in actor:
+            expected["event"] = event
+        if "flag" in actor:
+            expected["flag"] = _WYNDHAM_FLAG
+        if gap.get("reason") != "switch_door" or any(
+            actor.get(k) != v or type(actor[k]) is not type(v) for k, v in expected.items()
+        ):
+            raise ValueError(f"Unverified Wyndham seal: {kind}")
+        projected[index]["mechanism"]["flag"] = _WYNDHAM_FLAG
+    return projected
+
+
 def player_trace(route, frames=None):
     receipt = route["receipt"]
     guide = route["guide"]
@@ -136,7 +187,7 @@ def player_trace(route, frames=None):
               "parts": [{"points": part["points"]} for part in route["parts"]],
               "guide": _pick(guide, "steps", "labels", "levels", "length", "relief"),
               "receipt": {**_pick(receipt, "start", "end", "crossMap"),
-                          "gaps": [_gap(gap) for gap in receipt.get("gaps", [])]}}
+                          "gaps": _player_gaps(receipt)}}
     if receipt.get("crossMap"):
         for part, tile in zip(result["parts"], receipt["partMaps"], strict=True):
             part["frame"] = route_frame(frames or {}, tile)
