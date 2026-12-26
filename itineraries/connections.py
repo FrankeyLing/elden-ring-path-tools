@@ -6,6 +6,7 @@ from collections import defaultdict
 import math
 
 from cartography.geometry.objects import require
+from evidence.routes import map_seam
 from scripts.connection_proofs import space, transfer
 
 from .actions import identity
@@ -42,6 +43,9 @@ def _anchors(part, faces, sources):
 
 
 def _edge(gap, part, other, faces, sources):
+    # A valid outbound crossing still needs matching terrain on both sides to allow a return.
+    # 正向接缝通过核对后，两侧地形也须吻合才能允许折返。
+    require(map_seam(gap, part, other, sources), "unverified map edge")
     source, target = tuple(part["faces"][-1]), tuple(other["faces"][0])
     boundary = gap.get("subedge") or gap.get("boundary")
     if not boundary:
@@ -49,14 +53,7 @@ def _edge(gap, part, other, faces, sources):
             seam = gap["nokronSeam"]
             require(seam["left"] == sources[terrain_name(sources, source[0])]
                     and seam["right"] == sources[terrain_name(sources, target[0])], "wrong seam geometry")
-            require(any((a, b) == (source[1], target[1]) for a, _, b, _ in seam["edges"]), "wrong seam faces")
             return portal(faces, source, target) is not None
-        if "frameCells" in gap:
-            shifted = [p + off for p, off in zip(gap["end"], gap["frameOffset"], strict=True)]
-            require(abs(math.dist(shifted, gap["start"]) - gap["distance"]) < 0.01, "wrong scene offset")
-            return False
-        require(gap["fromMap"] == "m" + source[0][1:12] and gap["toMap"] == "m" + target[0][1:12],
-                "wrong scene change")
         return False
     for key, side in ((source, "left"), (target, "right")):
         row = boundary[side]

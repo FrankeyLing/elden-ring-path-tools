@@ -13,6 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from cartography.geometry.objects import require
+from evidence.routes import problem
 from player_delivery import read_registries, read_walk
 from scripts.build_route_packs import Walk, write_routes
 from scripts.connection_proofs import check_connection, load_connections
@@ -31,6 +32,8 @@ GELMIR = "walk-9d2a4cef63c2ca"
 NAIL = "walk-50ba3ee51f9121"
 CHURCH = "grace-12f78e6290782e"
 STEP = "grace-ac55197f4085b2"
+FRAME = "walk-0b310e560c6506"
+SEAM = "walk-b12d8051738599"
 
 
 def _meters(points):
@@ -83,6 +86,22 @@ def _packs(walks, proofs):
         require(proofs == restored, "lost connection")
 
 
+def _seams(routes, records, tiles):
+    # The initial audit and the turn builder must reject the same broken crossing.
+    # 初检和岔口制作都应拦住同一处损坏的跨图接缝。
+    for key in (FRAME, SEAM):
+        route = deepcopy(routes[key])
+        meters = route["guide"]["length"]
+        require(problem(route, meters) is None, "unverified test walk")
+        gap, = (row for row in route["receipt"]["gaps"] if row["reason"] == "map_edge")
+        if key == FRAME:
+            gap["frameOffset"][1] += 1
+        else:
+            gap["nokronSeam"]["width"] = 0
+        require(problem(route, meters) == "unverified_transfer:map_edge", "bad seam accepted by audit")
+        reject(lambda: connection(tiles, route, records[key]["digest"], True), "unverified map edge")
+
+
 def verify(root: Path, audit: Path, terrain: Path, connections: Path):
     pointer = load_active_artifact_manifest(root)
     registries, starts = read_registries(root, pointer)
@@ -92,7 +111,7 @@ def verify(root: Path, audit: Path, terrain: Path, connections: Path):
     walks, routes, sample = [], {}, {}
     for key in (SHIELD, FLAME, MUSHROOM, EXILE, GELMIR, NAIL, CHURCH, STEP,
                 "walk-63c0e0168fa6a0", "walk-03408062e5f37e", "walk-fc5b45af132307", "grace-6b06c05519b196",
-                "walk-0b310e560c6506", "walk-ff222ccbeda00c", "walk-b12d8051738599", "walk-93996d9478d55f"):
+                FRAME, "walk-ff222ccbeda00c", SEAM, "walk-93996d9478d55f"):
         body = read_walk(root, key, starts[key], pointer["snapshotId"], {})
         walks.append(Walk(starts[key], key, body))
         route = routes[key] = json.loads(body)
@@ -101,6 +120,7 @@ def verify(root: Path, audit: Path, terrain: Path, connections: Path):
         check_connection(records[key], checksum, route)
         require(records[key] == connection(tiles, route, checksum, key != NAIL), f"unexpected projection {key}")
     _village(routes, records, tiles)
+    _seams(routes, records, tiles)
     _packs(walks, sample)
 
     changed = deepcopy(records[GELMIR])

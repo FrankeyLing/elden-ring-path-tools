@@ -11,13 +11,18 @@ import json
 from player_delivery import read_walk
 
 
-def _map_seam(gap, before, after, sources):
+def map_seam(gap: dict, before: dict, after: dict, sources: dict) -> bool:
+    """Validate the recorded crossing in its forward direction.
+    按记录的正向行进顺序核验地图接缝。
+    """
     if gap.get("boundary") or gap.get("subedge"):
         return True
-    if "frameOffset" in gap:
+    if "frameOffset" in gap or "frameCells" in gap:
+        if not (gap.get("frameDigest") and gap.get("frameCells") and gap.get("frameSource")
+                and gap.get("frameOffset")):
+            return False
         moved = [p + d for p, d in zip(gap["end"], gap["frameOffset"], strict=True)]
-        return (gap.get("frameDigest") and gap.get("frameCells") and gap.get("frameSource")
-                and abs(dist(moved, gap["start"]) - gap["distance"]) <= 0.01)
+        return abs(dist(moved, gap["start"]) - gap["distance"]) <= 0.01
     left, right = before["faces"][-1], after["faces"][0]
     if seam := gap.get("nokronSeam"):
         return (seam["left"] in sources.values() and seam["right"] in sources.values()
@@ -78,7 +83,7 @@ def problem(route: dict, meters: int) -> str | None:
                 return "wrong_transfer_position"
         fields = TRANSFER_EVIDENCE.get(gap["reason"])
         if gap["reason"] == "map_edge":
-            if not _map_seam(gap, before, after, route["sources"]):
+            if not map_seam(gap, before, after, route["sources"]):
                 return "unverified_transfer:map_edge"
         elif not fields or any(gap.get(field) in (None, "", [], {}) for field in fields):
             return "unverified_transfer:" + gap["reason"]
