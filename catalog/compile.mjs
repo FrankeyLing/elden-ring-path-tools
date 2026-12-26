@@ -4,11 +4,13 @@ import {join} from 'node:path';
 import {parseArgs} from 'node:util';
 import {createCatalog} from '@elden-ring-path/program/catalog';
 import {digest} from '@elden-ring-path/program/release';
+import {applySharedGrants} from './grants.mjs';
 import {readCategories} from './category.mjs';
 import {applyConsequences, attachDetails} from './details.mjs';
 
 const {positionals, values: options} = parseArgs({
   allowPositionals: true, options: {
+    'shared-grants': {type: 'string'}, 'shared-grants-hash': {type: 'string'},
     consequences: {type: 'string'}, 'consequences-hash': {type: 'string'},
     evidence: {type: 'string'}, geometry: {type: 'string'},
     categories: {type: 'string'}, 'categories-hash': {type: 'string'},
@@ -21,6 +23,8 @@ assert.equal(options.categories !== undefined, options['categories-hash'] !== un
 assert(!options.categories || options.evidence, 'categories require the reviewed catalog');
 assert.equal(options.consequences !== undefined, options['consequences-hash'] !== undefined, 'incomplete quest review');
 assert(options.consequences === undefined || options.evidence, 'quest consequences require the reviewed catalog');
+assert.equal(options['shared-grants'] !== undefined, options['shared-grants-hash'] !== undefined, 'incomplete grant review');
+assert(options['shared-grants'] === undefined || options.evidence, 'grants require the reviewed catalog');
 const inputs = {};
 async function read(stem) {
   const bytes = await readFile(join(root, stem + '.json'));
@@ -104,10 +108,19 @@ const document = {format: 1, audience: 'internal', snapshotId: guide.snapshotId,
 if (options.evidence !== undefined) {
   const ledger = await selectVerified(document, options.evidence, options.geometry);
   await attachDetails(document, raw, guide, ledger);
+  for (const item of items) {
+    const sequence = raw.items[item.id].sequence;
+    if (sequence) item.sequence = sequence.map(({source, action}) => ({source, action}));
+  }
   if (options.consequences !== undefined) {
     const bytes = await readFile(options.consequences);
     assert.equal(await digest(bytes), options['consequences-hash'], 'quest review digest');
     applyConsequences(document, JSON.parse(bytes));
+  }
+  if (options['shared-grants'] !== undefined) {
+    const bytes = await readFile(options['shared-grants']);
+    assert.equal(await digest(bytes), options['shared-grants-hash'], 'grant review digest');
+    applySharedGrants(document, JSON.parse(bytes));
   }
   if (options.categories !== undefined) {
     const verified = await readCategories(options.categories, options['categories-hash'], raw, inputs['player-sources']);

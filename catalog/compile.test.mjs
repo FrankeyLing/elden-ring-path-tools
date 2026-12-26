@@ -5,9 +5,30 @@ import {tmpdir} from 'node:os';
 import {basename, dirname, join, resolve} from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
+import {applySharedGrants} from './grants.mjs';
 import {applyConsequences} from './details.mjs';
 import {createCatalog} from '@elden-ring-path/program/catalog';
 import {digest} from '@elden-ring-path/program/release';
+
+test('an award keeps both bookmarks but accepts just its reviewed historical claim', () => {
+  const source = {sourceId: 'event', items: ['ring'], sites: ['north', 'south'].map(siteId =>
+    ({siteId, claimId: 'event:' + siteId})), details: {mode: 'group', rewards: [{itemId: 'ring'}]}};
+  const action = {kind: 'lot', flags: [125], rows: [500], items: ['ring'], claimId: 'event:north',
+    aliases: ['event:south']};
+  function run(change) {
+    const document = {inputs: {'player-sources': 'known'}, sources: [structuredClone(source)]};
+    const review = {schema: 'shared-grants@1', sourceSha256: 'known', evidenceSha256: '7'.repeat(64),
+      entries: {event: {sites: ['north', 'south'], actions: [{...action, ...change}]}}, split: {}};
+    applySharedGrants(document, review);
+    return document;
+  }
+  const document = run();
+  assert.deepEqual(document.previousClaims, {'event:south': ['event:north']});
+  assert.deepEqual(document.sources[0].sites, source.sites);
+  assert.equal(document.sources[0].details.rewards[0].sharedId, 'event:north');
+  for (const change of [{kind: 'other'}, {flags: []}, {items: ['blade']}, {aliases: []}, {aliases: ['other']}])
+    assert.throws(() => run(change));
+});
 
 test('quest warnings refer only to checked fields and available choices', () => {
   const document = () => ({inputs: {'player-sources': 'known'}, sources: [
