@@ -21,8 +21,8 @@ VERSION_FIELDS = ("programVersion", "toolVersion", "rulesVersion", "formatVersio
 # Pin independent expectations by rule revision. A report cannot choose its own test set.
 # 按规则版本核准独立预期，报告不能自行指定应测场景。
 CASE_DIGESTS = {
-    ("fixture-ruins-v1", "fixture"): "ae76f80948d8dd7a03b872e32378695fb8d2b1dd2336a21e179a93e857479548",
-    ("impact-rules-20260921-1", "trial"): "2287f5ddddcaa785538f9430746a98825957993f36d2951558b00346b2ff8b2f",
+    ("fixture-ruins-v1", "fixture"): "1e3ef804443646737d137a74fc63102569d66e987e7a2df5615fdc5dce6217a9",
+    ("impact-rules-20260921-1", "trial"): "c1088d8b6603db75202c9f8cbd3fab48c6d994259d9450105a31f3dcf620ed70",
 }
 
 
@@ -107,6 +107,14 @@ def verify_cases(candidate, scope, cases):
     require(expected and digest(cases) == expected, "Unexpected acceptance cases for these rules")
 
 
+def matches_case(case, observed):
+    expected = {k: case[k] for k in ("edges", "blockedEdges", "keysUsed") if k in case}
+    expected["state"] = "reachable" if case["edges"] else "unreachable"
+    # Compare encoded values so that true and 1.0 cannot stand in for one key.
+    # 按编码值比对，避免把布尔值或浮点数当成一把钥匙。
+    return digest(observed) == digest(expected)
+
+
 def inspect_candidate(root, config, candidate):
     """Derive the acceptance counts from the sealed files on each read.
     每次核对时从封存的文件重算验收统计。
@@ -160,20 +168,20 @@ def verify_report(root, config, candidate, report):
     }, "Acceptance tool inputs differ from the candidate")
     verify_cases(candidate, report["scope"], report["cases"])
     checks = report["checks"]
-    *_, inventory = inspect_candidate(root, config, candidate)
+    _, _, edges, inventory = inspect_candidate(root, config, candidate)
     expected_names = set(inventory) | {case["name"] for case in report["cases"]}
     require(len(checks) == len(expected_names) == len(inventory) + len(report["cases"])
             and {x["name"] for x in checks} == expected_names
-            and all(x["passed"] is True and x["detail"] for x in checks), "Failed or missing acceptance checks")
+            and all(set(x) == {"name", "passed", "detail"} and x["passed"] is True and x["detail"] for x in checks),
+            "Failed or missing acceptance checks")
     require(report["candidateManifest"] == candidate, "Report names another candidate")
     details = {item["name"]: item["detail"] for item in checks}
     for name, expected in inventory.items():
         require(digest(details[name]) == digest(expected), f"Acceptance counters disagree: {name}")
     for case in report["cases"]:
-        observed = details[case["name"]]
-        require(observed["edges"] == case["edges"]
-                and observed["state"] == ("reachable" if case["edges"] else "unreachable")
-                and ("blocked" not in case or case["blocked"] in observed["blockedEdges"])
-                and ("keysUsed" not in case or case["keysUsed"] == observed["keysUsed"]),
-                f"Failed acceptance case {case['name']}")
+        path = case["edges"]
+        require(all(edge in edges for edge in path + case["blockedEdges"]), "Unknown acceptance edge")
+        if "keysUsed" in case:
+            require(case["keysUsed"] == sum(edges[key]["keyCost"] for key in path), "Wrong key cost")
+        require(matches_case(case, details[case["name"]]), f"Failed acceptance case {case['name']}")
     return digest(report)
