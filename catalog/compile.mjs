@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {parseArgs} from 'node:util';
 import {createCatalog} from '@elden-ring-path/program/catalog';
 import {digest} from '@elden-ring-path/program/release';
+import {attachDetails} from './details.mjs';
 
 const {positionals, values: options} = parseArgs({
   allowPositionals: true, options: {evidence: {type: 'string'}, geometry: {type: 'string'}},
@@ -91,7 +92,10 @@ for (const [sourceId, row] of Object.entries(raw.sources)) {
 assert.equal(seen.size, Object.keys(raw.sites).length);
 const document = {format: 1, audience: 'internal', snapshotId: guide.snapshotId, rulesVersion: guide.rulesVersion,
   inputs, items, graces, sources, withdrawn: raw.retiredSites};
-if (options.evidence !== undefined) await selectVerified(document, options.evidence, options.geometry);
+if (options.evidence !== undefined) {
+  await selectVerified(document, options.evidence, options.geometry);
+  await attachDetails(document, raw, guide);
+}
 const catalog = createCatalog(document, guide.snapshotId, 'internal');
 const bytes = Buffer.from(JSON.stringify(document));
 await writeFile(output, bytes, {flag: 'wx'});

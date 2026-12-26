@@ -1,9 +1,9 @@
 # 试装目录制作
 
-制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.9` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
+制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.10` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
 
 ```sh
-npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.9.tgz
+npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.10.tgz
 node --test compile.test.mjs
 node compile.mjs ./input/data ./all.json
 ```
@@ -16,10 +16,16 @@ node compile.mjs ./input/data ./all.json
 
 ```sh
 node compile.mjs ./input/data ./catalog.json --evidence ./review --geometry ./geometry
-python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --audit ./geometry --program-version 1.0.0-alpha.9
+python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --audit ./geometry --program-version 1.0.0-alpha.10
 ```
 
 如果两个地点共用一条路线，但只有东侧可取头盔，制作器会把头盔写进东侧地点的 `eligibleItems`。玩家查询头盔时，程序只会列出东侧。回归用例会交换两个地点的奖励并重算筛选文件的摘要，检查制作器能否从逐件记录中发现错配。
+
+## 获取方式
+
+筛选完成后，`details.mjs` 会从同一份玩家来源记录中提取材料、开局装备、掉落概率、任务与兑换条件。每个前置物品只能引用筛选后可用的来源。职业装备保留原始栏位，箭袋和备用箭袋可以分别填写数量。
+
+制作器按地图和场景部件识别灵庙，因此 232 个复制选项对应十处实际机会。角色任务中出现跨地点补发时，多个来源可共用一个领取标志。例如尤弥尔的补发记录会按实际进度把第二张地图与亲爱的星尘归入同一次领取，第三张地图单独登记。玩家页面从目录读取这些对应关系。
 
 ## 地图核验与赐福
 
