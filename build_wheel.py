@@ -3,6 +3,7 @@
 """
 from argparse import ArgumentParser
 from pathlib import Path
+import json
 import os
 import subprocess
 import sys
@@ -13,6 +14,14 @@ from zipfile import ZipFile
 
 def build(root: Path, output: Path):
     source = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    if source["project"]["name"] == "elden-ring-path-tools":
+        # Catch a stale sample or embedded version before spending time on a full rebuild.
+        # 在全量制作前核对样例与内置版本，避免到安装时才发现版本过期。
+        recipe = json.loads((root / "examples/forsaken-ruins/recipe.json").read_bytes())
+        expected = source["project"]["version"].replace("a", "-alpha.")
+        versions = (root / "scripts/editions.py").read_text(encoding="utf-8").splitlines()
+        if recipe["toolVersion"] != expected or f'TOOL_VERSION = "{expected}"' not in versions:
+            raise ValueError(f"Producer and sample must both declare {expected}")
     packages = {name.replace(".", "/") for name in source["tool"]["setuptools"]["packages"]}
 
     def git(*args):
