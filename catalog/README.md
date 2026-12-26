@@ -1,9 +1,9 @@
 # 试装目录制作
 
-制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.16` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
+制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.17` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
 
 ```sh
-npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.16.tgz
+npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.17.tgz
 node --test compile.test.mjs
 node compile.mjs ./input/data ./all.json
 ```
@@ -15,8 +15,8 @@ node compile.mjs ./input/data ./all.json
 维护者先用 `all.json` 完成[地图核验](../authoring/cartography/geometry/)和[逐件核查](../evidence/)，将两份报告分别写入 `geometry` 与 `review` 目录。随后用同一批输入生成内部试装目录。筛选命令会复算原目录的摘要，并核对报告中的物品编号、地点、路线、领取记录和奖励。报告与输入不一致时，命令会退出。
 
 ```sh
-node compile.mjs ./input/data ./catalog.json --evidence ./review --geometry ./geometry --categories ./categories.json --categories-hash "$CATEGORY_DIGEST"
-python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --audit ./geometry --program-version 1.0.0-alpha.16
+node compile.mjs ./input/data ./catalog.json --evidence ./review --geometry ./geometry --categories ./categories.json --categories-hash "$CATEGORY_DIGEST" --consequences ./consequences.json --consequences-hash "$CONSEQUENCE_DIGEST"
+python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --audit ./geometry --program-version 1.0.0-alpha.17
 ```
 
 [类别证据](类别证据.md)列出了类别表的制作方法。命令中的 `CATEGORY_DIGEST` 取自复核过的类别表。制作器会在核对原始目录和取法之后检查类别表中的全部物品编号，再把类别写入对应条目。若要重放早期的试装，可以同时省略这两个类别参数。
@@ -26,6 +26,8 @@ python -I -m scripts.build_route_packs --root ./input --output ./candidate --cat
 ## 获取方式
 
 筛选完成后，`details.mjs` 会从同一份玩家来源记录中提取材料、开局装备、掉落概率、任务与兑换条件。每个前置物品只能引用筛选后可用的来源。职业装备保留原始栏位，箭袋和备用箭袋可以分别填写数量。
+
+任务复核表 `consequences.json` 以来源编号登记应提前展示的字段和可供查阅的其他物品。制作命令会核对复核表与原件的摘要，并从筛选后的目录提取原句。字段缺失、遗漏已有警告或相关物品缺少可用取法时，制作会停止。重放未使用任务复核表的旧版目录时，可以同时省略这两个参数。
 
 制作器按地图和场景部件识别灵庙，因此 232 个复制选项对应十处实际机会。角色任务中出现跨地点补发时，多个来源可共用一个领取标志。例如尤弥尔的补发记录会按实际进度把第二张地图与亲爱的星尘归入同一次领取，第三张地图单独登记。玩家页面从目录读取这些对应关系。
 

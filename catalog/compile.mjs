@@ -5,10 +5,11 @@ import {parseArgs} from 'node:util';
 import {createCatalog} from '@elden-ring-path/program/catalog';
 import {digest} from '@elden-ring-path/program/release';
 import {readCategories} from './category.mjs';
-import {attachDetails} from './details.mjs';
+import {applyConsequences, attachDetails} from './details.mjs';
 
 const {positionals, values: options} = parseArgs({
   allowPositionals: true, options: {
+    consequences: {type: 'string'}, 'consequences-hash': {type: 'string'},
     evidence: {type: 'string'}, geometry: {type: 'string'},
     categories: {type: 'string'}, 'categories-hash': {type: 'string'},
   },
@@ -18,6 +19,8 @@ assert(root && output && positionals.length === 2, 'expected frozen data directo
 assert.equal(options.evidence !== undefined, options.geometry !== undefined, 'incomplete review');
 assert.equal(options.categories !== undefined, options['categories-hash'] !== undefined, 'incomplete category receipt');
 assert(!options.categories || options.evidence, 'categories require the reviewed catalog');
+assert.equal(options.consequences !== undefined, options['consequences-hash'] !== undefined, 'incomplete quest review');
+assert(options.consequences === undefined || options.evidence, 'quest consequences require the reviewed catalog');
 const inputs = {};
 async function read(stem) {
   const bytes = await readFile(join(root, stem + '.json'));
@@ -101,6 +104,11 @@ const document = {format: 1, audience: 'internal', snapshotId: guide.snapshotId,
 if (options.evidence !== undefined) {
   const ledger = await selectVerified(document, options.evidence, options.geometry);
   await attachDetails(document, raw, guide, ledger);
+  if (options.consequences !== undefined) {
+    const bytes = await readFile(options.consequences);
+    assert.equal(await digest(bytes), options['consequences-hash'], 'quest review digest');
+    applyConsequences(document, JSON.parse(bytes));
+  }
   if (options.categories !== undefined) {
     const verified = await readCategories(options.categories, options['categories-hash'], raw, inputs['player-sources']);
     for (const item of items) if (verified.has(item.id)) item.category = verified.get(item.id);

@@ -5,8 +5,28 @@ import {tmpdir} from 'node:os';
 import {basename, dirname, join, resolve} from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
+import {applyConsequences} from './details.mjs';
 import {createCatalog} from '@elden-ring-path/program/catalog';
 import {digest} from '@elden-ring-path/program/release';
+
+test('quest warnings refer only to checked fields and available choices', () => {
+  const document = () => ({inputs: {'player-sources': 'known'}, sources: [
+    {sourceId: 'event', items: ['blade'], requirements: ['先交谈'], action: '交出药水',
+      details: {flags: ['拿不到护符'], warning: '拿不到护符'}},
+    {sourceId: 'other', items: ['charm']},
+  ]});
+  const entry = {fields: ['requirements[0]', 'action', 'flags[0]'], related: ['charm']};
+  const review = {schema: 'quest-consequences@1', sourceSha256: 'known', entries: {event: entry}};
+  const result = document();
+  applyConsequences(result, review);
+  assert.equal(result.sources[0].details.warning, '先交谈\n交出药水\n拿不到护符');
+  assert.deepEqual(result.sources[0].details.related, ['charm']);
+  assert.throws(() => applyConsequences(document(), {...review, sourceSha256: 'old'}));
+  for (const fault of [{fields: ['action']}, {fields: ['flags[3]']}, {fields: ['__proto__']},
+    {fields: ['flags[0]', 'flags[0]']}, {related: ['lost']}]) {
+    assert.throws(() => applyConsequences(document(), {...review, entries: {event: {...entry, ...fault}}}));
+  }
+});
 
 test('shared route retains only the rewards at the selected site', async t => {
   const root = await mkdtemp(join(tmpdir(), 'catalog-'));

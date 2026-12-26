@@ -65,6 +65,33 @@ function actions(source, details) {
     details.warning = details.flags[0] || source.action;
 }
 
+// Resolve only reviewed fields in the filtered catalog, never instructions from a withheld reward.
+// 只引用筛选后目录中已复核的字段，避免把未获证奖励的说明带回页面。
+export function applyConsequences(document, review) {
+  assert.equal(review.schema, 'quest-consequences@1');
+  assert.equal(review.sourceSha256, document.inputs['player-sources']);
+  const sources = new Map(document.sources.map(row => [row.sourceId, row]));
+  const available = new Set(document.sources.flatMap(row => row.items));
+  assert(Object.keys(review.entries).length > 0, 'empty quest review');
+  for (const [id, {fields, related}] of Object.entries(review.entries)) {
+    const row = sources.get(id);
+    assert(row && !row.details.conversion, id);
+    const messages = fields.map(field => {
+      if (field === 'action') return row.action;
+      const match = /^(flags|requirements)\[(0|[1-9]\d*)\]$/.exec(field);
+      assert(match, id + ': ' + field);
+      return (match[1] === 'flags' ? row.details.flags : row.requirements)[match[2]];
+    });
+    assert(messages.length && messages.every(text => text?.trim() && !text.includes('\n')) &&
+      new Set(messages).size === messages.length, id);
+    const {details} = row;
+    assert(!details.warning || messages.includes(details.warning), id + ': missing prior warning');
+    details.warning = messages.join('\n');
+    assert(Array.isArray(related) && related.every(key => available.has(key)), id + ': unreachable reward');
+    if (related.length) details.related = related;
+  }
+}
+
 export async function attachDetails(document, raw, guide, ledger) {
   const listed = new Map(document.sources.map(source => [source.sourceId, source]));
   function requirement(row) {
