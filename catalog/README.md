@@ -1,22 +1,22 @@
 # 试装目录制作
 
-制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.20` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
+制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.21` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
 
 ```sh
-npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.20.tgz
+npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.21.tgz
 node --test compile.test.mjs
 node compile.mjs ./input/data ./all.json
 ```
 
-制作器会先核对物品和来源的双向引用，并检查每个地点的标记是否落在对应底图内。地下底图保留原有裁切与拼接偏移。缺少定位的赐福可以附上[已核对的图层和同名地标](赐福说明.md)。这些说明不会改变地图位置或通行资格。
+制作器会先核对物品和来源的双向引用，并检查每个地点的标记是否落在对应底图内。地下底图保留原有裁切与拼接偏移。[赐福说明表](赐福说明.md)提供核实过的图层、入口和同名地标。这些说明不会改变地图位置或通行资格。
 
 ## 逐件筛选
 
 维护者先用 `all.json` 完成[地图核验](../authoring/cartography/geometry/)和[逐件核查](../evidence/)，将两份报告分别写入 `geometry` 与 `review` 目录。随后用同一批输入生成内部试装目录。筛选命令会复算原目录的摘要，并核对报告中的物品编号、地点、路线、领取记录和奖励。报告与输入不一致时，命令会退出。
 
 ```sh
-node compile.mjs ./input/data ./catalog.json --evidence ./review --geometry ./geometry --categories ./categories.json --categories-hash "$CATEGORY_DIGEST" --consequences ./consequences.json --consequences-hash "$CONSEQUENCE_DIGEST" --shared-grants ./shared-grants.json --shared-grants-hash "$SHARED_DIGEST" --grace-notes ./grace-notes.json --grace-notes-hash "$GRACE_DIGEST" --reward-names ./reward-names.json --reward-names-hash "$REWARD_DIGEST"
-python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --audit ./geometry --program-version 1.0.0-alpha.20
+node compile.mjs ./input/data ./catalog.json --evidence ./review --geometry ./geometry --categories ./categories.json --categories-hash "$CATEGORY_DIGEST" --consequences ./consequences.json --consequences-hash "$CONSEQUENCE_DIGEST" --shared-grants ./shared-grants.json --shared-grants-hash "$SHARED_DIGEST" --grace-notes ./grace-notes.v2.json --grace-notes-hash "$GRACE_DIGEST" --reward-names ./reward-names.json --reward-names-hash "$REWARD_DIGEST"
+python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --audit ./geometry --program-version 1.0.0-alpha.21
 ```
 
 [类别证据](类别证据.md)列出了类别表的制作方法。命令中的 `CATEGORY_DIGEST` 取自复核过的类别表。制作器会在核对原始目录和取法之后检查类别表中的全部物品编号，再把类别写入对应条目。若要重放早期的试装，可以同时省略这两个类别参数。
