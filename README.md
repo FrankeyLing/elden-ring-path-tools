@@ -4,12 +4,12 @@
 
 ## 离线安装
 
-安装需要 Python 3.12 或更新版本。请把同批次的程序包和工具包放进指定的安装包目录。示例用 PowerShell 从本地目录安装，两个包的发行版本都是 `1.0.0a2`，对应玩家版本 `1.0.0-alpha.2`。
+安装需要 Python 3.12 或更新版本。请把同批次的程序包和工具包放进指定的安装包目录。示例用 PowerShell 从本地目录安装，两个包的发行版本都是 `1.0.0a3`，对应玩家版本 `1.0.0-alpha.3`。
 
 ```powershell
 python -m venv .venv
 $python = (Resolve-Path .venv/Scripts/python.exe).Path
-& $python -m pip install --no-index --find-links ./packages elden-ring-path-tools==1.0.0a2
+& $python -m pip install --no-index --find-links ./packages --require-hashes -r requirements.txt
 ```
 
 ## 盖利德 · 荒废废墟 · 托莉娜剑
@@ -24,7 +24,7 @@ $candidate = Join-Path $root $path
 & $python -I -m scripts.data_change plan-install --root $root --candidate $candidate --config $config --out "$root/plan.json" --batch-id ruins-first
 ```
 
-独立测试程序会读取同一份候选、计划和设置，并将报告保存为 `trial/acceptance.json`。维护命令会核对报告里的版本、文件摘要和每个场景的结果。试装通过后，才能用下面的命令启用候选。
+独立测试程序会读取同一份候选、计划和设置，并将报告保存为 `trial/acceptance.json`。[维护命令](data_maintenance/)会核对报告里的版本、文件摘要和每个场景的结果。试装通过后，才能用下面的命令启用候选。
 
 ```powershell
 & $python -I -m scripts.data_change prepare --root $root --config $config --plan "$root/plan.json" --staging "$root/review" --acceptance "$root/acceptance.json"
@@ -37,7 +37,9 @@ $candidate = Join-Path $root $path
 已有完整地图和步行资料的安装目录可以用来制作静态分包。打包器按赐福起点分组，并把超过目标大小的单条路线独立装包。玩家程序按清单和内容摘要读取每条指引。
 
 ```powershell
-& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.2 --target 1048576
+& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.3 --target 1048576
 ```
 
 清单中的 `audience` 字段记录了资料的分发范围。`internal` 表示只供内部试装。
+
+[命令目录](scripts/)列出了旧版迁移、离线调查、目录接入和故障排查入口。需要从游戏资料和来源证据重新制作路线时，请按[离线制作说明](authoring/)安装制作组件。

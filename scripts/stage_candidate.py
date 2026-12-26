@@ -10,7 +10,7 @@ from data_maintenance.release_records import GRAPH, POLICY, PROFILES, read, requ
 from scripts.artifact_snapshot import ArtifactSnapshotPublisher, build_lock
 from scripts.snapshot_reader import CANDIDATE_NAME, DIGEST, snapshot_content_id, within
 
-VERSION = "1.0.0-alpha.2"
+VERSION = "1.0.0-alpha.3"
 
 
 def stage(root: Path, recipe: Path) -> dict:
