@@ -10,7 +10,8 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from scripts import acquisition_execution as ax
+from scripts.acquisition_execution import read_json
+from scripts.snapshot_reader import content_digest as record_digest
 
 
 RECORD_DEPENDENCIES_SCHEMA = "record-dependencies@1"
@@ -352,7 +353,7 @@ def build_record_dependencies(
             content_source["roadGraph"] = _normalise_json(road_graph)
 
         declared_digest = raw.get("contentDigest")
-        content_digest = _text(declared_digest) if _text(declared_digest) else ax.canonical(content_source)
+        content_digest = _text(declared_digest) if _text(declared_digest) else record_digest(content_source)
 
         declared_files = raw.get("fileDigests")
         if isinstance(declared_files, Mapping):
@@ -372,7 +373,7 @@ def build_record_dependencies(
                 if text is None:
                     warnings.append(f"{object_id}: text_reader returned no text for {pointer!r}")
                 else:
-                    file_digests[pointer] = ax.canonical({"pointer": pointer, "text": _text(text)})
+                    file_digests[pointer] = record_digest({"pointer": pointer, "text": _text(text)})
 
         staged[object_id] = {
             "objectId": object_id,
@@ -448,7 +449,7 @@ def load_impact_rules(source: Any = None) -> dict[str, Any]:
     if source is None:
         raise DependencyInputError("supply the impact rules associated with this installation")
     elif isinstance(source, (str, Path)):
-        payload = ax.read_json(Path(source))
+        payload = read_json(Path(source))
     elif isinstance(source, Mapping):
         payload = dict(source)
     else:
@@ -1169,8 +1170,8 @@ def compare_incremental_vs_full(
             ),
         },
         "normalisedDigest": {
-            "incremental": ax.canonical(incremental_normalised),
-            "full": ax.canonical(full_normalised),
+            "incremental": record_digest(incremental_normalised),
+            "full": record_digest(full_normalised),
         },
         "comparedNodes": visited,
         "reason": None if equivalent else "normalised business results differ",
@@ -1254,7 +1255,7 @@ def route_cache_key(*args: Any, **kwargs: Any) -> str:
         "preferenceId": _text(fields["preference_id"]),
         "simulated": bool(fields["simulated"]),
     }
-    return "route-cache-" + ax.canonical(payload)
+    return "route-cache-" + record_digest(payload)
 
 
 __all__ = [
