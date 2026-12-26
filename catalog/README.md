@@ -1,14 +1,25 @@
 # 试装目录制作
 
-制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.6` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
+制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.9` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
 
 ```sh
-npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.6.tgz
-node compile.mjs ./input/data ./catalog.json
-python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --program-version 1.0.0-alpha.6
+npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.9.tgz
+node --test compile.test.mjs
+node compile.mjs ./input/data ./all.json
 ```
 
 制作器会先核对物品和来源的双向引用，并检查每个地点的标记是否落在对应底图内。地下底图保留原有裁切与拼接偏移。缺少定位的赐福只保留名称和区域。验收时，可以用“熏火教堂”检查同名赐福有无被误合并。
+
+## 逐件筛选
+
+维护者先用 `all.json` 完成[地图核验](../authoring/cartography/geometry/)和[逐件核查](../evidence/)，将两份报告分别写入 `geometry` 与 `review` 目录。随后用同一批输入生成内部试装目录。筛选命令会复算原目录的摘要，并核对报告中的物品编号、地点、路线、领取记录和奖励。报告与输入不一致时，命令会退出。
+
+```sh
+node compile.mjs ./input/data ./catalog.json --evidence ./review --geometry ./geometry
+python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --audit ./geometry --program-version 1.0.0-alpha.9
+```
+
+如果两个地点共用一条路线，但只有东侧可取头盔，制作器会把头盔写进东侧地点的 `eligibleItems`。玩家查询头盔时，程序只会列出东侧。回归用例会交换两个地点的奖励并重算筛选文件的摘要，检查制作器能否从逐件记录中发现错配。
 
 ## 地图核验与赐福
 

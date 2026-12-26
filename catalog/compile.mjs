@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import {readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {parseArgs} from 'node:util';
 import {createCatalog} from '@elden-ring-path/program/catalog';
 import {digest} from '@elden-ring-path/program/release';
 
-const [root, output] = process.argv.slice(2);
-assert(root && output && process.argv.length === 4, 'expected frozen data directory and new catalog path');
+const {positionals, values: options} = parseArgs({
+  allowPositionals: true, options: {evidence: {type: 'string'}, geometry: {type: 'string'}},
+});
+const [root, output] = positionals;
+assert(root && output && positionals.length === 2, 'expected frozen data directory and new catalog path');
+assert.equal(options.evidence !== undefined, options.geometry !== undefined, 'incomplete review');
 const inputs = {};
 async function read(stem) {
   const bytes = await readFile(join(root, stem + '.json'));
@@ -86,10 +91,129 @@ for (const [sourceId, row] of Object.entries(raw.sources)) {
 assert.equal(seen.size, Object.keys(raw.sites).length);
 const document = {format: 1, audience: 'internal', snapshotId: guide.snapshotId, rulesVersion: guide.rulesVersion,
   inputs, items, graces, sources, withdrawn: raw.retiredSites};
+if (options.evidence !== undefined) await selectVerified(document, options.evidence, options.geometry);
 const catalog = createCatalog(document, guide.snapshotId, 'internal');
 const bytes = Buffer.from(JSON.stringify(document));
 await writeFile(output, bytes, {flag: 'wx'});
 console.log(JSON.stringify({sha256: await digest(bytes), bytes: bytes.length, items: items.length,
   withoutSource: items.filter(item => !catalog.sources(item.id).length).map(item => item.id),
-  sources: sources.length, sitesChecked: seen.size, excludedSites: Object.fromEntries(reasons),
-  sites: sources.reduce((n, row) => n + row.sites.length, 0), graces: graces.length}, null, 2));
+  sources: document.sources.length, sitesChecked: seen.size, excludedSites: Object.fromEntries(reasons),
+  sites: document.sources.reduce((n, row) => n + row.sites.length, 0), graces: graces.length}, null, 2));
+
+async function selectVerified(full, directory, geometry) {
+  const summary = await readFile(join(directory, 'summary.json'));
+  const audit = JSON.parse(summary);
+  async function verified(name) {
+    const bytes = await readFile(join(directory, name));
+    assert.equal(await digest(bytes), audit.reports[name], name);
+    return bytes;
+  }
+  const subset = JSON.parse(await verified('structural.json'));
+  const methods = JSON.parse(await verified('items.json'));
+  const rows = (await verified('sources.jsonl')).toString('utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+  const ledger = new Map(rows.map(row => [row.sourceId, row]));
+  const catalogSha256 = await digest(Buffer.from(JSON.stringify(full)));
+  const ids = full.items.map(item => item.id).sort();
+  const keysDigest = await digest(Buffer.from(ids.join('\n') + '\n'));
+  const map = await readFile(join(geometry, 'summary.json'));
+  const report = JSON.parse(map);
+  assert.equal(report.catalogSha256, catalogSha256);
+  assert.equal(report.snapshotId, full.snapshotId);
+  assert.equal(report.rejected, 0);
+  assert.equal(audit.inputs.geometry, await digest(map));
+  for (const field of ['snapshotId', 'format', 'rulesVersion']) {
+    assert.equal(subset[field], full[field], field);
+    assert.equal(audit[field], full[field], field);
+  }
+  for (const review of [audit, subset]) {
+    assert.equal(review.catalogSha256, catalogSha256);
+    assert.equal(review.keysDigest, keysDigest);
+  }
+  assert.equal(subset.audience, 'internal');
+  assert.equal(subset.releaseAllowed, false);
+  assert.equal(audit.inputs.catalog, catalogSha256);
+  for (const [name, hash] of Object.entries(full.inputs)) assert.equal(audit.inputs[name], hash, name);
+  assert.deepEqual(Object.keys(methods).sort(), ids);
+  assert.equal(audit.items, ids.length);
+  assert.equal(audit.catalogSources, full.sources.length);
+  assert.equal(audit.sources, rows.length);
+  assert.equal(ledger.size, rows.length);
+  assert.deepEqual([...ledger.keys()].sort(), Object.keys(raw.sources).sort());
+
+  const expected = new Map();
+  for (const {id, name, kind} of full.items) {
+    const item = methods[id];
+    assert(item.name === name && item.kind === kind, id);
+    for (const row of item.methods) {
+      const key = row.sourceId + '/' + id;
+      assert(!expected.has(key) && typeof row.eligible === 'boolean', key);
+      if (row.eligible) assert(row.proofs.length && !row.problems.length && !row.unmet.length, key);
+      expected.set(key, row);
+    }
+  }
+  assert.equal(expected.size, audit.auditRows);
+  const selected = [];
+  const names = new Map(full.items.map(item => [item.id, item.name]));
+  for (const source of full.sources) {
+    const sid = source.sourceId;
+    const picks = subset.sources[sid] ?? [];
+    const approved = ledger.get(sid);
+    assert(approved.kind === source.method && approved.withheld === null, sid);
+    const awards = new Set();
+    for (const id of source.items) {
+      const key = sid + '/' + id;
+      const row = expected.get(key);
+      const claims = picks.filter(pick => pick.items.includes(id));
+      const count = claims.length;
+      assert(row && row.eligible === (count > 0) && row.structuralChoices === count, key);
+      if (row.eligible) {
+        const expectedSites = row.eligibleSites ?? approved.sites.map(place => place.siteId);
+        assert.deepEqual(claims.map(place => place.siteId).sort(), [...expectedSites].sort(), key);
+      }
+      if (count) awards.add(id);
+      expected.delete(key);
+    }
+    if (!picks.length) continue;
+    const byId = new Map(picks.map(pick => [pick.siteId, pick]));
+    assert.equal(byId.size, picks.length, sid);
+    const sites = source.sites.filter(site => byId.has(site.siteId));
+    const choices = source.taskClaimId ? [{siteId: null, claimId: source.taskClaimId}] : sites;
+    assert.equal(choices.length, picks.length, sid);
+    const checked = new Map(approved.sites.map(site => [site.siteId, site]));
+    for (const site of choices) {
+      const pick = byId.get(site.siteId);
+      const proof = checked.get(site.siteId);
+      assert(proof && proof.claimId === site.claimId && proof.routeId === pick.routeId, sid);
+      assert.equal(pick.routeId, site.access?.routeId ?? null, sid);
+      assert(pick.items.length && new Set(pick.items).size === pick.items.length &&
+        pick.items.every(id => awards.has(id)), sid);
+      if (site.siteId && pick.items.length !== awards.size) site.eligibleItems = pick.items;
+    }
+    const row = {...source, sites, items: [...awards]};
+    const revision = subset.instructions?.[sid];
+    if (revision) {
+      row.action = revision.action;
+      row.requirements = revision.requirements;
+    }
+    // A partial bundle must not advertise an excluded reward in the old instructions.
+    // 部分奖励未获证时，原说明中的物品清单也必须同步调整。
+    const varies = sites.some(site => site.eligibleItems);
+    if (awards.size < source.items.length || varies) {
+      if (row.method === '地图角色掉落' && row.action.includes('死亡时可能留下')) {
+        const list = varies ? '当前所选物品' : row.items.map(id => names.get(id)).join('、');
+        row.action = row.title + '死亡时可能留下' + list + '。先完成相关的对话和交易，避免任务中断。';
+      } else {
+        const hidden = source.items.filter(id => varies || !awards.has(id));
+        assert(hidden.every(id => !row.action.includes(names.get(id))), sid + ': review shared instructions');
+      }
+      row.finish = '查看获得物品的提示，确认已取得当前所选物品。';
+    }
+    selected.push(row);
+  }
+  assert.equal(expected.size, 0);
+  assert.equal(selected.length, Object.keys(subset.sources).length);
+  assert.equal(selected.length, audit.structuralSources);
+  full.sources = selected;
+  full.evidence = {catalogSha256, geometry: audit.inputs.geometry, audit: await digest(summary),
+    selection: audit.reports['structural.json'], releaseAllowed: false};
+}
