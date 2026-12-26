@@ -8,16 +8,16 @@ from pathlib import Path
 
 from data_maintenance.release_records import GRAPH, POLICY, PROFILES, read, require, write
 from scripts.artifact_snapshot import ArtifactSnapshotPublisher, build_lock
+from scripts.editions import PROGRAM_VERSION, TOOL_VERSION
 from scripts.snapshot_reader import CANDIDATE_NAME, DIGEST, snapshot_content_id, within
-
-VERSION = "1.0.0-alpha.3"
 
 
 def stage(root: Path, recipe: Path) -> dict:
     base = recipe.resolve(strict=True).parent
     spec = read(recipe)
     require(spec["schema"] == "route-candidate-recipe@1", "Unknown recipe")
-    require(spec["programVersion"] == VERSION and spec["toolVersion"] == VERSION, "Incompatible producer")
+    require(spec["programVersion"] == PROGRAM_VERSION and spec["toolVersion"] == TOOL_VERSION,
+            "Incompatible producer")
     files = spec["files"]
     require(isinstance(files, dict) and {GRAPH, PROFILES} <= files.keys(), "Missing graph or profiles")
     require(all(isinstance(value, str) and DIGEST.fullmatch(value) for value in files.values()),

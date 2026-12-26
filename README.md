@@ -4,13 +4,17 @@
 
 ## 离线安装
 
-安装需要 Python 3.12 或更新版本。请把同批次的程序包和工具包放进指定的安装包目录。示例用 PowerShell 从本地目录安装，两个包的发行版本都是 `1.0.0a3`，对应玩家版本 `1.0.0-alpha.3`。
+安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a3` 和工具包 `1.0.0a4` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
 
 ```powershell
 python -m venv .venv
 $python = (Resolve-Path .venv/Scripts/python.exe).Path
 & $python -m pip install --no-index --find-links ./packages --require-hashes -r requirements.txt
 ```
+
+## 史东薇尔城 · 接肢的追忆
+
+[事件读取器](events/)按地图和调用位置核对发奖与教程指令。以葛瑞克为例，击败标志 `9101` 触发掉落表第 `10010` 行，追忆出自紧接着的第 `10011` 行。制作人员可以从导出的关联记录查到这次调用、首领血条和掉落栏位。
 
 ## 盖利德 · 荒废废墟 · 托莉娜剑
 

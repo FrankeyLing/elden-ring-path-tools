@@ -13,13 +13,13 @@ from pathlib import Path
 from typing import Iterable
 
 from player_delivery import MAP_PREFIX, map_root, map_urls, read_registries, read_walk
+from scripts.editions import TOOL_VERSION
 from scripts.snapshot_reader import (
     active_artifact_path_from_manifest, canonical_bytes, load_active_artifact_manifest, within,
 )
 
 DEFAULT_TARGET = 1_048_576
 FORMAT = 1
-TOOL_VERSION = "1.0.0-alpha.3"
 
 
 def digest(content: bytes) -> str:
