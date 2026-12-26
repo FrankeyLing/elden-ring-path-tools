@@ -1,0 +1,99 @@
+"""Bind optional junctions to their audited walks before packing.
+装包前核对岔路口证据、原始路线和可用的行走方向。
+"""
+
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+
+from scripts.snapshot_reader import within
+
+
+def _require(condition, message):
+    if not condition:
+        raise ValueError(f"Junction: {message}")
+
+
+def space(file):
+    return "m" + file[1:3] if file[1:4] in ("60_", "61_") else "m" + file[1:12]
+
+
+def transfer(gap, left, right, *, reversible_seam=False):
+    """Count the walk on each floor and keep the intervening action separate.
+    距离按各层实际折线统计，跨层动作单独标记。
+    """
+    kind = gap["reason"]
+    _require(gap["end"] == left and gap["start"] == right, "wrong direction")
+    offset = gap.get("frameOffset", (0, 0, 0))[1]
+    rise = round(right[1] - left[1] - offset, 4)
+    reverse = False
+    if kind == "native_transfer":
+        link = gap["transition"]
+        reverse = link["flags"] == [20, 20] and abs(link["arrival"][1] - link["depart"][1]) < 4.8
+    elif kind == "map_edge":
+        reverse = reversible_seam
+    else:
+        _require(kind in {"ladder", "stone_steps", "switch_door", "encounter_gate", "spirit_spring",
+                           "portal", "paired_lift", "event_lift", "different_level", "separate_floor"},
+                 "unknown transfer")
+    row = {"kind": kind, "forward": kind not in ("different_level", "separate_floor"),
+           "reverse": reverse, "meters": 0, "rise": rise}
+    if offset:
+        row["offsetY"] = offset
+    return row
+
+
+def load_connections(folder: Path, source: Path, registries, map_digest):
+    folder = folder.resolve(strict=True)
+    summary = within(folder, "summary.json").read_bytes()
+    report = json.loads(summary)
+    index = registries["walk-index"]
+    grace = registries["grace-walks"]
+    current = sha256(within(source, "data/grace-walks.json").read_bytes()).hexdigest()
+    _require(report["snapshotId"] == index["snapshotId"] == grace["snapshotId"]
+             and report["mapAudit"] == map_digest and report["graces"] == current, "incompatible edition")
+    expected = index["routes"].keys() | index["partialRoutes"].keys() | grace["routes"].keys()
+    records = {}
+    digest = sha256()
+    with within(folder, "connections.jsonl").open("rb") as stream:
+        for line in stream:
+            digest.update(line)
+            row = json.loads(line)
+            key = row["routeId"]
+            _require(key not in records and key in expected, f"unknown or duplicate route {key}")
+            records[key] = row
+    _require(report["connections"] == digest.hexdigest(), "changed report")
+    _require(records.keys() == expected and len(records) == report["counts"]["routes"], "missing route")
+    return records, sha256(summary).hexdigest()
+
+
+def check_connection(proof, digest, route):
+    key = route["id"]
+    parts = route["parts"]
+    _require(proof.keys() == {"routeId", "digest", "canDepart", "parts", "links"}
+             and proof["routeId"] == key and proof["digest"] == digest, f"wrong walk {key}")
+    _require(type(proof["canDepart"]) is bool and len(proof["links"]) + 1 == len(proof["parts"]) == len(parts),
+             f"invalid part count {key}")
+    for part, row in zip(parts, proof["parts"]):
+        file = part["faces"][0][0]
+        floor = row["floor"]
+        _require(row.keys() == {"floor", "anchors", "reverse"} and type(row["reverse"]) is bool
+                 and len(row["anchors"]) == len(part["points"]), f"invalid anchors {key}")
+        if file.startswith(("aeg", "h", "l")):
+            _require(not row["reverse"] and not any(row["anchors"])
+                     and re.fullmatch(r"m\d\d(?:_\d\d){3}", floor), f"unexpected object floor {key}")
+        else:
+            _require(floor == space(file), f"wrong floor {key}")
+        _require(all(value is None or re.fullmatch("[0-9a-f]{24}", value) for value in row["anchors"]),
+                 f"invalid anchor {key}")
+    receipt = route["receipt"]
+    for i, row in enumerate(proof["links"]):
+        gap = receipt["gaps"][i]
+        seam = row["reverse"] and any(name in gap for name in ("boundary", "subedge", "nokronSeam"))
+        expected = transfer(gap, parts[i]["points"][-1], parts[i + 1]["points"][0], reversible_seam=seam)
+        _require(row == expected and all(type(row[k]) is bool for k in ("forward", "reverse")),
+                 f"unverified direction {key}")
+    if proof["canDepart"]:
+        _require(not receipt.get("approachOnly") and proof["parts"][-1]["reverse"]
+                 and all(row["forward"] for row in proof["links"]), f"invalid departure {key}")

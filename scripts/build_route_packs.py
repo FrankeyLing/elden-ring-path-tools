@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Iterable
 
 from player_delivery import MAP_PREFIX, map_root, map_urls, read_registries, read_walk
+from scripts.connection_proofs import check_connection, load_connections
 from scripts.editions import TOOL_VERSION
 from scripts.featured import load_featured
 from scripts.grace_policy import map_audit, travel_policy
@@ -62,7 +63,7 @@ def groups(walks: Iterable[Walk], target: int):
         yield batch
 
 
-def write_routes(root: Path, walks: Iterable[Walk], target: int, resources: dict) -> dict:
+def write_routes(root: Path, walks: Iterable[Walk], target: int, resources: dict, *, connections=None) -> dict:
     buckets = defaultdict(dict)
     n = packs = largest = raw = packed = oversize = 0
     for batch in groups(walks, target):
@@ -78,9 +79,12 @@ def write_routes(root: Path, walks: Iterable[Walk], target: int, resources: dict
             bucket = buckets[digest(walk.key.encode())[:2]]
             if walk.key in bucket:
                 raise ValueError(f"Duplicate route {walk.key}")
+            checksum = digest(walk.body)
+            if connections is not None and walk.key in connections:
+                check_connection(connections[walk.key], checksum, json.loads(walk.body))
             bucket[walk.key] = {
                 "origin": walk.origin, "pack": pack, "unpacked": len(content),
-                "offset": offset, "size": len(walk.body), "sha256": digest(walk.body),
+                "offset": offset, "size": len(walk.body), "sha256": checksum,
             }
             offset += len(walk.body)
             n += 1
@@ -88,6 +92,13 @@ def write_routes(root: Path, walks: Iterable[Walk], target: int, resources: dict
             print(f"routes={n} packs={packs} raw={raw} compressed={packed}", flush=True)
     for prefix, entries in sorted(buckets.items()):
         resources["routes/" + prefix] = store(root, canonical_bytes(entries))
+        if connections is not None:
+            selected = {key: connections[key] for key in entries if key in connections}
+            if selected:
+                payload = canonical_bytes(selected)
+                if len(payload) > 64 * 1024 * 1024:
+                    raise ValueError(f"Junction bucket too large: {prefix}")
+                resources["connections/" + prefix] = compressed_registry(root, payload)
     return dict(routes=n, packs=packs, originalBytes=raw, compressedBytes=packed,
                 largestPack=largest, oversizedWalks=oversize, target=target)
 
@@ -124,13 +135,16 @@ def compressed_registry(output: Path, raw: bytes) -> dict:
 
 
 def assemble(source: Path, output: Path, target: int, program_version: str, *,
-             catalog: Path | None = None, audit: Path | None = None, itineraries: Path | None = None):
+             catalog: Path | None = None, audit: Path | None = None, itineraries: Path | None = None,
+             connections: Path | None = None):
     source = source.resolve(strict=True)
     output = output.resolve()
     if output == source or output.is_relative_to(source) or target < 1 or not program_version.strip():
         raise ValueError("Use a separate empty destination, a positive target and a program version")
     if itineraries is not None and audit is None:
         raise ValueError("Featured itineraries need a map audit")
+    if connections is not None and audit is None:
+        raise ValueError("Junctions need a map audit")
     if audit is not None and catalog is None:
         raise ValueError("Map audit needs a catalog")
     pointer = load_active_artifact_manifest(source)
@@ -168,11 +182,14 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
         )
         resources["featured"] = compressed_registry(output, canonical_bytes(featured))
         evidence["itineraryAudit"] = stamp
+    proofs = None
+    if connections is not None:
+        proofs, evidence["connectionAudit"] = load_connections(connections, source, registries, evidence["mapAudit"])
     for stem, registry in registries.items():
         registry.pop("activationSequence", None)
         resources[stem] = store(output, canonical_bytes(registry))
     walks = iter_walks(source, starts, guide["guides"], pointer["snapshotId"], expected)
-    stats = write_routes(output, walks, target, resources)
+    stats = write_routes(output, walks, target, resources, connections=proofs)
     if pointer != load_active_artifact_manifest(source):
         raise RuntimeError("Input generation changed during assembly")
     # Local evidence and maps have no redistribution clearance.
@@ -197,9 +214,11 @@ def main():
     parser.add_argument("--catalog", type=Path)
     parser.add_argument("--audit", type=Path)
     parser.add_argument("--itineraries", type=Path)
+    parser.add_argument("--connections", type=Path)
     args = parser.parse_args()
     print(json.dumps(assemble(args.root, args.output, args.target, args.program_version,
-                              catalog=args.catalog, audit=args.audit, itineraries=args.itineraries), sort_keys=True))
+                              catalog=args.catalog, audit=args.audit, itineraries=args.itineraries,
+                              connections=args.connections), sort_keys=True))
 
 
 if __name__ == "__main__":
