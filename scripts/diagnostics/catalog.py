@@ -5,7 +5,7 @@
 import json
 from pathlib import Path
 
-from server import normalize_search_text
+from player_entity_read_model import normalize_search
 
 from .chunks import decode_online_chunks
 
@@ -128,7 +128,7 @@ def achievements(root, *, q="", category="", coverage="", limit=100):
 
 
 def map_points(root, *, q="", formal_id="", limit=100):
-    search = normalize_search_text(q)
+    search = normalize_search(q)
     records = []
     for path in _parts(root, "map-points", 3):
         payload = json.loads(path.read_bytes())

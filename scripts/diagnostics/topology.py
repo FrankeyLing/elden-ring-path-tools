@@ -2,9 +2,55 @@
 追踪有向地图连接，并按获取关系定位终点。
 """
 
-from collections import Counter
+from collections import Counter, deque
 
-from server import bounded_map_bfs
+
+def bounded_map_bfs(adjacency, starts, targets=None, *, max_hops=2000, max_nodes=10000):
+    """Count directed map hops without planning a player journey.
+    统计抽象地图之间的有向跳数，不计算玩家行程。
+    """
+    start_ids = [str(value) for value in starts if value]
+    target_ids = {str(value) for value in (targets or []) if value}
+    visited = set(start_ids)
+    depth = {value: 0 for value in start_ids}
+    predecessor = {}
+    queue = deque(start_ids)
+    node_budget_exhausted = False
+    hop_budget_exhausted = False
+    edges_scanned = 0
+    while queue:
+        current = queue.popleft()
+        current_depth = depth[current]
+        if target_ids and target_ids.issubset(visited):
+            break
+        neighbors = adjacency.get(current, []) or []
+        if current_depth >= max_hops:
+            if any(target not in visited for target in neighbors):
+                hop_budget_exhausted = True
+            continue
+        for target in neighbors:
+            if not target:
+                continue
+            edges_scanned += 1
+            if target in visited:
+                continue
+            if len(visited) >= max_nodes:
+                node_budget_exhausted = True
+                queue.clear()
+                break
+            visited.add(target)
+            depth[target] = current_depth + 1
+            predecessor[target] = current
+            queue.append(target)
+    return {
+        "visited": visited,
+        "depth": depth,
+        "predecessor": predecessor,
+        "edgesScanned": edges_scanned,
+        "nodeBudgetExhausted": node_budget_exhausted,
+        "hopBudgetExhausted": hop_budget_exhausted,
+        "budgetExhausted": node_budget_exhausted or hop_budget_exhausted,
+    }
 
 
 def map_index(data):

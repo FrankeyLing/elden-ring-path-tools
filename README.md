@@ -4,11 +4,11 @@
 
 ## 构建与核对
 
-在工具仓根目录运行 `python -I build_wheel.py --out ./dist`。构建机应已准备好 Git、uv 和构建依赖的离线缓存。构建命令会从当前提交提取已登记的模块，在临时目录生成安装包，并核对每个模块的路径与完整内容。如果输出目录里已有同名安装包，构建就会停止，已有文件保持原样。
+在工具仓根目录运行 `python -I build_wheel.py --out ./dist`。同一条命令也可用 `--project` 指定玩家程序仓或本仓的 `authoring` 目录，每次构建一个安装包。构建机应已准备好 Git、uv 和构建依赖的离线缓存。构建命令会从当前提交提取已登记的模块，在临时目录生成安装包，并核对每个模块的路径与完整内容。如果输出目录里已有同名安装包，构建就会停止，已有文件保持原样。
 
 ## 离线安装
 
-安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a3` 和工具包 `1.0.0a8` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
+安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a4` 和工具包 `1.0.0a9` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
 
 ```powershell
 python -m venv .venv
@@ -49,7 +49,7 @@ $candidate = Join-Path $root $path
 已有完整地图和步行资料的安装目录可以用来制作静态分包。打包器按赐福起点分组，并把超过目标大小的单条路线独立装包。制作网页试装版时，先按[目录制作说明](catalog/)生成 `catalog.json`。打包器会核对三个输入文件的内容摘要，把目录压缩后写入清单，并登记解压后的准确字节数。
 
 ```powershell
-& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.11 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
+& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.13 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
 ```
 
 为玩家提供折返与岔口预览时，须先按[路线核验说明](itineraries/)准备精选路线和连接证据。打包器会逐条比对原路摘要、地形锚点和换层方向。

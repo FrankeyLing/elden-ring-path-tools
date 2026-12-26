@@ -19,8 +19,11 @@ def build(root: Path, output: Path):
         return subprocess.check_output(["git", *args], cwd=root)
 
     paths = [p.decode() for p in git("ls-files", "-z").split(b"\0") if p]
-    modules = {p for p in paths if p.endswith(".py") and Path(p).parent.as_posix() in packages}
-    files = sorted(modules | {"LICENSE", "pyproject.toml"})
+    standalone = {f"{name}.py" for name in source["tool"]["setuptools"].get("py-modules", [])}
+    if not standalone.issubset(paths):
+        raise ValueError("Missing top-level modules")
+    modules = standalone | {p for p in paths if p.endswith(".py") and Path(p).parent.as_posix() in packages}
+    files = sorted(modules | {"pyproject.toml"} | (set(paths) & {"LICENSE"}))
     if not modules or git("status", "--porcelain", "--", *files):
         raise ValueError("Commit the package sources before building")
     tag = git("rev-parse", "HEAD").decode().strip()
@@ -51,4 +54,6 @@ def build(root: Path, output: Path):
 if __name__ == "__main__":
     parser = ArgumentParser()
     parser.add_argument("--out", required=True, type=Path)
-    build(Path(__file__).resolve().parent, parser.parse_args().out.resolve())
+    parser.add_argument("--project", type=Path, default=Path(__file__).resolve().parent)
+    args = parser.parse_args()
+    build(args.project.resolve(strict=True), args.out.resolve())
