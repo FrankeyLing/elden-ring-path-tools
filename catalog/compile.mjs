@@ -4,14 +4,20 @@ import {join} from 'node:path';
 import {parseArgs} from 'node:util';
 import {createCatalog} from '@elden-ring-path/program/catalog';
 import {digest} from '@elden-ring-path/program/release';
+import {readCategories} from './category.mjs';
 import {attachDetails} from './details.mjs';
 
 const {positionals, values: options} = parseArgs({
-  allowPositionals: true, options: {evidence: {type: 'string'}, geometry: {type: 'string'}},
+  allowPositionals: true, options: {
+    evidence: {type: 'string'}, geometry: {type: 'string'},
+    categories: {type: 'string'}, 'categories-hash': {type: 'string'},
+  },
 });
 const [root, output] = positionals;
 assert(root && output && positionals.length === 2, 'expected frozen data directory and new catalog path');
 assert.equal(options.evidence !== undefined, options.geometry !== undefined, 'incomplete review');
+assert.equal(options.categories !== undefined, options['categories-hash'] !== undefined, 'incomplete category receipt');
+assert(!options.categories || options.evidence, 'categories require the reviewed catalog');
 const inputs = {};
 async function read(stem) {
   const bytes = await readFile(join(root, stem + '.json'));
@@ -95,6 +101,10 @@ const document = {format: 1, audience: 'internal', snapshotId: guide.snapshotId,
 if (options.evidence !== undefined) {
   await selectVerified(document, options.evidence, options.geometry);
   await attachDetails(document, raw, guide);
+  if (options.categories !== undefined) {
+    const verified = await readCategories(options.categories, options['categories-hash'], raw, inputs['player-sources']);
+    for (const item of items) if (verified.has(item.id)) item.category = verified.get(item.id);
+  }
 }
 const catalog = createCatalog(document, guide.snapshotId, 'internal');
 const bytes = Buffer.from(JSON.stringify(document));

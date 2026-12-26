@@ -1,9 +1,9 @@
 # 试装目录制作
 
-制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.15` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
+制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.16` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
 
 ```sh
-npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.15.tgz
+npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.16.tgz
 node --test compile.test.mjs
 node compile.mjs ./input/data ./all.json
 ```
@@ -15,9 +15,11 @@ node compile.mjs ./input/data ./all.json
 维护者先用 `all.json` 完成[地图核验](../authoring/cartography/geometry/)和[逐件核查](../evidence/)，将两份报告分别写入 `geometry` 与 `review` 目录。随后用同一批输入生成内部试装目录。筛选命令会复算原目录的摘要，并核对报告中的物品编号、地点、路线、领取记录和奖励。报告与输入不一致时，命令会退出。
 
 ```sh
-node compile.mjs ./input/data ./catalog.json --evidence ./review --geometry ./geometry
-python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --audit ./geometry --program-version 1.0.0-alpha.15
+node compile.mjs ./input/data ./catalog.json --evidence ./review --geometry ./geometry --categories ./categories.json --categories-hash "$CATEGORY_DIGEST"
+python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --audit ./geometry --program-version 1.0.0-alpha.16
 ```
+
+[类别证据](类别证据.md)列出了类别表的制作方法。命令中的 `CATEGORY_DIGEST` 取自复核过的类别表。制作器会在核对原始目录和取法之后检查类别表中的全部物品编号，再把类别写入对应条目。若要重放早期的试装，可以同时省略这两个类别参数。
 
 如果两个地点共用一条路线，但只有东侧可取头盔，制作器会把头盔写进东侧地点的 `eligibleItems`。玩家查询头盔时，程序只会列出东侧。回归用例会交换两个地点的奖励并重算筛选文件的摘要，检查制作器能否从逐件记录中发现错配。
 
