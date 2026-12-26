@@ -1,5 +1,10 @@
 {
   "maxCandidateEdges": 32,
+  "acceptanceRevisions": {
+    "program": "800b98961bd7c8c7604b329dee93c5119e693b07c848ffc9b386f4cea0fd51ee",
+    "tools": "68ffbe2831a04987c8feecd1f4cb063fd90fc3dea7b06a2b27993fa6d9ee08ba",
+    "tests": "ba2d44ba717b74cf70ae9e3b620326c7907f6bf93a2af0266d11035dd0e2989e"
+  },
   "listenHost": "127.0.0.1",
   "listenPort": 58438
 }
