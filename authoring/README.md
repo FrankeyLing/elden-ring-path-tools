@@ -1,0 +1,29 @@
+# 从原始资料制作路线
+
+如果只需要试装[荒废废墟的地窖](../examples/forsaken-ruins/)，可用现成配方直接制作候选。从原始资料重建整个目录时，需要另外安装这里的制作组件。两个入口都通过 `scripts.artifact_snapshot` 封存候选，只有维护命令可以切换玩家正在使用的版本。
+
+## 原始输入和输出目录
+
+请先准备独立的制作副本，保留游戏资料的只读解包目录。命令会在制作副本里更新路网和查询库，因此应从未改动的资料重新复制工作区来复现第一次制作。
+
+| 路径 | 预期内容 |
+| --- | --- |
+| `working/data/v1/entities` | 路线声明、来源、正式语义复核、物品目录、位置与领取端点 |
+| `working/data/v1/central-integration` | 原生资料的登记摘要、位置关系和人工撤回记录 |
+| `working/data/v1/packages/manifest.json` | 分包清单和带时区的固定发布时间 |
+| `working/data/maintenance/impact-rules.json` | 当前规则版本 |
+| `working/.local-work/route-evidence-article-text`、`working/.local-work/route-evidence-article-blocks` | 只读的来源文字和引用段落 |
+| `game/extracted` | 登记过的原生地图和物品参数文件 |
+
+## 复现步骤
+
+在本目录中执行以下 PowerShell 命令。安装包目录须含 `requirements.txt` 中指定的三个发行包。Python 会在隔离模式下运行，制作副本里只需要输入资料。
+
+```powershell
+python -m venv .venv
+$python = (Resolve-Path .venv/Scripts/python.exe).Path
+& $python -m pip install --no-index --find-links ./packages --require-hashes -r requirements.txt
+& $python -I -B -X utf8 -m cartography --root ./working --game-snapshot ./game
+```
+
+命令最后一行的 `candidateManifest` 指向候选清单。测试人员可以把这份清单交给[试装命令](../README.md)，再用与候选版本相符的案例验收。若输入被撤回，请查阅[来源核对、地图校准与物品目录](cartography/)的记录。
