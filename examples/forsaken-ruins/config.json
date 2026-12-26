@@ -1,7 +1,7 @@
 {
   "maxCandidateEdges": 32,
   "acceptanceRevisions": {
-    "program": "7858fd5a8e7d7a11ec5edf6b6d664e97351dd91f10851221e8b9d2861f61a796",
+    "program": "bfbd378e14a58f424dccf7b97423d2d438a91057ca00c2485008b5abe0ee9c5a",
     "tools": "306f679c63c5ad8ef342414a1c0e8f48c91375202a38a4ffd5dabcbe4767f2cd",
     "tests": "0368ceb9377debb565f5eaddd0fb84b6399924c4e5cb0cc78768fe7de2a62bb0"
   },
