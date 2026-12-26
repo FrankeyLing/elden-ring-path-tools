@@ -21,7 +21,20 @@ $python = (Resolve-Path .venv/Scripts/python.exe).Path
 | `terrain` | `inventory.json` 逐件登记的压缩地形。制作精选需要 60 件，复验托莉娜剑和指甲石需要另外 4 件。 |
 | `scenes.json` | 每个旧编号对应的地点、来源、奖励顺序、原有起点、当前起点与路线摘要。四条手工路线还登记了原地标、当前必经点及返程要求。 |
 
-制作命令会在新目录中写入 `featured.json`、`migrations.jsonl` 和 `summary.json`。程序可从 `featured.json` 的 `guides` 中按旧编号找到 `siteId`、`sourceId` 和 `routeId`，再按统一的地点编号读取当前位置。发布时须使用经过审核的玩家字段。逐件迁移记录中包含原生地面证据，仅供离线复核。
+制作命令会在新目录中写入 `featured.json`、`migrations.jsonl` 和 `summary.json`。装包时，工具会按旧编号核对地点、出发赐福、奖励、落脚点及地标，并在写入每条旧精选和通用取物路线时重新核对文件摘要。逐件迁移记录中包含原生地面证据，仅供离线复核。
+
+## 装包与玩家入口
+
+把已启用的冻结版本放在 `./edition` 下，其 `data` 子目录就是制作时使用的玩家目录。可先用完整目录独立复验，再按需换成经过领取证据筛选的发布目录。
+
+```powershell
+& $python -B -X utf8 -m itineraries.verify_packs --root ./edition --catalog ./catalog.json --audit ./review --itineraries ./result
+& $python -B -X utf8 -m scripts.build_route_packs --root ./edition --output ./packs --program-version $programVersion --catalog ./catalog.json --audit ./review --itineraries ./result
+```
+
+玩家程序读 `registry("featured")` 的 `order` 就能显示首页精选。旧书签可按原编号查 `guides`，然后按 `siteId` 对应地点，用 `routeId` 和 `origin` 读取完整路线。套装按 `memberOrder` 显示 `members` 中的名称。若地点已撤回或该地点缺少一件可领的套装奖励，装包时就会移除这条精选入口。
+
+精选卡片的 `guide` 保留标题、场景说明、封印及手工指定的地标名称。路线中的步骤和楼层都从通用指引读取。流刑士兵的 `return` 另含单独求出的三段返程。工具只把旧版 `player-guide` 和 `player-trails` 当作核验依据，制作与装包均不调用旧版建图、求路或压缩脚本。
 
 ## 四条手工路线
 

@@ -14,6 +14,7 @@ from typing import Iterable
 
 from player_delivery import MAP_PREFIX, map_root, map_urls, read_registries, read_walk
 from scripts.editions import TOOL_VERSION
+from scripts.featured import load_featured
 from scripts.grace_policy import map_audit, travel_policy
 from scripts.snapshot_reader import (
     active_artifact_path_from_manifest, canonical_bytes, load_active_artifact_manifest, within,
@@ -91,13 +92,16 @@ def write_routes(root: Path, walks: Iterable[Walk], target: int, resources: dict
                 largestPack=largest, oversizedWalks=oversize, target=target)
 
 
-def iter_walks(root: Path, starts: dict, guides: dict, snapshot: str):
+def iter_walks(root: Path, starts: dict, guides: dict, snapshot: str, expected=None):
     for key in sorted(starts, key=lambda k: (starts[k], k)):
         origin = starts[key]
-        yield Walk(origin, key, read_walk(root, key, origin, snapshot, guides))
+        raw = read_walk(root, key, origin, snapshot, guides)
+        if expected is not None and key in expected and digest(raw) != expected[key]:
+            raise ValueError(f"Audited walk changed: {key}")
+        yield Walk(origin, key, raw)
 
 
-def attach_catalog(source: Path, output: Path, catalog: Path, pointer: dict) -> dict:
+def attach_catalog(source: Path, output: Path, catalog: Path, pointer: dict) -> tuple[dict, dict]:
     """Bind the search projection to the exact registers used for staging.
     目录必须来自本次装配所用的同一组登记表。
     """
@@ -111,16 +115,24 @@ def attach_catalog(source: Path, output: Path, catalog: Path, pointer: dict) -> 
                 for stem in ("player-guide", "player-sources", "walk-index")}
     if doc.get("inputs") != expected:
         raise ValueError("Catalog input changed")
+    return compressed_registry(output, raw), doc
+
+
+def compressed_registry(output: Path, raw: bytes) -> dict:
     return {**store(output, gzip.compress(raw, compresslevel=6, mtime=0)), "codec": "gzip",
             "unpacked": len(raw), "contentSha256": digest(raw)}
 
 
 def assemble(source: Path, output: Path, target: int, program_version: str, *,
-             catalog: Path | None = None, audit: Path | None = None):
+             catalog: Path | None = None, audit: Path | None = None, itineraries: Path | None = None):
     source = source.resolve(strict=True)
     output = output.resolve()
     if output == source or output.is_relative_to(source) or target < 1 or not program_version.strip():
         raise ValueError("Use a separate empty destination, a positive target and a program version")
+    if itineraries is not None and audit is None:
+        raise ValueError("Featured itineraries need a map audit")
+    if audit is not None and catalog is None:
+        raise ValueError("Map audit needs a catalog")
     pointer = load_active_artifact_manifest(source)
     if not pointer:
         raise FileNotFoundError("Missing input generation")
@@ -138,20 +150,28 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     for url in sorted(map_urls(source)):
         name = url.removeprefix(MAP_PREFIX)
         resources["maps/" + name] = store(output, within(map_root(source), name).read_bytes())
+    guide = registries["player-guide"]
+    expected = None
+    if catalog is not None:
+        resources["catalog"], directory = attach_catalog(source, output, catalog, pointer)
+    evidence = {}
     if audit is not None:
-        if catalog is None:
-            raise ValueError("Map audit needs a catalog")
-        guide = registries["player-guide"]
         guide["travelPolicy"] = travel_policy(source, pointer, guide)
+        evidence["mapAudit"] = map_audit(audit, pointer["snapshotId"], resources["catalog"]["contentSha256"],
+                                         catalog=catalog)
+    if itineraries is not None:
+        def read_route(key, origin):
+            return read_walk(source, key, origin, pointer["snapshotId"], guide["guides"])
+
+        featured, stamp, expected = load_featured(
+            itineraries, audit, evidence["mapAudit"], registries, directory, read_route,
+        )
+        resources["featured"] = compressed_registry(output, canonical_bytes(featured))
+        evidence["itineraryAudit"] = stamp
     for stem, registry in registries.items():
         registry.pop("activationSequence", None)
         resources[stem] = store(output, canonical_bytes(registry))
-    if catalog is not None:
-        resources["catalog"] = attach_catalog(source, output, catalog, pointer)
-    evidence = {}
-    if audit is not None:
-        evidence["mapAudit"] = map_audit(audit, pointer["snapshotId"], resources["catalog"]["contentSha256"])
-    walks = iter_walks(source, starts, registries["player-guide"]["guides"], pointer["snapshotId"])
+    walks = iter_walks(source, starts, guide["guides"], pointer["snapshotId"], expected)
     stats = write_routes(output, walks, target, resources)
     if pointer != load_active_artifact_manifest(source):
         raise RuntimeError("Input generation changed during assembly")
@@ -176,9 +196,10 @@ def main():
     parser.add_argument("--program-version", required=True)
     parser.add_argument("--catalog", type=Path)
     parser.add_argument("--audit", type=Path)
+    parser.add_argument("--itineraries", type=Path)
     args = parser.parse_args()
     print(json.dumps(assemble(args.root, args.output, args.target, args.program_version,
-                              catalog=args.catalog, audit=args.audit), sort_keys=True))
+                              catalog=args.catalog, audit=args.audit, itineraries=args.itineraries), sort_keys=True))
 
 
 if __name__ == "__main__":
