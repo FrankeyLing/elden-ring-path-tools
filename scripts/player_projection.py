@@ -6,6 +6,7 @@ from math import isfinite
 
 from player_delivery import registered_routes
 from scripts.approach import equipment
+from scripts.map_calibration import route_frame
 
 
 def _pick(row, *fields):
@@ -126,7 +127,7 @@ def _gap(gap):
     return data
 
 
-def player_trace(route):
+def player_trace(route, frames=None):
     receipt = route["receipt"]
     guide = route["guide"]
     if receipt.get("approachOnly") or not guide.get("steps"):
@@ -136,6 +137,9 @@ def player_trace(route):
               "guide": _pick(guide, "steps", "labels", "levels", "length", "relief"),
               "receipt": {**_pick(receipt, "start", "end", "crossMap"),
                           "gaps": [_gap(gap) for gap in receipt.get("gaps", [])]}}
+    if receipt.get("crossMap"):
+        for part, tile in zip(result["parts"], receipt["partMaps"], strict=True):
+            part["frame"] = route_frame(frames or {}, tile)
     if receipt.get("bridgeStop"):
         result["receipt"]["bridgeStop"] = _pick(receipt["bridgeStop"], "grace")
     if route.get("returnParts"):

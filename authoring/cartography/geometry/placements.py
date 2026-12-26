@@ -7,7 +7,7 @@ import math
 from collections import defaultdict
 from pathlib import Path
 
-from .calibration import display_calibrations, grid_pixel, grid_world, project_pixel
+from scripts.map_calibration import display_calibrations, grid_pixel, grid_world, project_pixel
 
 
 def linked_offsets(result, extra, raw):

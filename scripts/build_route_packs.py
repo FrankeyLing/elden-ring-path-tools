@@ -17,6 +17,7 @@ from scripts.connection_proofs import check_connection, load_connections
 from scripts.editions import TOOL_VERSION
 from scripts.featured import load_featured
 from scripts.grace_policy import map_audit, travel_policy
+from scripts.map_calibration import route_frames
 from scripts.player_projection import player_registries, player_starts, player_trace
 from scripts.snapshot_reader import (
     active_artifact_path_from_manifest, canonical_bytes, load_active_artifact_manifest, within,
@@ -109,14 +110,14 @@ def write_routes(root: Path, walks: Iterable[Walk], target: int, resources: dict
                 largestPack=largest, oversizedWalks=oversize, target=target)
 
 
-def iter_walks(root: Path, starts: dict, guides: dict, snapshot: str, expected=None, *, player_only=False):
+def iter_walks(root: Path, starts: dict, guides: dict, snapshot: str, expected=None, *, frames=None):
     for key in sorted(starts, key=lambda k: (starts[k], k)):
         origin = starts[key]
         raw = read_walk(root, key, origin, snapshot, guides)
         if expected is not None and key in expected and digest(raw) != expected[key]:
             raise ValueError(f"Audited walk changed: {key}")
-        if player_only:
-            yield Walk(origin, key, canonical_bytes(player_trace(json.loads(raw))), raw)
+        if frames is not None:
+            yield Walk(origin, key, canonical_bytes(player_trace(json.loads(raw), frames)), raw)
         else:
             yield Walk(origin, key, raw)
 
@@ -196,7 +197,9 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     proofs = None
     if connections is not None:
         proofs, evidence["connectionAudit"] = load_connections(connections, source, registries, evidence["mapAudit"])
+    frames = None
     if player_only:
+        frames = route_frames(registries["player-sources"]["sites"].values())
         starts = player_starts(registries, directory, starts, proofs)
         registries = player_registries(registries, directory, featured)
         evidence["projection"] = "player"
@@ -204,7 +207,7 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     for stem, registry in registries.items():
         registry.pop("activationSequence", None)
         resources[stem] = encode(output, canonical_bytes(registry))
-    walks = iter_walks(source, starts, guide["guides"], pointer["snapshotId"], expected, player_only=player_only)
+    walks = iter_walks(source, starts, guide["guides"], pointer["snapshotId"], expected, frames=frames)
     stats = write_routes(output, walks, target, resources, connections=proofs)
     if pointer != load_active_artifact_manifest(source):
         raise RuntimeError("Input generation changed during assembly")

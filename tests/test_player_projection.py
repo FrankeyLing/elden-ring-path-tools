@@ -1,5 +1,6 @@
 import unittest
 
+from scripts.map_calibration import route_frames
 from scripts.player_projection import player_registries, player_starts, player_trace
 
 
@@ -84,6 +85,20 @@ class Projection(unittest.TestCase):
         for original, evidence in (({**starts, variant: "pool"}, proofs), (starts, proofs | {variant})):
             with self.assertRaisesRegex(ValueError, variant):
                 player_starts(self.registers, self.catalog, original, evidence)
+
+    def test_map_change(self):
+        source = {"position": [40, 3, 5], "pixel": [90, 65], "panel": "M00", "map": "tower"}
+        frames = route_frames([source])
+        trace = {"id": "door", "parts": [{"points": []}] * 2, "guide": {"steps": [[0, 0, 0, "Start"]]},
+                 "receipt": {"crossMap": True, "partMaps": ["m60_51_37_00", "tower"]}}
+        crossing = player_trace(trace, frames)
+        self.assertEqual([p["frame"] for p in crossing["parts"]],
+                         [{"layer": "M00", "point": [-7168, 16640]}, {"layer": "M00", "point": [50, 70]}])
+        with self.assertRaisesRegex(ValueError, "Missing map"):
+            player_trace(trace, route_frames([source, dict(source, pixel=[81, 80])]))
+        trace["receipt"]["partMaps"].pop()
+        with self.assertRaises(ValueError):
+            player_trace(trace, frames)
 
     def test_lift_recall(self):
         lower = [9, 2, 7]

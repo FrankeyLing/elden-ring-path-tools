@@ -27,7 +27,7 @@ from cartography.geometry.shared import (  # noqa: E402
 from scripts.artifact_snapshot import ArtifactSnapshotPublisher
 from cartography.evidence import review as validator
 from cartography.geometry import display
-from cartography.geometry.calibration import display_calibrations, project_pixel
+from scripts.map_calibration import display_calibrations, project_pixel
 from cartography.inputs import failpoint
 from scripts.snapshot_reader import (
     CANDIDATE_NAME, canonical_relative, content_digest, sha256_file, snapshot_content_id,
@@ -675,7 +675,7 @@ _RULE_MODULES = (
     "cartography.projection", "cartography.inputs",
     "cartography.evidence.native", "cartography.evidence.review",
     "cartography.geometry.shared", "cartography.geometry.packages", "cartography.geometry.display",
-    "cartography.geometry.calibration",
+    "scripts.map_calibration",
     "cartography.acquisition.access", "cartography.acquisition.catalog", "cartography.acquisition.database",
     "cartography.acquisition.identity", "cartography.acquisition.maps",
     "scripts.artifact_snapshot", "scripts.snapshot_reader", "scripts.acquisition_execution",

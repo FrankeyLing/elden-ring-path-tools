@@ -6,7 +6,7 @@ from hashlib import sha256
 import unittest
 
 from cartography.geometry.audit import atlas_point, verify_site
-from cartography.geometry.calibration import display_calibrations
+from scripts.map_calibration import display_calibrations
 from cartography.geometry.placements import locate
 
 

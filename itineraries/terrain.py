@@ -13,7 +13,7 @@ import math
 from pathlib import Path
 import re
 
-from cartography.geometry.calibration import grid_world
+from scripts.map_calibration import grid_world
 from cartography.geometry.objects import require
 
 

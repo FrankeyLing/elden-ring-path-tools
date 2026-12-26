@@ -130,6 +130,10 @@ def grid_world(i: int, j: int, x: float, z: float, *, level: int = 0) -> tuple[f
 
 def grid_pixel(i: int, j: int, x: float, z: float, *, level: int = 0) -> tuple[float, float]:
     u, v = grid_world(i, j, x, z, level=level)
+    return world_pixel(u, v)
+
+
+def world_pixel(u: float, v: float) -> tuple[float, float]:
     return u - 7168, 16640 - v
 
 
@@ -185,6 +189,48 @@ def _fit(payloads: Iterable[dict], *, formal: bool, grid_maps: Iterable[str] = (
         if grid is not None:
             result[map_id] = grid
     return result
+
+
+def route_frames(sites: Iterable[dict]) -> dict[str, dict]:
+    """Retain the display origin for each calibrated coordinate frame.
+    按已校准的位置保留各坐标系在底图上的原点。
+    """
+    groups = defaultdict(list)
+    for site in sites:
+        position = xyz(site.get("position"))
+        pixel = site.get("pixel")
+        if position and pixel and site.get("map") and site.get("panel"):
+            groups[site["map"]].append(Anchor(site["panel"], position[0], position[2], *pixel, None))
+    frames = {}
+    for tile, anchors in groups.items():
+        if AREA_GRID_RE.fullmatch(tile):
+            fit = area_grid_calibration(tile, anchors)
+            if not fit:
+                if area_grid_calibration(tile):
+                    raise ValueError(f"Inconsistent grid calibration: {tile}")
+                continue
+            # Outdoor routes already use world coordinates. Applying the grid offset twice displaces the line.
+            # 户外路线已经使用世界坐标。再次加上格网偏移会把路线画到别处。
+            offset = world_pixel(0, 0)
+        else:
+            fit = _affine(tile, anchors, formal=False)
+            if not fit or fit["maxResidualPixels"] > .003:
+                continue
+            offset = fit["offsetX"], fit["offsetY"]
+        if fit:
+            frames[tile] = {"layer": fit["master"], "point": list(offset)}
+    return frames
+
+
+def route_frame(frames: dict[str, dict], tile: str) -> dict:
+    if tile in frames:
+        return frames[tile]
+    # A traversed outdoor tile may have no pickups. Its grid still fixes the display origin.
+    # 途经的户外格网可能没有拾取点，仍可用格网确定底图原点。
+    fit = area_grid_calibration(tile)
+    if fit:
+        return {"layer": fit["master"], "point": list(world_pixel(0, 0))}
+    raise ValueError(f"Missing map calibration: {tile}")
 
 
 def formal_calibrations(formal_payload: dict) -> dict[str, Calibration]:
