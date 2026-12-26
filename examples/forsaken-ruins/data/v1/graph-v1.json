@@ -1,0 +1,52 @@
+{
+  "edges": [
+    {
+      "cost": 1,
+      "from": "statue",
+      "id": "unlock",
+      "keyCost": 1,
+      "requires": [
+        "sealed",
+        "key"
+      ],
+      "risk": 0,
+      "to": "steps"
+    },
+    {
+      "cost": 1,
+      "from": "statue",
+      "id": "enter",
+      "keyCost": 0,
+      "requires": [
+        "cleared"
+      ],
+      "risk": 0,
+      "to": "steps"
+    },
+    {
+      "cost": 1,
+      "from": "steps",
+      "id": "door",
+      "keyCost": 0,
+      "requires": [
+        "open"
+      ],
+      "risk": 0,
+      "to": "sword"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "statue"
+    },
+    {
+      "id": "steps"
+    },
+    {
+      "id": "sword"
+    },
+    {
+      "id": "marker-1"
+    }
+  ]
+}

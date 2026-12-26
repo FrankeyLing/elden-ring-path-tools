@@ -1,0 +1,13 @@
+{
+  "schema": "route-candidate-recipe@1",
+  "label": "forsaken-ruins",
+  "programVersion": "1.0.0-alpha.2",
+  "toolVersion": "1.0.0-alpha.2",
+  "rulesVersion": "fixture-ruins-v1",
+  "policySha256": "4c09c5fa0be2662fbc647816ea91c8958975c9540d3bf49856458267c2d56420",
+  "files": {
+    "data/v1/graph-v1.json": "1d8191581083342b342bf050b28e388f601c1279769174d791979ff3ab36bc66",
+    "data/v1/route-profiles.json": "4c71e290b3967f1e9fdc50dd94b8a18a32df786adedaaa89688dd6d010770727",
+    "data/v1/entities/route-map-anchor-bindings.json": "0b0c1a46b69956e6a0e92c2be5a8a4c7add0d83f5d4e78b73a72de43091209b4"
+  }
+}

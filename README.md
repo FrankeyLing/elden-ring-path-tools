@@ -1,0 +1,43 @@
+# 交界地行路图 · 开发工具
+
+制作人员可以在空目录里试装一份路线资料，核对玩家会经过哪扇门、在哪一步会用掉钥匙。制作命令只生成候选版本。要让玩家读到新版本，维护人员必须先用独立的测试程序验收，再把报告交给维护命令。
+
+## 离线安装
+
+安装需要 Python 3.12 或更新版本。请把同批次的程序包和工具包放进指定的安装包目录。示例用 PowerShell 从本地目录安装，两个包的发行版本都是 `1.0.0a2`，对应玩家版本 `1.0.0-alpha.2`。
+
+```powershell
+python -m venv .venv
+$python = (Resolve-Path .venv/Scripts/python.exe).Path
+& $python -m pip install --no-index --find-links ./packages elden-ring-path-tools==1.0.0a2
+```
+
+## 盖利德 · 荒废废墟 · 托莉娜剑
+
+[托莉娜剑的地窖入口](examples/forsaken-ruins/)用一段简化路网区分白雾和石门。试装目录须独立于样例目录。以下命令会核对配方列出的内容摘要，再生成候选和首次试装计划。
+
+```powershell
+$root = (New-Item -ItemType Directory -Path trial).FullName
+$config = (Resolve-Path examples/forsaken-ruins/config.json).Path
+$path = & $python -I -m scripts.stage_candidate --root $root --recipe examples/forsaken-ruins/recipe.json
+$candidate = Join-Path $root $path
+& $python -I -m scripts.data_change plan-install --root $root --candidate $candidate --config $config --out "$root/plan.json" --batch-id ruins-first
+```
+
+独立测试程序会读取同一份候选、计划和设置，并将报告保存为 `trial/acceptance.json`。维护命令会核对报告里的版本、文件摘要和每个场景的结果。试装通过后，才能用下面的命令启用候选。
+
+```powershell
+& $python -I -m scripts.data_change prepare --root $root --config $config --plan "$root/plan.json" --staging "$root/review" --acceptance "$root/acceptance.json"
+& $python -I -m scripts.data_change initialize --root $root --config $config --prepared "$root/review/prepared-receipt.json"
+& $python -I -m scripts.data_change inspect --root $root --config $config --batch-id ruins-first
+```
+
+## 从赐福到领取地点
+
+已有完整地图和步行资料的安装目录可以用来制作静态分包。打包器按赐福起点分组，并把超过目标大小的单条路线独立装包。玩家程序按清单和内容摘要读取每条指引。
+
+```powershell
+& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.2 --target 1048576
+```
+
+清单中的 `audience` 字段记录了资料的分发范围。`internal` 表示只供内部试装。

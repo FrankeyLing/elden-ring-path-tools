@@ -1,0 +1,9 @@
+{
+  "records": [
+    {
+      "bindingStatus": "missing",
+      "routeNodeId": "sword"
+    }
+  ],
+  "schema": "elden-ring-route-map-anchor-bindings@1"
+}

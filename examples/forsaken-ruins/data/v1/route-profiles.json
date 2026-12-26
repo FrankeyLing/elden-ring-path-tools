@@ -1,0 +1,18 @@
+{
+  "defaultProfile": "walk",
+  "exclusiveConditionGroups": [
+    {
+      "conditionIds": [
+        "cleared",
+        "sealed"
+      ],
+      "id": "fog"
+    }
+  ],
+  "profiles": [
+    {
+      "dynamicFastTravel": false,
+      "id": "walk"
+    }
+  ]
+}

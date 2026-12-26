@@ -1,0 +1,152 @@
+"""Assemble immutable player resources from a single, frozen walk export.
+将一份已经冻结的步行导出装成不可变的玩家资源包。
+"""
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+from dataclasses import dataclass
+import gzip
+from hashlib import sha256
+import json
+from pathlib import Path
+from typing import Iterable
+
+from player_delivery import MAP_PREFIX, map_root, map_urls, read_registries, read_walk
+from scripts.snapshot_reader import (
+    active_artifact_path_from_manifest, canonical_bytes, load_active_artifact_manifest, within,
+)
+
+DEFAULT_TARGET = 1_048_576
+FORMAT = 1
+TOOL_VERSION = "1.0.0-alpha.2"
+
+
+def digest(content: bytes) -> str:
+    return sha256(content).hexdigest()
+
+
+def store(root: Path, content: bytes) -> dict:
+    key = digest(content)
+    dest = root / "objects" / (key + ".bin")
+    if dest.exists():
+        if dest.read_bytes() != content:
+            raise ValueError(f"Damaged object {key}")
+    else:
+        dest.write_bytes(content)
+    return {"sha256": key, "size": len(content)}
+
+
+@dataclass(frozen=True)
+class Walk:
+    origin: str
+    key: str
+    body: bytes
+
+
+def groups(walks: Iterable[Walk], target: int):
+    """Keep a walk intact even if it exceeds the target.
+    单条路线即使超过目标大小也须完整成包。
+    """
+    batch = []
+    size = 0
+    for walk in walks:
+        if batch and (batch[0].origin != walk.origin or size + len(walk.body) > target):
+            yield batch
+            batch, size = [], 0
+        batch.append(walk)
+        size += len(walk.body)
+    if batch:
+        yield batch
+
+
+def write_routes(root: Path, walks: Iterable[Walk], target: int, resources: dict) -> dict:
+    buckets = defaultdict(dict)
+    n = packs = largest = raw = packed = oversize = 0
+    for batch in groups(walks, target):
+        content = b"".join(w.body for w in batch)
+        pack = store(root, gzip.compress(content, compresslevel=6, mtime=0))
+        raw += len(content)
+        packed += pack["size"]
+        largest = max(largest, pack["size"])
+        oversize += int(len(content) > target)
+        packs += 1
+        offset = 0
+        for walk in batch:
+            bucket = buckets[digest(walk.key.encode())[:2]]
+            if walk.key in bucket:
+                raise ValueError(f"Duplicate route {walk.key}")
+            bucket[walk.key] = {
+                "origin": walk.origin, "pack": pack, "unpacked": len(content),
+                "offset": offset, "size": len(walk.body), "sha256": digest(walk.body),
+            }
+            offset += len(walk.body)
+            n += 1
+        if packs % 250 == 0:
+            print(f"routes={n} packs={packs} raw={raw} compressed={packed}", flush=True)
+    for prefix, entries in sorted(buckets.items()):
+        resources["routes/" + prefix] = store(root, canonical_bytes(entries))
+    return dict(routes=n, packs=packs, originalBytes=raw, compressedBytes=packed,
+                largestPack=largest, oversizedWalks=oversize, target=target)
+
+
+def iter_walks(root: Path, starts: dict, guides: dict, snapshot: str):
+    for key in sorted(starts, key=lambda k: (starts[k], k)):
+        origin = starts[key]
+        yield Walk(origin, key, read_walk(root, key, origin, snapshot, guides))
+
+
+def assemble(source: Path, output: Path, target: int, program_version: str):
+    source = source.resolve(strict=True)
+    output = output.resolve()
+    if output == source or output.is_relative_to(source) or target < 1 or not program_version.strip():
+        raise ValueError("Use a separate empty destination, a positive target and a program version")
+    pointer = load_active_artifact_manifest(source)
+    if not pointer:
+        raise FileNotFoundError("Missing input generation")
+    for name in pointer["files"]:
+        active_artifact_path_from_manifest(source, pointer, name)
+    registries, starts = read_registries(source, pointer)
+    found = {p.stem.removeprefix("route-") for p in (source / "data").glob("route-*.json")}
+    if starts.keys() != found:
+        raise ValueError(f"Unmatched walk files: {sorted(starts.keys() ^ found)[:10]}")
+    output.mkdir(parents=True, exist_ok=True)
+    if any(output.iterdir()):
+        raise FileExistsError(output)
+    (output / "objects").mkdir()
+    resources = {}
+    for url in sorted(map_urls(source)):
+        name = url.removeprefix(MAP_PREFIX)
+        resources["maps/" + name] = store(output, within(map_root(source), name).read_bytes())
+    for stem, registry in registries.items():
+        registry.pop("activationSequence", None)
+        resources[stem] = store(output, canonical_bytes(registry))
+    walks = iter_walks(source, starts, registries["player-guide"]["guides"], pointer["snapshotId"])
+    stats = write_routes(output, walks, target, resources)
+    if pointer != load_active_artifact_manifest(source):
+        raise RuntimeError("Input generation changed during assembly")
+    # Local evidence and maps have no redistribution clearance.
+    # 内部证据与底图尚未获准分发，试装清单只能在内部环境使用。
+    manifest = canonical_bytes({
+        "formatVersion": FORMAT, "minReaderVersion": FORMAT, "audience": "internal",
+        "snapshotId": pointer["snapshotId"], "rulesVersion": pointer["rulesVersion"],
+        "programVersion": program_version, "toolVersion": TOOL_VERSION,
+        "resources": resources, "statistics": stats,
+    })
+    (output / "manifest.json").write_bytes(manifest)
+    return {**stats, "manifest": digest(manifest), "manifestBytes": len(manifest),
+            "resourceBytes": sum(entry["size"] for entry in resources.values())}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--target", type=int, default=DEFAULT_TARGET)
+    parser.add_argument("--program-version", required=True)
+    args = parser.parse_args()
+    print(json.dumps(assemble(args.root, args.output, args.target, args.program_version), sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
