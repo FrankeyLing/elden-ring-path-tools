@@ -61,3 +61,24 @@ $python = (Resolve-Path .venv/Scripts/python.exe).Path
 `actions.describe` 用动作类别、所在图层、方向、起落点和原始证据生成稳定编号。指甲石路线在五个落点之间有四次跳跃。把提示中的“朝东北助跑”改成“向东北助跑”后，四次跳跃应沿用原编号。若调换起落点或移动一处落点，复验就会失败。
 
 托莉娜剑的路径经过小恶魔雕像、石阶与宝物室石门。复验会故意删去石门、换掉宝箱、调换楼层并截断地形面。它也会检查损坏的地形能否被读取，以及格密尔的单向落差能否被误用作返程。
+
+## 病村小屋的岔口
+
+玩家拿到火纹木盾后，可以折返约 64 米，在小屋北侧转向洗礼教堂去找癫火。两条路线在岔口经过同一条地形边，三维坐标也完全一致。转向后还有约 147 米，因此全程约 211 米。若先沿原路回到病村外赐福再出发，全程约 265 米。
+
+制作这类连接时，工具会读取完整路线引用的全部地形。当前版本有 517 个地形文件，覆盖 44,587 条取物路线和 2,488 条赐福间路线。命令从 `./edition` 读取这些路线，在独立目录 `./junctions` 写入逐条证据及摘要。如果任何一条核验失败，命令就会把对应的路线编号和原因写入 `rejected.json`，并中止生成装包所需的清单。
+
+```powershell
+& $python -B -X utf8 -m itineraries.build_connections --root ./edition --audit ./review --terrain ./terrain --out ./junctions
+& $python -B -X utf8 -m itineraries.verify_connections --root ./edition --audit ./review --terrain ./terrain --connections ./junctions
+& $python -B -X utf8 -m scripts.build_route_packs --root ./edition --output ./connected --program-version $programVersion --catalog ./catalog.json --audit ./review --itineraries ./result --connections ./junctions
+```
+
+装包时，工具会把岔口证据分开压缩到 `connections/<prefix>`。每条记录都带有对应原路线的摘要，查找时沿用 `routes/<prefix>` 的分组。普通路线的文件和索引保持不变。
+
+| 字段 | 路线中的含义 |
+| --- | --- |
+| `canDepart` | 领取以后，若玩家停留在记录的路线末点，就可以从这里检查接下来的走法。指甲石的实际领取站位另有四次跳跃，所以不能从跳跃前的落脚点直接接续。 |
+| `parts[].floor`、`anchors` | 每个点按原顺序对应到所在场景及经过的地形。工具把地形摘要、连接的地面和三维坐标共同编成编号。缺少唯一对应关系的点留空，玩家不能从这处转向。 |
+| `parts[].reverse` | 原生地面之间要有互相指向的可用边。若路线经过另外记录的碰撞面，例如火山官邸雾门前的路段，工具会保留原路，禁止从这段路倒走。 |
+| `links[]` | 每个换层动作分别记录去向和返向。单向落差禁止逆行。工具会扣除跨图的高度偏移 `offsetY`，再记录真实高度变化 `rise`。步行距离只累计地面折线，所以换层的 `meters` 为零。 |
