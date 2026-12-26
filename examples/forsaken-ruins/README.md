@@ -10,3 +10,13 @@
 | 白雾的互斥状态 | `data/v1/route-profiles.json` | 验收报告中的通行条件与阻断位置 |
 | 地图位置 | `data/v1/entities/route-map-anchor-bindings.json` | 报告中的地点引用记录。样例未登记精确位置 |
 | 维护规则 | `data/maintenance/impact-rules.json` | 计划和验收报告中的规则版本与摘要 |
+
+## 配方版本检查
+
+维护者升级工具包后，应在独立环境中按仓库根目录的 `requirements.txt` 安装指定版本。请从工具仓根目录运行以下命令。检查器会比对实际安装版本、制作器声明和配方记录，三处不一致时就会报错。
+
+```sh
+python -I -B -X utf8 examples/forsaken-ruins/sync_versions.py
+```
+
+若样例应跟随当前发行版，请在命令后加上 `--update`。该选项只会修改本样例的程序和工具版本号。原始输入的摘要保持不变，制作时会按配方重新核对文件。
