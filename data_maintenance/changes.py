@@ -1,14 +1,5 @@
-"""Change intake, idempotency, conflicts and the batch plan (契约 §6.1/§6.2, 开发文档 §8).
-
-This module owns the *decision* half of data maintenance: receiving a batch,
-noticing that the same batch is being retried, refusing a reused id whose
-content moved, detecting conflicts against what is already effective, applying
-the six declared actions and proposing a split when a batch mixes independent
-valid and invalid operations.  It never generates, never activates and never
-touches the live data version.
-
-All-or-nothing by default: a batch that fails validation or raises a conflict is
-reported as a whole, never silently half-applied (开发文档 §8.2).
+"""Validate and plan change batches before preparation. Apply operations to a copy so later failures cannot leave partial edits in the original records.
+准备候选版本前，先校验变更批次并生成计划。各项操作只改动副本，避免后续失败时在原记录中留下部分修改。
 """
 from __future__ import annotations
 
@@ -22,9 +13,6 @@ from data_maintenance import contract as batch_contract
 from data_maintenance.release_records import digest as _content_digest, read, write
 from scripts.snapshot_reader import load_active_artifact_manifest
 
-# ---------------------------------------------------------------------------
-# Error codes (契约 §6.1 / 开发文档 §8)
-# ---------------------------------------------------------------------------
 
 ERROR_BATCH_ID_CONFLICT = "batch_id_conflict"
 ERROR_STAGE_CONFLICT = "stage_conflict"
@@ -36,12 +24,12 @@ ERROR_UNSUPPORTED_ACTION = "unsupported_action"
 ERROR_MISSING_EXPECTED_DIGEST = "missing_expected_digest"
 ERROR_BATCH_NOT_FOUND = "batch_not_found"
 
-#: The six contracted actions (开发文档 §8.1).
 ACTIONS: tuple[str, ...] = (
     "add", "replace", "retire", "revoke_assertion", "revoke_evidence", "restore",
 )
 
-#: Actions whose semantics require the caller to state what it expects to replace.
+# These actions must identify the content they expect to replace.
+# 执行这些操作前必须指明预期修改的内容。
 _ACTIONS_REQUIRING_BEFORE_DIGEST = ("replace", "retire", "revoke_assertion",
                                    "revoke_evidence")
 
@@ -49,7 +37,9 @@ _RETIRED_STATE = "retired"
 
 
 class ChangeNotFound(Exception):
-    """A batch (or record) the caller referred to does not exist."""
+    """The requested batch or record is missing.
+    指定的批次或记录不存在。
+    """
 
     def __init__(self, message: str = "", *, field: str | None = None,
                  error_code: str = ERROR_BATCH_NOT_FOUND):
@@ -61,7 +51,9 @@ class ChangeNotFound(Exception):
 
 
 class ChangeConflict(Exception):
-    """One refused change: a conflict, a bad id reuse or an unsupported input."""
+    """Describe a rejected change and its cause.
+    说明拒绝的变更及其原因。
+    """
 
     def __init__(self, status_code: int, error_code: str, field: str | None = None,
                  message: str = ""):
@@ -76,10 +68,6 @@ class ChangeConflict(Exception):
         return {"statusCode": self.status_code, "errorCode": self.error_code,
                 "field": self.field, "message": self.message}
 
-
-# ---------------------------------------------------------------------------
-# Canonical helpers
-# ---------------------------------------------------------------------------
 
 def _now() -> str:
     return _datetime.datetime.now(_datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -103,12 +91,10 @@ def _read_json(path: str, default: Any = None) -> Any:
         return default
 
 
-# ---------------------------------------------------------------------------
-# Stores
-# ---------------------------------------------------------------------------
-
 class MemoryStore:
-    """In-memory store: the smallest contract the module needs (契约 §6.1)."""
+    """Store batches in memory for the duration of this process.
+    在当前进程内保存批次。
+    """
 
     def __init__(self, *, active_records: dict | None = None,
                  active_snapshot_id: str = "snapshot:active",
@@ -145,10 +131,8 @@ class MemoryStore:
 
 
 class FileStore:
-    """JSON-backed store rooted at ``<root>/.local-work/data-maintenance/``.
-
-    Never writes outside that root, and in particular never near
-    ``.local-work/artifact-snapshots/`` (契约 §5: 不得清理其他实例的文件或服务).
+    """Persist maintenance records under the specified data root.
+    在指定数据根目录下保存维护记录。
     """
 
     def __init__(self, root: str):
@@ -195,16 +179,9 @@ class FileStore:
         return payload.get("sourceRevision") if isinstance(payload, dict) else None
 
 
-# ---------------------------------------------------------------------------
-# Batch intake
-# ---------------------------------------------------------------------------
-
 def receive_batch(batch: Mapping[str, Any], *, store: Any) -> dict:
-    """Validate and record one batch, idempotently (开发文档 §8.2).
-
-    The same ``batchId`` with the same canonical content returns the **existing**
-    record (including its original ``activationSequence``) instead of applying
-    anything again.  The same ``batchId`` with different content is refused.
+    """Reuse a batch only when its identifier and canonical content both match.
+    批次编号和规范化后的内容都相同时才能复用原批次。
     """
     validated = batch_contract.validate_batch(batch)
 
@@ -218,8 +195,8 @@ def receive_batch(batch: Mapping[str, Any], *, store: Any) -> dict:
             reused = dict(existing)
             reused["idempotent"] = True
             reused["reused"] = True
-            # A batch that was already activated stays reported as activated,
-            # even if its prepared artefacts were cleaned up later.
+            # Cleaning up prepared files must not erase a successful activation.
+            # 清理候选文件后也要保留启用成功的记录。
             return reused
         raise ChangeConflict(
             409, ERROR_BATCH_ID_CONFLICT, "batchId",
@@ -248,27 +225,16 @@ def receive_batch(batch: Mapping[str, Any], *, store: Any) -> dict:
     return fresh
 
 
-# ---------------------------------------------------------------------------
-# Conflict detection (开发文档 §8.5)
-# ---------------------------------------------------------------------------
-
-#: Values a caller may put in ``expectedBeforeDigest`` to say "compute the digest
-#: from the current content yourself and record it".  This is a *narrow*,
-#: explicitly-named delegation: any other value must match exactly, so the field
-#: keeps its optimistic-concurrency meaning and cannot become a blanket bypass.
+# Only these explicit values delegate the digest calculation to the tool.
+# 只有显式提供这些值时，才由工具计算原内容摘要。
 _BEFORE_DIGEST_DELEGATION_SENTINELS: frozenset[str] = frozenset({
     "computed-by-tool", "computed_by_tool", "tool-computed", "auto",
 })
 
 
 def _expected_before_matches(expected: Any, current: Any) -> tuple[bool, str]:
-    """Whether a declared ``expectedBeforeDigest`` matches the current content.
-
-    Returns ``(ok, effective_digest)``.  A recognised delegation sentinel is
-    accepted and the tool's own digest of the *current* content is recorded as
-    the effective before-digest, so the change stays auditable.  A literal
-    digest must match one of the tool's own canonical spellings (or a stored
-    ``contentDigest``); anything else is a mismatch and is refused.
+    """Compare against current content and return the digest used for the decision.
+    核对当前内容，返回是否匹配以及本次使用的摘要。
     """
     fields = _record_fields(current)
     computed_fields = _content_digest(fields)
@@ -327,12 +293,8 @@ _SHARED_OBJECT_KEYS: tuple[str, ...] = (
 
 
 def _shared_object_ids(record: Any) -> list[str]:
-    """Every shared-object id a record points at, nested endpoint lists included.
-
-    A purchase relation names its merchant through a top-level field in one shape
-    and through its endpoints in another; both must be seen, because 8.1 requires
-    a retire to report inbound dependencies and to never implicitly delete a
-    shared object (开发文档 §8.1: 不隐式删除共享对象).
+    """Include shared objects referenced inside endpoint lists, such as a merchant used by several purchases.
+    一并检查端点列表中引用的共享对象，例如多条购买关系共用的商人。
     """
     ids: set[str] = set()
 
@@ -355,7 +317,9 @@ def _shared_object_ids(record: Any) -> list[str]:
 
 def _co_users_of_shared_object(records: Mapping[str, Any], shared_id: str,
                                exclude: str) -> list[str]:
-    """Ids of other records that reference the same shared object."""
+    """Find the other records that refer to this shared object.
+    查找引用同一共享对象的其他记录。
+    """
     return sorted(
         str(key) for key, value in records.items()
         if str(key) != exclude and isinstance(value, Mapping)
@@ -365,27 +329,12 @@ def _co_users_of_shared_object(records: Mapping[str, Any], shared_id: str,
 def detect_conflicts(batch: Any, records: Any = None, *, store: Any = None,
                      active_records: Mapping[str, Any] | None = None,
                      operations: Any = None) -> list[dict]:
-    """Report every conflict a batch would cause, without changing anything.
-
-    Accepts the contract's ``detect_conflicts(batch, *, store, active_records)``
-    together with the batch-oriented ``detect_conflicts(records, operations)``
-    shape used by callers that hand over an operations list directly (see
-    :func:`_split_batch_and_records`).  ``store`` is optional: without it the
-    check simply has no previously-recorded batches to compare against, and the
-    caller-supplied ``active_records`` / ``records`` are used as the effective
-    set.
-
-    Covers the six cases 开发文档 §8.5 requires: two batches touching one record,
-    deleting a place another batch references, changing a shared road's
-    conditions, a road left pointing at a deleted node (an *input error* that
-    must never be silently patched), deleting a purchase relation that would take
-    a shared merchant with it, and deleting a route declaration that would take a
-    shared corridor with it.
+    """Identify conflicts and shared dependencies before applying any change.
+    应用变更前找出冲突和共用的依赖对象。
     """
     batch_payload, record_payload = _split_batch_and_records(
         batch, records, explicit_batch=operations, explicit_records=None)
     if operations is not None and isinstance(records, Mapping):
-        # `detect_conflicts(records, operations=...)` spelling.
         batch_payload, record_payload = _split_batch_and_records(
             records, None, explicit_batch=operations, explicit_records=None)
     if batch_payload is None:
@@ -397,7 +346,6 @@ def detect_conflicts(batch: Any, records: Any = None, *, store: Any = None,
         effective_source = record_payload
     effective_source = effective_source or {}
 
-    # Ids another batch already claimed.
     claimed: dict[str, str] = {}
     list_records = getattr(store, "list_batch_records", None) if store is not None else None
     if callable(list_records):
@@ -432,8 +380,8 @@ def detect_conflicts(batch: Any, records: Any = None, *, store: Any = None,
         record_id = str(operation.get("recordId") or "")
         record_type = str(operation.get("recordType") or "")
         action = str(operation.get("action") or "")
-        # The effective record this operation targets, needed by several checks
-        # below (resolved once, before any of them runs).
+        # Resolve the same effective record for every check on this operation.
+        # 同一项操作的全部检查都使用同一条生效记录。
         record = flat.get(record_id)
 
         if record_type not in {"acquisition_relation", "route_edge", "map_anchor",
@@ -450,7 +398,8 @@ def detect_conflicts(batch: Any, records: Any = None, *, store: Any = None,
                 "reason": f"变更动作 {action!r} 不是六种受支持动作之一",
             })
 
-        # (1) two batches touching the same record: the later batch must conflict.
+        # Reject overlapping writes from different batches.
+        # 拒绝不同批次对同一记录的重叠写入。
         other = claimed.get(record_id)
         if other:
             conflicts.append({
@@ -461,9 +410,8 @@ def detect_conflicts(batch: Any, records: Any = None, *, store: Any = None,
                           "后批必须明确冲突，不得覆盖已生效内容",
             })
 
-        # (1b) 8.1: a retire must REPORT INBOUND DEPENDENCIES.  Every shared object
-        #      the record points at is named together with the other records that
-        #      still use it, so a retire can never look like it removed them.
+        # Name the remaining users of every shared object before retiring this record.
+        # 停用记录前，列出各个共享对象仍有哪些使用者。
         if action == "retire" and record is not None:
             for shared_id in _shared_object_ids(record):
                 co_users = _co_users_of_shared_object(flat, shared_id, record_id)
@@ -477,7 +425,8 @@ def detect_conflicts(batch: Any, records: Any = None, *, store: Any = None,
                               + "；不隐式删除共享对象",
                 })
 
-        # (4) a node deleted while roads still point at it is an INPUT ERROR.
+        # Removing a referenced node would leave dangling roads.
+        # 删除仍有道路指向的节点会让道路失去端点。
         if action == "retire" and record_type in {"route_node", "node"}:
             dependents = sorted(
                 key for key, value in flat.items()
@@ -496,7 +445,8 @@ def detect_conflicts(batch: Any, records: Any = None, *, store: Any = None,
 
         fields = _operation_records(record) if record is not None else {}
 
-        # (5) deleting a purchase relation must not delete the shared merchant.
+        # Retiring a purchase must preserve the merchant shared by other purchases.
+        # 停用购买关系时必须保留其他购买关系共用的商人。
         if action in {"retire", "revoke_assertion"} \
                 and record_type == "acquisition_relation" and record is not None:
             instance = fields.get("endpointPhysicalInstanceId") or fields.get("physicalInstanceId")
@@ -516,8 +466,8 @@ def detect_conflicts(batch: Any, records: Any = None, *, store: Any = None,
                                   "删除本关系不得隐式删除该共享对象",
                     })
 
-        # (6) deleting one target's route declaration must not remove a shared
-        #     corridor other targets still use.
+        # A corridor may still serve routes to other destinations.
+        # 其他目的地的路线也可能经过同一通道。
         if action == "retire" and record_type == "route_edge" and record is not None:
             corridor = (str(fields.get("from") or ""), str(fields.get("to") or ""))
             if any(corridor):
@@ -536,7 +486,8 @@ def detect_conflicts(batch: Any, records: Any = None, *, store: Any = None,
                                   "不得删除其他目标共用的共享走廊",
                     })
 
-        # (3) changing a shared road's conditions needs an explicit conflict report.
+        # A rule change on a shared road affects every user of that road.
+        # 共用道路的通行规则变动会影响经过该路的全部路线。
         if action == "replace" and record_type == "route_edge" and record is not None:
             payload = operation.get("payload")
             new_fields = payload.get("fields") if isinstance(payload, Mapping) else None
@@ -552,7 +503,8 @@ def detect_conflicts(batch: Any, records: Any = None, *, store: Any = None,
                                   f"改为 {new_requires}；共享道路条件变化必须明确报告",
                     })
 
-        # (2) deleting a place another batch's declaration still references.
+        # A pending declaration may still depend on this place.
+        # 待处理批次可能仍然引用这个地点。
         if action == "retire" and record_type in {"map_anchor", "condition_definition",
                                                   "entity_alias"}:
             referenced = sorted(
@@ -568,16 +520,11 @@ def detect_conflicts(batch: Any, records: Any = None, *, store: Any = None,
                               "删除前必须明确报告引用方",
                 })
 
-    # Deterministic ordering so two runs compare equal.
     conflicts.sort(key=lambda item: (str(item.get("errorCode")),
                                      str(item.get("operationId")),
                                      str(item.get("recordId"))))
     return conflicts
 
-
-# ---------------------------------------------------------------------------
-# Applying the six actions (开发文档 §8.1)
-# ---------------------------------------------------------------------------
 
 def _record_content(record: Any) -> dict:
     if isinstance(record, Mapping):
@@ -586,12 +533,8 @@ def _record_content(record: Any) -> dict:
 
 
 def _records_as_mapping(records: Any) -> dict:
-    """Accept either a ``{recordId: record}`` mapping or a list of record dicts.
-
-    Both shapes occur in practice: an in-memory working set is naturally keyed,
-    while a batch-oriented caller hands over ``[{recordId, recordType, fields},
-    ...]``.  Normalising here keeps every downstream helper keyed, and the
-    original shape is restored on the way out by :func:`_restore_shape`.
+    """Index record lists and keyed collections by record identifier.
+    按记录编号索引列表或已有映射中的记录。
     """
     if isinstance(records, Mapping):
         return {str(key): value for key, value in records.items()}
@@ -610,18 +553,16 @@ def _records_as_mapping(records: Any) -> dict:
 
 
 def _deep_copy_records(records: Any) -> dict:
-    """Copy the record collection deeply enough that no input object is shared."""
+    """Isolate nested records before applying changes.
+    应用变更前复制嵌套记录，防止改动原始输入。
+    """
     return {key: copy.deepcopy(value)
             for key, value in _records_as_mapping(records).items()}
 
 
 def _record_fields(record: Any) -> dict:
-    """The business fields of one record, whichever shape it uses.
-
-    Two record shapes are in play: a grouped ``{recordType, fields: {...}}``
-    wrapper, and a flat record that carries its attributes at the top level
-    (``{id, recordType, state, evidenceRefs, ...}``).  Reading through one
-    accessor keeps every helper shape-agnostic.
+    """Read business fields from either a nested or a flat record.
+    兼容嵌套记录和扁平记录中的业务字段。
     """
     if not isinstance(record, Mapping):
         return {}
@@ -632,7 +573,9 @@ def _record_fields(record: Any) -> dict:
 
 
 def _set_record_field(record: Any, key: str, value: Any) -> dict:
-    """Write one business field back into whichever shape the record uses."""
+    """Preserve the record layout when updating a field.
+    更新字段时保留原记录结构。
+    """
     updated = dict(record) if isinstance(record, Mapping) else {}
     if isinstance(updated.get("fields"), Mapping):
         inner = dict(updated["fields"])
@@ -644,20 +587,8 @@ def _set_record_field(record: Any, key: str, value: Any) -> dict:
 
 
 def _mark_inactive(record: Any, *, reason: str, state: str = _RETIRED_STATE) -> dict:
-    """Mark a record as having left the current valid set, preserving history.
-
-    The record is **marked, never deleted** (开发文档 §8.1: retire 保留历史).
-
-    Only ``state`` is written into the business record, and deliberately nothing
-    else: the business content must be a *deterministic function of
-    (base records, operations)* so that an incremental run and a clean full
-    rebuild of the same input produce identical normalised business results
-    (开发文档 §9.3 / T27).  A wall-clock stamp or a free-text reason on the record
-    would make the incremental output differ from the full one on every run.
-
-    The audit trail — when it happened, why, and which inbound dependencies were
-    reported — belongs to the change log, and is returned in the tombstone and
-    the ``applied`` list instead.
+    """Retain the record for review while removing it from the active set.
+    从生效集合中移出记录，并保留历史内容以供复核。
     """
     return _set_record_field(record, "state", state)
 
@@ -679,7 +610,9 @@ def _is_inactive(record: Any) -> bool:
 
 
 def _looks_like_batch(value: Any) -> bool:
-    """True when `value` is a change batch rather than a record collection."""
+    """Recognize a batch by its operations list.
+    根据操作列表识别批次。
+    """
     return (isinstance(value, Mapping)
             and ("operations" in value or value.get("schema") == "data-change-batch@1"))
 
@@ -687,16 +620,8 @@ def _looks_like_batch(value: Any) -> bool:
 def _split_batch_and_records(first: Any, second: Any, *,
                              explicit_batch: Any = None,
                              explicit_records: Any = None) -> tuple[Any, Any]:
-    """Resolve the two arguments of ``apply_operations`` in either order.
-
-    Two call shapes are in use: ``apply_operations(batch, records)`` (the
-    contract's order) and ``apply_operations(records, operations)`` (a
-    batch-oriented caller that hands over the operations list directly).  Both
-    arguments can be mappings, so positional order alone cannot be trusted — and
-    guessing wrong is *silent*: the record collection would be read as a batch,
-    ``operations`` would come back empty and the call would report "nothing
-    changed", which is indistinguishable from a correct no-op.  The batch is
-    therefore identified by its own shape, never by position.
+    """Locate the operations and records regardless of their argument order.
+    识别两种参数顺序中的操作列表和记录集合。
     """
     if explicit_batch is not None or explicit_records is not None:
         candidate_batch = explicit_batch if explicit_batch is not None else second
@@ -708,8 +633,8 @@ def _split_batch_and_records(first: Any, second: Any, *,
         return first, second
     if _looks_like_batch(second):
         return second, first
-    # Neither carries an operations list: treat `second` as the operations list
-    # if it is a list, otherwise refuse rather than silently doing nothing.
+    # Reject ambiguous inputs instead of treating a missing operation list as empty.
+    # 输入含义不明时拒绝执行，避免把缺失的操作列表误读为空列表。
     if isinstance(second, (list, tuple)):
         return {"operations": list(second)}, first
     if isinstance(first, (list, tuple)):
@@ -723,10 +648,8 @@ def _split_batch_and_records(first: Any, second: Any, *,
 
 
 def _locate(records: dict, record_id: str):
-    """Return (container, key) for one record in any supported shape.
-
-    Handles the keyed-by-id mapping, a grouped ``{group: {id: record}}`` mapping
-    and a flat record whose own ``id``/``recordId`` field names it.
+    """Locate the mutable container and key for one record.
+    定位记录所在的可写容器和对应的键。
     """
     if record_id in records:
         return records, record_id
@@ -747,18 +670,8 @@ def _locate(records: dict, record_id: str):
 
 def apply_operations(batch: Any, records: Any = None, *, operations: Any = None,
                      base: Any = None) -> dict:
-    """Apply the batch's operations to a **copy** of the record collection.
-
-    Accepts ``apply_operations(batch, records)`` (the contract's order) and the
-    equivalent ``apply_operations(records, operations)`` / keyword spellings, so
-    a batch-oriented caller and a contract caller both work.  The batch is
-    identified by its own shape rather than by position: the two arguments are
-    both mappings, and guessing wrong would silently apply nothing (see
-    :func:`_split_batch_and_records`).
-
-    Returns ``{"records": <new mapping>, "applied": [...], "skipped": [...],
-    "tombstones": [...], "counts": {...}}``.  The caller's mapping is never
-    mutated, and an operation that cannot apply raises instead of being dropped.
+    """Apply the operations in order to a private copy and return the resulting records and audit entries.
+    按顺序在独立副本上执行操作，返回变更后的记录和审计明细。
     """
     batch_payload, record_payload = _split_batch_and_records(
         batch, records, explicit_batch=operations, explicit_records=base)
@@ -799,10 +712,8 @@ def apply_operations(batch: Any, records: Any = None, *, operations: Any = None,
 
         if action == "add":
             payload = operation.get("payload")
-            # The new record is exactly the declared payload.  Inventing extra
-            # fields (a synthetic "id" alongside "recordId", say) would make the
-            # incremental result differ structurally from a clean full rebuild of
-            # the same input, which is precisely what T27 compares.
+            # Preserve the declared payload so a clean rebuild produces the same fields.
+            # 保留声明的原始字段，确保全量重建得到相同内容。
             if isinstance(payload, Mapping) and isinstance(payload.get("record"),
                                                             Mapping):
                 new_record = copy.deepcopy(dict(payload["record"]))
@@ -847,14 +758,12 @@ def apply_operations(batch: Any, records: Any = None, *, operations: Any = None,
                     409, ERROR_MISSING_EXPECTED_DIGEST, "expectedBeforeDigest",
                     f"the current content of {record_id!r} does not match the declared "
                     f"expectedBeforeDigest ({expected!r})")
-            # The tool's own digest of the content being replaced is recorded, so
-            # the change stays auditable even when the caller delegated it.
+            # Record the observed digest even when the caller delegates its calculation.
+            # 即使摘要由工具代算，也要记录本次实际读取的内容摘要。
             before_digest = effective
             payload = operation.get("payload")
-            # `replace` states the new content outright (开发文档 §8.1), so the
-            # payload replaces the business content rather than merging into it:
-            # a leftover field from the old version would make the incremental
-            # result differ from a clean full rebuild of the same input (§9.3).
+            # Replace all business fields so obsolete values cannot survive a full replacement.
+            # 整体替换业务字段，避免保留新记录已经删除的旧值。
             if isinstance(payload, Mapping) and isinstance(payload.get("record"),
                                                           Mapping):
                 new_content = copy.deepcopy(dict(payload["record"]))
@@ -877,7 +786,6 @@ def apply_operations(batch: Any, records: Any = None, *, operations: Any = None,
                 raise ChangeConflict(404, ERROR_BATCH_NOT_FOUND, "recordId",
                                      f"cannot retire missing record {record_id!r}")
             reason = str(operation.get("reason") or batch.get("reason") or "retired")
-            # History is preserved: the record is MARKED, never deleted.
             working[key] = _mark_inactive(current, reason=reason)
             tombstone = {
                 "recordId": record_id, "recordType": record_type,
@@ -898,10 +806,8 @@ def apply_operations(batch: Any, records: Any = None, *, operations: Any = None,
                 raise ChangeConflict(404, ERROR_BATCH_NOT_FOUND, "recordId",
                                      f"cannot revoke a missing claim {record_id!r}")
             reason = str(operation.get("reason") or "")
-            # `revoked_assertion` is the contracted state name for this action
-            # (开发文档 §8.1), and the business record carries only that state:
-            # every other consequence is reported through the change log, so an
-            # incremental run stays identical to a clean full rebuild (§9.3).
+            # Keep the assertion state on the record and the decision details in the audit log.
+            # 记录中只保存断言状态，决策细节写入审计日志。
             working[key] = _mark_inactive(current, reason=reason,
                                           state="revoked_assertion")
             applied.append({"operationId": operation_id, "recordId": record_id,
@@ -925,11 +831,8 @@ def apply_operations(batch: Any, records: Any = None, *, operations: Any = None,
                     continue
                 remaining = [item for item in evidence if item != record_id]
                 if not remaining:
-                    # The claim rested on this evidence alone: the eligibility
-                    # lapses, but the material itself stays traceable.  Only the
-                    # state changes on the record; the wall-clock audit stamp and
-                    # the reason live in `affected` below, so the business result
-                    # stays a deterministic function of the input (§9.3).
+                    # With no remaining evidence, retain the claim for review and withdraw its eligibility.
+                    # 唯一依据撤销后，取消该结论的生效资格，并保留记录供复核。
                     reason = (f"evidence {record_id!r} revoked and no alternative "
                               f"support remains")
                     working[candidate_key] = _mark_inactive(
@@ -938,7 +841,8 @@ def apply_operations(batch: Any, records: Any = None, *, operations: Any = None,
                                      "outcome": "eligibility_revoked",
                                      "reason": reason})
                 else:
-                    # 8.1: 重新检查替代证据，不机械删除整个区域 — re-review keeps it.
+                    # Retain the claim supported by independent evidence.
+                    # 存在独立依据时保留该结论。
                     updated = candidate
                     for field_name in ("evidenceRefs", "evidence"):
                         if field_name in fields:
@@ -953,10 +857,8 @@ def apply_operations(batch: Any, records: Any = None, *, operations: Any = None,
                                                f"independent support remains"})
             evidence_record = working.get(record_id)
             if isinstance(evidence_record, Mapping):
-                # The original material is retained for research purposes: the
-                # evidence loses its support role, it is NOT erased.  The marker
-                # is a fixed state rather than a timestamp so the result stays
-                # reproducible.
+                # Keep the original evidence with a fixed status so replays are reproducible.
+                # 原始证据保留固定的撤销状态，确保重复执行得到相同结果。
                 working[record_id] = _set_record_field(
                     evidence_record, "state", "evidence_revoked")
             applied.append({"operationId": operation_id, "recordId": record_id,
@@ -971,11 +873,8 @@ def apply_operations(batch: Any, records: Any = None, *, operations: Any = None,
                                      f"cannot restore missing record {record_id!r}")
             grounds = operation.get("payload") if isinstance(
                 operation.get("payload"), Mapping) else {}
-            # A restore is a NEW decision (8.1): it re-verifies current grounds and
-            # must not delete the earlier revocation record.  Only the state is
-            # written on the record itself; the timestamps, the grounds and the
-            # "previous revocation retained" note go into the change log, so the
-            # restored business content stays reproducible (§9.3).
+            # A restore adds a decision to the log while preserving the earlier revocation.
+            # 恢复操作会追加新的决策记录，原撤销记录继续保留。
             working[record_id] = _set_record_field(target, "state", "active")
             tombstones.append({"recordId": record_id, "recordType": record_type,
                                "action": "restore", "recordedAt": _now(),
@@ -1000,10 +899,8 @@ def apply_operations(batch: Any, records: Any = None, *, operations: Any = None,
 
 
 def _inbound_dependencies(records: Mapping[str, Any], record_id: str) -> list[str]:
-    """Ids of records that reference `record_id` (8.1: retire 报告入向依赖).
-
-    Reported so a retire can never look like it removed everything the retired
-    object touched — the shared object itself is left in place.
+    """List other records that still point to the retiring record.
+    列出仍然指向待停用记录的其他记录。
     """
     dependents: set[str] = set()
     for key, value in records.items():
@@ -1042,13 +939,11 @@ def _collect_tombstones(records: Any) -> list[dict]:
     return found
 
 
-# ---------------------------------------------------------------------------
-# Plan and split suggestion
-# ---------------------------------------------------------------------------
-
 def compute_plan(batch: Mapping[str, Any], *, store: Any, dependencies: Any = None,
                  impact_rules: Any = None, config: Any = None) -> dict:
-    """Describe what the batch would change, without generating anything."""
+    """Describe the intended changes before producing artifacts.
+    生成产物前列出计划中的改动。
+    """
     validated = batch_contract.validate_batch(batch)
 
     conflicts = detect_conflicts(validated, store=store)
@@ -1097,8 +992,8 @@ def compute_plan(batch: Mapping[str, Any], *, store: Any, dependencies: Any = No
                 affected = _sorted_unique(impact.get("impacted")
                                           or impact.get("affectedObjects"))
             except Exception as exc:
-                # Never silently claim "nothing is affected": Fail loudly in the
-                # plan instead (开发文档 §8.2 / T26 ③).
+                # Surface dependency failures in the plan to avoid concealing affected records.
+                # 在计划中列出依赖检查失败的原因，避免遗漏受影响的记录。
                 impact_note = (f"impact computation refused "
                                f"({type(exc).__name__}: {exc}); the affected set could "
                                f"not be established and must not be read as empty")
@@ -1129,10 +1024,8 @@ def compute_plan(batch: Mapping[str, Any], *, store: Any, dependencies: Any = No
 
 
 def split_suggestion(batch: Mapping[str, Any], conflicts: list[dict]) -> dict | None:
-    """Propose splitting a batch into independent valid and invalid groups.
-
-    Never applies anything: the caller resubmits the groups as new batches
-    (开发文档 §8.2: 默认整批接收或拒绝，不静默只应用其中一部分).
+    """Suggest independent groups for resubmission without applying either group.
+    为可独立提交的操作提出分组建议，等待重新提交。
     """
     if not conflicts:
         return None
@@ -1154,7 +1047,6 @@ def split_suggestion(batch: Mapping[str, Any], conflicts: list[dict]) -> dict | 
     valid_ids = sorted(str(op.get("operationId")) for op in operations
                        if str(op.get("operationId")) not in offending)
     if not invalid_ids or not valid_ids:
-        # A split would not separate anything useful.
         return None
 
     return {

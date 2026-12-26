@@ -1,90 +1,6 @@
 #!/usr/bin/env python3
-"""Stable endpoint identity + legacy adoption/migration for acquisition data.
-
-Domain D+E support module (requirements §5.3). Pure functions, standard library
-only, never writes to disk, never imports ``routing/*``, ``server`` or
-``research-*``.
-
-Design invariants implemented here (requirements §5.3, numbered as in the doc):
-
-1. ``endpoint_identity`` is derived *only* from
-   ``(source_namespace, map_id, instance_key, stage)``.  Never from a display
-   name, an array position, proximity or mutable coordinates.
-2. When no reliable native identity exists, a persistent, deterministic
-   (therefore non-reusable) id is assigned and ``identityBasis="assigned"`` is
-   recorded.  It never pretends to be an exact native match.
-3. A physical instance may be shared by many items/relations, so endpoint
-   identity and physical-instance identity are two separate functions with two
-   different id prefixes (``endpoint-`` vs ``physical-instance-``).
-4. Renaming and endpoint-array reordering do not change identity: no identity
-   input is ever taken from an index, a label or a binding's human text.
-5. Deletion leaves a tombstone; retired ids are never reissued
-   (``assert_not_recycled``).
-6. The migration table keys on
-   ``sourceRevision + relationId + endpointIndex + oldEndpointDigest``;
-   compatible reads must verify the revision *and* the digest.
-7. Ambiguous migration stays unresolved and never substitutes a neighbouring
-   endpoint (``classify_migration`` / ``resolve_legacy_reference``).
-8. All legal route bindings of one endpoint are kept
-   (``endpoint_bindings`` returns every de-duplicated binding).
-
-Documented implementation decisions (see the hand-off report for the gaps):
-
-* ``source_revision`` is accepted by ``legacy_endpoint_identity`` /
-  ``adopt_legacy_endpoints`` / ``build_migration_table`` but is deliberately
-  *not* mixed into the id: identity must survive a re-activation / revision
-  bump as long as the identity inputs are unchanged.  The revision is recorded
-  in every migration-table row and checked on every compatible read.
-* A legacy endpoint whose only declared identity is a *shared* physical key
-  (``physicalInstanceId`` / ``nodeId``) gets an instance key scoped by
-  ``relationId`` (``"<relationId>:<physicalKey>"``) so that two relations
-  sharing one physical instance still receive two different ``endpointId``
-  values (rule 3) while ``physical_instance_identity`` stays identical for
-  both.  A declared key is still a declared key, so the basis is ``"native"``
-  (see the ``identityBasis`` rules below for derived keys).
-* ``identityBasis`` is ``"native"`` **only** when the record really declares a
-  native/instance key (``nativeId`` / ``instanceKey``) or a shared physical key
-  (``physicalInstanceId`` / ``nodeId``); every *derived* key is reported as
-  ``"assigned"``.  A derived value is never masqueraded as an exact match, even
-  when it happens to be unique.
-* Because the real registry (``data/v1/entities/acquisition-registry.json``,
-  56520 relations / 105849 endpoints) declares *no* ``nativeId``/
-  ``instanceKey``/``nodeId``/``bindingIds`` at all, a derived tier projects the
-  endpoint's declared **placement identifiers** (``part``, ``instanceId``,
-  ``entityId``, ``model``, ``npcParamId``, ``sourceRecordId``,
-  ``mapStudioLayer``) plus the source-row discriminators
-  (``sourcePositionIndex``, ``sourceIndex``) and the map into the instance key.
-  These are fields *carried by the record itself*, so they travel with it under
-  an endpoint-array reorder or a delete; they are not the endpoint's array
-  position.  Measured on the real registry this yields 0 duplicate ids over
-  105849 endpoints (102442 via placement identifiers, 3407 via the assigned
-  fingerprint), whereas a bare ``relationId + kind`` fallback would have
-  collapsed 32698 of them - e.g. the 30 ``enemy_spawn`` endpoints of
-  ``drop-20410056-lot204100100`` would all have shared one id.  Coordinate
-  objects (``position``) and display names are deliberately not projected.
-  Instance keys are scoped by ``relationId``, so ids are unique *within* a
-  relation; the registry also contains 7 relation ids that appear twice
-  (``boss-drops-godrick_the_grafted``, ``...starscourge_radahn``,
-  ``...morgott_the_omen_king``, ``...rykard_lord_of_blasphemy``,
-  ``...malenia_blade_of_miquella``, ``...mohg_lord_of_blood``,
-  ``...rennala_queen_of_the_full_moon``) as *different* records, which make 3
-  endpoint ids repeat across those pairs.  That is an upstream duplicate-id
-  defect, not an identity-collision: the module inherits the relation id it is
-  given and does not silently invent a different one.
-* The source-row discriminators (``sourcePositionIndex`` / ``sourceIndex``) are
-  what make tier (c) collision-free.  Six endpoints in 5 relations
-  (``pickup-lot12010020``, ``pickup-lot12020140``, ``pickup-lot12020320``,
-  ``pickup-lot1035500150``, ``pickup-lot2047440000``) sit on a ``map + part``
-  placement key that is byte-identical to a sibling's, and their records differ
-  *only* in ``sourcePositionIndex`` / ``inChest`` / ``sourceEvidence``; without
-  those discriminators the pairs would share one instance key.  Note the
-  distinction: ``sourcePositionIndex`` is a field carried *by the record* (the
-  position of the row in the upstream source table), not the endpoint's index in
-  the relation's endpoint array, so projecting it stays reorder-invariant - which
-  the self-test verifies against real relations.
-* ``adopt_legacy_endpoints`` emits exactly the key set of the spec for both the
-  relation and its endpoints; other legacy fields are intentionally not
-  carried over.
+"""Assign stable identities to acquisition endpoints and migrate old references. Several endpoints may share an object, so physical instances have a separate namespace.
+为获取端点分配稳定编号并迁移旧引用。多个端点可能对应同一件场景物件，因此物件实例单独编号。
 """
 from __future__ import annotations
 
@@ -108,26 +24,23 @@ __all__ = [
     "endpoint_bindings",
 ]
 
-#: Number of hex characters kept from a sha256 digest for the id labels.
 _DIGEST_LEN = 24
 
 _ENDPOINT_PREFIX = "endpoint-"
 _PHYSICAL_PREFIX = "physical-instance-"
 
-#: Accepted legacy spellings of "the endpoint list of a relation".
 _ENDPOINT_LIST_KEYS = ("endpoints", "endpointInstances", "instances", "endpointList")
 
-#: Legacy spellings of a per-endpoint native/instance key, most specific first.
+# Check endpoint-specific keys from most to least precise.
+# 按精确程度从高到低检查端点专用键。
 _NATIVE_KEY_FIELDS = ("nativeId", "instanceKey")
 
-#: Legacy spellings of a *shared* physical key, most specific first.
+# Shared physical keys also need a relation to identify one endpoint.
+# 使用共享物件的键时，还需要关联关系才能确定端点。
 _PHYSICAL_KEY_FIELDS = ("physicalInstanceId", "nodeId", "node", "physicalInstanceRef")
 
-#: Stable, record-carried *placement* identifiers: they name the placed object
-#: (MSB part, instance, entity, model, param row).  They travel with the record,
-#: so they survive a reorder or a delete; they are not the endpoint's array
-#: position.  ``position`` (mutable coordinates), display names and evidence
-#: prose are deliberately excluded.
+# A placement identifies a particular object within the map.
+# 场景布置字段用于区分地图内具体放置的物件。
 _PLACEMENT_KEY_FIELDS = (
     "part",
     "instanceId",
@@ -138,13 +51,12 @@ _PLACEMENT_KEY_FIELDS = (
     "mapStudioLayer",
 )
 
-#: Source-table row discriminators.  These are *source* indices carried by the
-#: record, not the endpoint-array index; measured as necessary to tell apart
-#: otherwise byte-identical records (see the module docstring).
+# Source row indices survive endpoint reordering.
+# 端点重排不会改变来源表里的行号。
 _SOURCE_INDEX_FIELDS = ("sourcePositionIndex", "sourceIndex")
 
-#: Keys never projected into an invented instance key: coordinates, display
-#: names, prose/evidence, and any pre-existing id (an id is not an instance key).
+# Exclude mutable labels, coordinates, evidence and existing identifiers from the fallback key.
+# 生成备用键时排除可变的名称、坐标、证据和已有编号。
 _FINGERPRINT_EXCLUDED = frozenset(
     {
         "position",
@@ -169,10 +81,8 @@ _FINGERPRINT_EXCLUDED = frozenset(
     }
 )
 
-#: Accepted legacy spellings of the binding list of one endpoint.
 _BINDING_LIST_KEYS = ("bindingIds", "bindings", "bindingRefs")
 
-#: Keys used when a caller hands ``retired_ids`` as records instead of strings.
 _RETIRED_ID_KEYS = ("endpointId", "id", "retiredEndpointId")
 
 _BASIS_NATIVE = "native"
@@ -187,11 +97,10 @@ _MIGRATION_ROW_KEYS = (
 )
 
 
-# --------------------------------------------------------------------------- #
-# small helpers
-# --------------------------------------------------------------------------- #
 def _text(value: _Any) -> str | None:
-    """Return a stripped string for a scalar value, else ``None``."""
+    """Extract a nonempty scalar as trimmed text.
+    取出非空标量并去掉文本首尾的空白。
+    """
     if value is None:
         return None
     if isinstance(value, str):
@@ -221,7 +130,9 @@ def _relation_id(relation: _Mapping[str, _Any]) -> str:
 
 
 def _relation_endpoint_records(relation: _Mapping[str, _Any]) -> list[_Any]:
-    """Return the relation's endpoint records (legacy or already adopted)."""
+    """Read endpoint records across legacy field names.
+    按旧版本可能使用的字段名读取端点记录。
+    """
     for key in _ENDPOINT_LIST_KEYS:
         value = relation.get(key)
         if isinstance(value, (list, tuple)):
@@ -232,7 +143,9 @@ def _relation_endpoint_records(relation: _Mapping[str, _Any]) -> list[_Any]:
 def _derive_scope(
     endpoint: _Mapping[str, _Any], relation: _Mapping[str, _Any]
 ) -> tuple[str, str]:
-    """Derive ``(source_namespace, map_id)`` from an endpoint/relation pair."""
+    """Resolve the source namespace and map using the endpoint and its relation.
+    从端点和所属关系中确定来源命名空间与地图。
+    """
     endpoint = _mapping(endpoint)
     relation = _mapping(relation)
     source_namespace = (
@@ -254,7 +167,9 @@ def _derive_scope(
 
 
 def _declared_physical_key(endpoint: _Mapping[str, _Any]) -> str | None:
-    """A physical instance key *explicitly declared* by the record."""
+    """Read an explicitly declared physical key.
+    读取记录中明确声明的物件实例键。
+    """
     for field in _PHYSICAL_KEY_FIELDS:
         value = _text(endpoint.get(field))
         if value:
@@ -263,18 +178,8 @@ def _declared_physical_key(endpoint: _Mapping[str, _Any]) -> str | None:
 
 
 def _derived_physical_key(endpoint: _Mapping[str, _Any]) -> str | None:
-    """Physical instance key derived from the record's placed-object fields.
-
-    Used only for the ``physicalInstanceId`` **output** field, never as the
-    endpoint's own identity input.  Unlike :func:`_structural_projection` this
-    deliberately *excludes* the per-record discriminators (``kind``,
-    ``spawnKind``, ``sourceIndex``, ...), so that several endpoints which really
-    do sit on one placed object share a physical identity.
-
-    Measured on ``acquisition-registry.json``: 8223 such keys are shared by more
-    than one endpoint (one ``m11_10_00_00.msb.dcx|c1000_9005`` object backs 539
-    endpoints), which is exactly the §5.3-3 case of one physical instance being
-    shared by several items/relations.
+    """Derive a physical key from placement fields shared across relations.
+    从多条关系共用的场景布置字段推导物件实例键。
     """
     map_id = _text(endpoint.get("map")) or _text(endpoint.get("mapId"))
     for field in ("part", "instanceId", "entityId", "sourceRecordId"):
@@ -285,17 +190,15 @@ def _derived_physical_key(endpoint: _Mapping[str, _Any]) -> str | None:
 
 
 def _physical_output_key(endpoint: _Mapping[str, _Any]) -> str | None:
-    """Best available physical instance key for the ``physicalInstanceId`` field."""
+    """Prefer a declared physical key over a derived one.
+    优先采用显式声明的物件实例键。
+    """
     return _declared_physical_key(endpoint) or _derived_physical_key(endpoint)
 
 
 def _structural_projection(endpoint: _Mapping[str, _Any]) -> str | None:
-    """Project the record's own stable placement identifiers onto a key string.
-
-    Returns ``None`` when the record declares none.  The array index, mutable
-    coordinates (``position``), display names and evidence prose are never used:
-    every field here travels *with* the record, so the projection is invariant
-    under reordering and deletion.
+    """Build a stable placement key only when the record supplies identifying fields.
+    只有记录提供可识别的场景布置字段时才生成稳定的布置键。
     """
     parts: list[str] = []
     for field in _PLACEMENT_KEY_FIELDS + _SOURCE_INDEX_FIELDS:
@@ -308,13 +211,8 @@ def _structural_projection(endpoint: _Mapping[str, _Any]) -> str | None:
 
 
 def _assigned_fingerprint(endpoint: _Mapping[str, _Any]) -> str:
-    """Fingerprint of the record's own scalar fields, order-independent.
-
-    Used only on the ``"assigned"`` path, where no placement identifier exists
-    at all (3407 such endpoints in the real registry, e.g. online-map markers).
-    Nested structures (which may embed coordinates), display names, prose and
-    any pre-existing id are excluded; the remaining scalars are sorted by key so
-    the fingerprint does not depend on JSON key order.
+    """Use eligible scalar fields in a fixed order for records without placement identifiers.
+    记录缺少布置编号时，按固定顺序取可用的标量字段生成指纹。
     """
     items: list[str] = []
     for key in sorted(endpoint):
@@ -332,37 +230,32 @@ def _assigned_fingerprint(endpoint: _Mapping[str, _Any]) -> str:
 def _derive_instance_key(
     endpoint: _Mapping[str, _Any], relation: _Mapping[str, _Any]
 ) -> tuple[str, str]:
-    """Derive ``(instance_key, identity_basis)`` for one legacy endpoint.
-
-    Never uses the array index, a display name or mutable coordinates.
+    """Derive a key and record whether it was declared or assigned.
+    生成实例键，同时标明该键来自原始记录还是由程序分配。
     """
     endpoint = _mapping(endpoint)
     relation_id = _relation_id(_mapping(relation))
 
-    # (a) a real, endpoint-scoped native/instance key declared by the record.
     for field in _NATIVE_KEY_FIELDS:
         value = _text(endpoint.get(field))
         if value:
             return value, _BASIS_NATIVE
 
-    # (b) a declared but *shared* physical key -> scope it by relation so two
-    #     relations on the same physical instance get two distinct endpoint ids
-    #     while physical_instance_identity stays shared.
-    #     (real registry: no such field is present today)
+    # Scope the physical key by relation to keep shared placements distinguishable.
+    # 按关系限定物件实例键，区分共用同一物件的多个端点。
     physical_key = _declared_physical_key(endpoint)
     if physical_key:
         return f"{relation_id}:{physical_key}", _BASIS_NATIVE
 
-    # (c) no native key -> derive one from the record's own placement
-    #     identifiers.  Deterministic and reorder-invariant, but *derived*, so
-    #     the basis is "assigned": we never claim an exact native match.
+    # Record a key inferred from placement fields as assigned.
+    # 从场景布置字段推导的键应标为程序分配。
     projection = _structural_projection(endpoint)
     if projection is not None:
         map_text = _text(endpoint.get("map")) or "-"
         return f"{relation_id}:map={map_text}|{projection}", _BASIS_ASSIGNED
 
-    # (d) not even a placement identifier -> fingerprint whatever the record
-    #     does declare, plus the relation id and kind.  Still "assigned".
+    # Fall back to the available scalar fields or the endpoint's own bindings.
+    # 缺少布置字段时，改用已有标量字段或该端点自身的绑定。
     kind = _text(endpoint.get("kind")) or _text(endpoint.get("endpointKind")) or "-"
     fingerprint = _assigned_fingerprint(endpoint)
     marker = fingerprint or ",".join(endpoint_bindings(endpoint)) or "-"
@@ -375,7 +268,9 @@ def _migration_matches(
     source_revision: str,
     old_endpoint_digest: str,
 ) -> list[_Mapping[str, _Any]]:
-    """Rows matching ``(relationId, sourceRevision, oldEndpointDigest)``."""
+    """Match the relation, source revision and original endpoint digest together.
+    同时核对关系、来源版本和原端点摘要。
+    """
     matches: list[_Mapping[str, _Any]] = []
     if not isinstance(migration_table, (list, tuple)):
         return matches
@@ -405,9 +300,6 @@ def _adopted_endpoint_ids(current_endpoints: _Any) -> set[str]:
     return ids
 
 
-# --------------------------------------------------------------------------- #
-# §5.3-1 / §5.3-3: the two identity functions (different prefixes, never merged)
-# --------------------------------------------------------------------------- #
 def endpoint_identity(
     *,
     source_namespace: str,
@@ -415,11 +307,8 @@ def endpoint_identity(
     instance_key: str,
     stage: str | None = None,
 ) -> str:
-    """Stable identity of one acquisition *endpoint*.
-
-    ``sha256("ns:map:instanceKey:stage")[:24]`` with ``stage or "-"``, prefixed
-    with ``endpoint-``.  Only the four declared inputs are used: no display
-    name, no array index, no proximity, no mutable coordinate.
+    """Identify an endpoint by source, map, instance and stage. Renaming or reordering it must preserve its identifier.
+    按来源、地图、实例和阶段确定端点编号。改名或调整端点顺序时编号不变。
     """
     namespace_text = _text(source_namespace) or "-"
     map_text = _text(map_id) or "-"
@@ -432,11 +321,8 @@ def endpoint_identity(
 def physical_instance_identity(
     *, source_namespace: str, map_id: str, instance_key: str
 ) -> str:
-    """Stable identity of the *physical instance* behind one or more endpoints.
-
-    A different function with a different prefix than :func:`endpoint_identity`
-    on purpose (§5.3-3): one physical instance may be shared by several items
-    and relations, so the two namespaces must never be merged.
+    """Give a physical instance one identifier across the endpoints that share it.
+    共用同一场景物件的端点使用同一个物件实例编号。
     """
     namespace_text = _text(source_namespace) or "-"
     map_text = _text(map_id) or "-"
@@ -445,15 +331,9 @@ def physical_instance_identity(
     return _labelled_digest(_PHYSICAL_PREFIX, raw)
 
 
-# --------------------------------------------------------------------------- #
-# §5.3-6: canonical digest of a whole legacy endpoint record
-# --------------------------------------------------------------------------- #
 def endpoint_digest(endpoint: dict) -> str:
-    """Full sha256 of the canonical JSON form of a legacy endpoint record.
-
-    Canonical form: ``sort_keys=True``, ``separators=(",", ":")``,
-    ``ensure_ascii=False``.  Used as ``oldEndpointDigest`` so that a migration
-    table row survives array reordering (it is keyed by content, not position).
+    """Digest the full canonical legacy record to detect changes during migration.
+    按完整的规范化旧记录计算摘要，供迁移时检查内容变化。
     """
     if not isinstance(endpoint, _Mapping):
         raise TypeError("endpoint_digest() expects a mapping (legacy endpoint record)")
@@ -467,21 +347,11 @@ def endpoint_digest(endpoint: dict) -> str:
     return _sha256_hex(canonical)
 
 
-# --------------------------------------------------------------------------- #
-# §5.3-1/2/4/5: legacy adoption
-# --------------------------------------------------------------------------- #
 def legacy_endpoint_identity(
     endpoint: dict, relation: dict, *, source_revision: str
 ) -> tuple[str, str]:
-    """Derive ``(endpointId, identityBasis)`` for one legacy endpoint record.
-
-    ``identityBasis`` is ``"native"`` only when the record declares a real
-    native/instance key (or a shared physical key scoped by the relation); any
-    *derived* key is reported as ``"assigned"`` so the value is never
-    masqueraded as an exact match.  ``source_revision`` is accepted for call-site
-    symmetry but is intentionally not part of the identity (identity must
-    survive a revision bump; the revision is recorded/checked in the migration
-    table instead).
+    """Keep the source revision in the migration table so a new revision can reuse a stable identifier.
+    来源版本单独记入迁移表，使新版本能沿用同一端点编号。
     """
     record = _mapping(endpoint)
     rel = _mapping(relation)
@@ -503,22 +373,8 @@ def adopt_legacy_endpoints(
     source_revision: str,
     migration_table: dict | None = None,
 ) -> dict:
-    """Return a NEW relation dict with stable endpoint ids (input untouched).
-
-    ``endpoints[]`` entries carry exactly
-    ``endpointId, nodeId, kind, map, bindingIds, physicalInstanceId,
-    identityBasis, endpointIndex``.  ``endpointIndex`` is kept for the
-    migration table only - it is never an identity input.
-
-    ``bindingIds`` are the endpoint's *own* bindings (deduped + sorted); a
-    sibling's bindings are never borrowed, and no legal binding is dropped.
-
-    ``migration_table`` (optional) may be a previously built table/list of
-    rows: a unique row matching ``(relationId, sourceRevision,
-    oldEndpointDigest)`` *and* the same index supplies the already-issued id,
-    which keeps re-adoption byte-identical.  No id is ever reissued from a
-    tombstone: ``retiredEndpoints`` is checked with
-    :func:`assert_not_recycled`.
+    """Return a new relation with stable endpoints and keep their original indices for migration.
+    返回包含稳定端点编号的新关系，并保留旧序号供迁移使用。
     """
     rel = _mapping(relation)
     if not isinstance(relation, _Mapping):
@@ -526,9 +382,8 @@ def adopt_legacy_endpoints(
 
     relation_id = _relation_id(rel)
     records = _relation_endpoint_records(rel)
-    # "pass through relation.get('retiredEndpoints') if present, else []":
-    # a list/tuple tombstone list is copied verbatim; anything else (a single
-    # id, or records carrying an id field) is normalised to ids.
+    # Carry retired identifiers forward to prevent reuse.
+    # 保留已停用的编号，防止再次分配。
     raw_retired = rel.get("retiredEndpoints")
     retired = (
         list(raw_retired)
@@ -601,7 +456,9 @@ def adopt_legacy_endpoints(
 
 
 def _normalize_retired(value: _Any) -> list[str]:
-    """Normalise ``retiredEndpoints`` to a list of plain id strings."""
+    """Normalize retired records and plain identifiers to a list of strings.
+    将停用记录和直接提供的编号整理成字符串列表。
+    """
     if value is None:
         return []
     if isinstance(value, (str, bytes)):
@@ -626,18 +483,9 @@ def _normalize_retired(value: _Any) -> list[str]:
     return retired
 
 
-# --------------------------------------------------------------------------- #
-# §5.3-6: migration table keyed by (revision, relation, index, digest)
-# --------------------------------------------------------------------------- #
 def build_migration_table(relation: dict, *, source_revision: str) -> list[dict]:
-    """One row per endpoint of ``relation``.
-
-    Row: ``{"sourceRevision", "relationId", "endpointIndex",
-    "oldEndpointDigest", "endpointId"}`` where ``oldEndpointDigest`` is the
-    digest of the **original legacy record** and ``endpointId`` the stable id
-    from :func:`adopt_legacy_endpoints`.  The row key is content-based, so the
-    table survives array reordering; lookups must still check all four key
-    parts (see :func:`resolve_legacy_reference`).
+    """Bind each legacy position and record digest to its stable endpoint in this source revision.
+    按来源版本把旧位置与原始记录摘要对应到稳定端点编号。
     """
     rel = _mapping(relation)
     if not isinstance(relation, _Mapping):
@@ -667,9 +515,6 @@ def build_migration_table(relation: dict, *, source_revision: str) -> list[dict]
     return rows
 
 
-# --------------------------------------------------------------------------- #
-# §5.3-6/7: compatible reads, never by index alone, never a neighbour
-# --------------------------------------------------------------------------- #
 def resolve_legacy_reference(
     relation_id: str,
     endpoint_index: int,
@@ -678,12 +523,8 @@ def resolve_legacy_reference(
     migration_table: list[dict],
     source_revision: str,
 ) -> str | None:
-    """Resolve one legacy reference to a stable ``endpointId`` or ``None``.
-
-    Looks the row up by ``(relationId, sourceRevision, oldEndpointDigest)`` and
-    then *requires* ``row["endpointIndex"] == endpoint_index``.  It never looks
-    up by index alone: after a reorder the old index points at a sibling, and
-    returning that sibling would silently write data onto the wrong endpoint.
+    """Resolve a legacy reference only when its complete migration key has one match.
+    只有迁移键完整且匹配唯一时，才返回对应的端点编号。
     """
     matches = _migration_matches(
         migration_table, relation_id, source_revision, old_endpoint_digest
@@ -706,17 +547,8 @@ def classify_migration(
     source_revision: str,
     current_endpoints: list[dict],
 ) -> dict:
-    """Classify one legacy reference: ``resolved`` / ``ambiguous`` / ``unresolved``.
-
-    * ``resolved``   - exactly one row matches ``(relationId, sourceRevision,
-      oldEndpointDigest)``, its ``endpointIndex`` equals the requested index,
-      and the resulting ``endpointId`` still exists in ``current_endpoints``.
-    * ``ambiguous``  - more than one row matches that digest, or the single
-      matching row's index differs from the requested index (a reorder).  The
-      ``endpointId`` is then ``None``: an ambiguous migration stays unresolved
-      instead of guessing a neighbouring endpoint.
-    * ``unresolved`` - no row matches, or the resolved endpoint is gone from
-      the current endpoint list (deleted / tombstoned).
+    """Distinguish a missing migration from an ambiguous match. A reordered endpoint cannot stand in for its former neighbor.
+    区分迁移记录缺失和匹配有歧义两种情况。端点重排后，不得用邻近端点替代原记录。
     """
     matches = _migration_matches(
         migration_table, relation_id, source_revision, old_endpoint_digest
@@ -784,14 +616,9 @@ def classify_migration(
     }
 
 
-# --------------------------------------------------------------------------- #
-# §5.3-5 / §5.3-8
-# --------------------------------------------------------------------------- #
 def assert_not_recycled(new_id: str, retired_ids: _Iterable[_Any] | None) -> None:
-    """Raise ``ValueError`` when ``new_id`` has already been retired.
-
-    A retired endpoint id is a tombstone: it may never be reissued to another
-    endpoint, not even after a rename or a reorder.
+    """Reject any attempt to reissue a retired identifier.
+    拒绝重新分配已停用的编号。
     """
     if retired_ids is None:
         return
@@ -806,11 +633,8 @@ def assert_not_recycled(new_id: str, retired_ids: _Iterable[_Any] | None) -> Non
 
 
 def endpoint_bindings(endpoint: dict) -> list[str]:
-    """All legal route bindings of one endpoint: deduped and sorted.
-
-    Keeps *every* legal binding (never only the first one) and never borrows a
-    sibling endpoint's bindings.  Returns ``[]`` when the endpoint declares
-    none.
+    """Preserve every distinct binding declared on this endpoint in a stable order.
+    保留该端点声明的全部绑定，去重后按固定顺序排列。
     """
     record = _mapping(endpoint)
     raw: _Sequence[_Any] | None = None

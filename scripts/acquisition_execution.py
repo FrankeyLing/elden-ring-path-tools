@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
-"""Small shared primitives for acquisition consumers and incremental builds.
-
-This module deliberately is not a task scheduler.  It provides only the
-stable identities, stage counters, reverse-dependency plan, and corridor
-projection needed by the repository's existing builders and real consumers.
+"""Share route dependencies, corridor bindings and measurements across acquisition builds.
+获取关系的构建过程共用路线依赖、通道绑定和耗时统计。
 """
 from __future__ import annotations
 
@@ -21,10 +18,8 @@ EXECUTION_SCHEMA = "elden-ring-acquisition-execution@1"
 CORRIDOR_SCHEMA = "elden-ring-corridor-batch@1"
 CORRIDOR_PROJECTION_SCHEMA = "elden-ring-corridor-projection@1"
 QUALIFICATION_LOGIC_VERSION = "v5-qualification-20260917-2"
-# `source_read_skipped` is a COUNTER, not a fourth read stage: it records how many source reads a build
-# AVOIDED by reusing unchanged block text, so the saving is observable in the build's own result line
-# instead of having to be inferred from `source_read` dropping.  Added for the no-op fan-out fix, where
-# a no-change re-run must be able to show 0 reads AND N skips.
+# Count skipped reads separately from timed read stages.
+# 跳过的读取只计次数，避免混入读取阶段的耗时。
 STAGES = ("source_read", "source_parse", "qualification", "projection", "container_write",
           "source_read_skipped")
 
@@ -56,7 +51,9 @@ def write_json_atomic(path: Path, value: Any) -> None:
 
 
 class ExecutionMetrics:
-    """Actual stage observations, separate from dependency predictions."""
+    """Record observed work independently of predicted dependencies.
+    单独记录实际执行的工作，便于核对依赖推算结果。
+    """
 
     def __init__(self, *, run_id: str | None = None) -> None:
         self.run_id = run_id or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
@@ -76,13 +73,8 @@ class ExecutionMetrics:
         self.counts[stage] += count
         self.seconds[stage] += max(0.0, float(seconds))
         if detail:
-            # `seconds` is recorded PER EVENT as well as per stage.  Without it the stage TOTAL is the
-            # finest granularity the report carries, so a unit-level split is not recoverable after the
-            # fact - measured: the four projection units contributed one event each with `count` only,
-            # while their 7.2667 s existed only as a stage total.  That made "which projection unit
-            # dominates?" unanswerable from a finished run, which is exactly the question the no-op
-            # budget needs.  `timed()` already computes the per-call duration; recording it here is what
-            # was missing, NOT a new measurement.
+            # Keep individual durations so a slow input remains visible in the stage total.
+            # 保留每次操作的耗时，便于定位拖慢整个阶段的输入。
             self.events.append({
                 "stage": stage,
                 "detail": detail,
@@ -139,7 +131,9 @@ def build_dependency_manifest(
     global_digests: dict[str, str] | None = None,
     logic_version: str = QUALIFICATION_LOGIC_VERSION,
 ) -> dict[str, Any]:
-    """Build route -> source/relation/review dependencies from current inputs."""
+    """Index the sources, relations and reviews consumed by each route.
+    为每条路线建立其所用来源、关系和复核记录的索引。
+    """
     review_rows = review_rows or {}
     frozen_rows = frozen_rows or {}
     source_digests = source_digests or {}
@@ -148,9 +142,8 @@ def build_dependency_manifest(
     records = {}
     for route in routes:
         if not isinstance(route, dict):
-            # Batch isolation deliberately keeps malformed rows visible to
-            # the composer, but dependency accounting must remain fail-closed
-            # for the valid routes that can still be projected.
+            # Keep malformed rows visible to composition while refusing incomplete dependency accounting.
+            # 保留格式异常的行供组合阶段核查，并拒绝不完整的依赖统计。
             continue
         route_id = route.get("routeId")
         if not isinstance(route_id, str) or not route_id:
@@ -204,10 +197,8 @@ def _changed_sources(previous: dict[str, Any], current: dict[str, Any]) -> list[
 
 
 def incremental_plan(previous: dict[str, Any] | None, current: dict[str, Any]) -> dict[str, Any]:
-    """Consume reverse dependencies and report actual affected route sets.
-
-    This is a plan, not an execution claim.  Callers must record actual stage
-    counters separately after doing the work.
+    """Plan affected routes from reverse dependencies. Callers record actual work separately.
+    按反向依赖列出预计受影响的路线，调用方另行记录实际执行情况。
     """
     previous = previous or {}
     old_routes = previous.get("routes", {}) if isinstance(previous, dict) else {}
@@ -267,7 +258,9 @@ def _endpoint_identity(endpoint: dict[str, Any]) -> dict[str, Any]:
 
 
 def prepare_corridor_batch(batch: dict[str, Any], acquisitions: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """Resolve a corridor input once into shared edges and independent bindings."""
+    """Resolve shared corridor edges once and preserve separate route bindings.
+    每段共用通道只解析一次，保留各条路线与通道的绑定。
+    """
     if batch.get("schema") != CORRIDOR_SCHEMA:
         raise ValueError(f"unsupported corridor schema: {batch.get('schema')!r}")
     batch_id = batch.get("batchId")
@@ -290,8 +283,8 @@ def prepare_corridor_batch(batch: dict[str, Any], acquisitions: dict[str, dict[s
             previous_id = by_identity.get(identity)
             if previous_id is not None:
                 if previous_id != connection_id:
-                    # Different names for the same physical connection still
-                    # share one generated edge; the first stable id owns it.
+                    # When aliases identify the same connection, the first stable identifier owns the shared edge.
+                    # 同一连接有多个名称时，采用首个稳定编号登记共用边。
                     continue
                 if shared[connection_id] != connection:
                     raise ValueError(f"conflicting shared connection: {connection_id}")

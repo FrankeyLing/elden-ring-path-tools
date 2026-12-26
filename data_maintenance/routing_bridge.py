@@ -1,42 +1,5 @@
-"""Bridge between registered acquisition identity and the routing service.
-
-The player flow the product promises is
-
-    search an object -> choose ONE concrete acquisition instance -> plan to it
-
-and it needs three facts that must all come from the SAME activated version:
-
-1. a **stable ``endpointId``** on the endpoint record the page renders;
-2. the **acquisition relation** that owns that endpoint, reachable from the
-   routing context (``routing/service.py`` resolves ``kind:"acquisition"`` against
-   ``context.acquisition_relations``);
-3. a **graph node** for that exact endpoint, reachable in the graph the same
-   request is served with.
-
-Measured state before this module existed (2026-10-10, snapshot
-``3432d9ba83fad1b5db3299bc6b8633e4ddb9f2adec854c33004f502b284c754f``):
-
-* ``data/v1/entities/acquisition-registry.json`` contains **zero** ``endpointId``
-  fields, so the page had no stable id to send;
-* ``server.py::_routing_context_loader`` returned no ``acquisitionRelations``, so
-  the only relation list ``routing/service.py`` could see was the graph document's
-  ``relations`` (13,812 *graph* relations, shape ``{id, from, to, type}``);
-* **none** of the relation ids used by declared routes appears in that list, so a
-  real ``POST /api/routes/plan`` answered
-  ``404 object_not_found field='target.relationId'`` for every acquisition target.
-
-This module fixes that without inventing anything:
-
-* the endpoint id is derived by the project's **registered identity rules**
-  (:mod:`data_maintenance.identity`), never from the array index, a display name,
-  proximity or a mutable coordinate - so reordering the endpoint array cannot
-  change it;
-* the graph node is taken **only** from a *published* composable V5 route, which
-  is the artefact that carries an evidence-backed navigable node per endpoint. An
-  endpoint with no published route keeps **no** node id and is reported as
-  unplannable rather than being pointed at a nearest or same-named node.
-
-Nothing here writes data; every function is pure with respect to its inputs.
+"""Project historical acquisition relations onto the verified routes of one snapshot. Attach a node only when both the relation and the physical endpoint match unambiguously.
+将历史获取关系对应到同一快照中已核实的路线。只有关系和场景端点都能唯一确定时，才绑定路线节点。
 """
 from __future__ import annotations
 
@@ -61,7 +24,6 @@ __all__ = [
     "read_model_relation_ids",
 ]
 
-#: Read-model table holding the per-endpoint records the page is served.
 _ENDPOINT_TABLE = "relation_endpoints"
 _RELATION_TABLE = "relations"
 
@@ -77,15 +39,9 @@ def _text(value: Any) -> str | None:
     return None
 
 
-# --------------------------------------------------------------------------- #
-# 1. the published-route index: (relationId, endpointPhysicalKey) -> exact graph node
-# --------------------------------------------------------------------------- #
 def endpoint_physical_identity(endpoint: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the V5 physical identity for one endpoint record.
-
-    This deliberately mirrors the V5 projection contract: stable map and native
-    occurrence fields plus coordinates rounded to the projection precision.
-    Endpoint-array indexes are never part of the identity.
+    """Reproduce the physical lookup key from the map, placement fields and coordinates rounded to six decimals.
+    根据地图、场景布置字段和保留六位小数的坐标复原物件查找键。
     """
     map_id = str(endpoint.get("map") or "")
     for suffix in (".msb.dcx", "_msb_dcx"):
@@ -126,12 +82,8 @@ def endpoint_physical_key(endpoint: Mapping[str, Any]) -> str:
 
 
 def formal_endpoint_index(v5_payload: Mapping[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
-    """Index the PUBLISHED composable V5 routes by the endpoint they bind.
-
-    ``candidateRoutes`` is deliberately not read: a candidate has no published
-    navigable node, and treating it as one is exactly the defect this replaces.
-    A malformed published row is skipped rather than guessed, so one bad record
-    cannot silently relocate an unrelated endpoint.
+    """Index published routes by relation and physical endpoint. Pending candidates cannot supply a node.
+    按关系和物件端点为已发布路线建立索引，待审候选不参与节点绑定。
     """
     index: dict[tuple[str, str], dict[str, Any]] = {}
     routes = v5_payload.get("routes")
@@ -154,9 +106,8 @@ def formal_endpoint_index(v5_payload: Mapping[str, Any]) -> dict[tuple[str, str]
                 or node_id is None or not entity_ids):
             continue
         key = (relation_id, physical_key)
-        # Two published routes claiming the same physical endpoint would make the
-        # node ambiguous. Keep the first and mark the collision so a caller can see
-        # it instead of silently picking one.
+        # Flag duplicate claims so the retained entry cannot be used as a unique match.
+        # 若多条路线指向同一端点，就标记冲突，避免把保留的首条记录视为唯一匹配。
         if key in index:
             index[key] = {**index[key], "ambiguous": True}
             continue
@@ -173,18 +124,11 @@ def formal_endpoint_index(v5_payload: Mapping[str, Any]) -> dict[tuple[str, str]
     return index
 
 
-# --------------------------------------------------------------------------- #
-# 2. the stable endpoint id, from the registered identity rules
-# --------------------------------------------------------------------------- #
 def endpoint_identity_for(
     relation_id: str, endpoint: Mapping[str, Any]
 ) -> tuple[str | None, str | None]:
-    """Return ``(endpointId, identityBasis)`` for one endpoint record.
-
-    Delegates to :func:`data_maintenance.identity.legacy_endpoint_identity`, the
-    project's registered rules. ``source_revision`` is accepted by that function
-    but is deliberately not an identity input (identity must survive a revision
-    bump), so the value passed here cannot leak into the id.
+    """Use the shared identity rules to obtain a stable identifier and its basis.
+    复用统一的端点编号规则，取得稳定编号和对应依据。
     """
     if not isinstance(endpoint, Mapping):
         return None, None
@@ -212,16 +156,8 @@ def annotate_relation_endpoints(
     endpoints: Sequence[Any],
     formal_index: Mapping[tuple[str, str], Mapping[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Return copies of ``endpoints`` carrying their stable id and route binding.
-
-    Added fields (originals are preserved verbatim):
-
-    * ``endpointId`` - the registered stable identity of this exact endpoint;
-    * ``endpointIdentityBasis`` - ``"native"`` or ``"assigned"``, so a derived id
-      is never presented as an exact native match;
-    * ``formalRouteId`` / ``plannableRouteNodeId`` - present **only** when a
-      published V5 route binds this exact ``(relationId, endpointPhysicalKey)``. Their
-      absence is the honest signal that the endpoint is not plannable today.
+    """Annotate copies of the endpoints and attach routes only to unique matches.
+    为端点副本补充身份信息，仅给唯一匹配的端点绑定路线。
     """
     formal_index = formal_index or {}
     result: list[dict[str, Any]] = []
@@ -251,23 +187,12 @@ def annotate_relation_endpoints(
     return result
 
 
-# --------------------------------------------------------------------------- #
-# 3. the relation shape routing/service.py resolves acquisition targets against
-# --------------------------------------------------------------------------- #
 def routing_acquisition_relations(
     relation_rows: Iterable[tuple[str, Any, Any, Sequence[Any]]],
     formal_index: Mapping[tuple[str, str], Mapping[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Build the ``acquisitionRelations`` list for a ``RuntimeContext``.
-
-    ``relation_rows`` yields ``(relationId, entityIds, method, endpoint_records)``.
-    Only endpoints that a published V5 route binds receive a ``nodeId`` and
-    ``plannableRouteNodeId``; both name that exact formal endpoint node. The rest
-    keep both fields ``None`` so ``routing/service.py`` answers
-    ``endpoint ... carries no resolvable nodeId`` instead of planning to a
-    same-named or neighbouring node. The explicit plannable field is also used
-    by the player-facing acquisition selector, so it must survive this
-    projection rather than being dropped while ``nodeId`` remains populated.
+    """Build the snapshot's acquisition relations while retaining endpoints that lack a verified route.
+    生成快照中的获取关系，同时保留暂缺可靠路线的端点。
     """
     formal_index = formal_index or {}
     relations: list[dict[str, Any]] = []
@@ -350,11 +275,10 @@ def routing_acquisition_relations(
     return relations
 
 
-# --------------------------------------------------------------------------- #
-# 4. sourcing the rows from the read model the server already serves
-# --------------------------------------------------------------------------- #
 def read_model_relation_ids(database: Path | str) -> list[str]:
-    """Every relation id the read model holds, sorted (read-only connection)."""
+    """Return the identifier of each stored relation in sorted order.
+    按排序结果返回库中全部关系的编号。
+    """
     connection = sqlite3.connect(_readonly_sqlite_uri(database), uri=True)
     try:
         rows = connection.execute(
@@ -368,12 +292,8 @@ def read_model_relation_ids(database: Path | str) -> list[str]:
 def load_relation_rows_from_read_model(
     database: Path | str, relation_ids: Sequence[str]
 ) -> list[tuple[str, Any, Any, list[dict[str, Any]]]]:
-    """Load ``(relationId, entityId, method, endpoints)`` for the given relations.
-
-    Reads the same rows the catalog endpoint serves, so the id the page sends back
-    is derived from exactly the record the page was shown. Relation and endpoint
-    order is fixed by ``endpoint_index``/the requested id order, never by SQL row
-    order, so the result is deterministic.
+    """Read the requested relations and their endpoints in bounded batches.
+    分批读取指定关系及其端点，限制每批查询规模。
     """
     wanted = [str(value) for value in relation_ids if value]
     if not wanted:
@@ -421,10 +341,8 @@ def load_relation_rows_from_read_model(
                             "read-model endpoint JSON and physical_instance_id disagree "
                             f"for {row['relation_id']}[{index}]"
                         )
-                    # Match player_entity_read_model._relation_from_row: this
-                    # normalized column is the identity the catalog exposes to
-                    # the page, although it is intentionally not duplicated in
-                    # endpoint_json.
+                    # The normalized column may be the only stored copy of the physical instance identifier.
+                    # 物件实例编号可能只保存在独立列中，因此读取端点时要补齐该字段。
                     record.setdefault("physicalInstanceId", physical_instance_id)
                 record.setdefault("endpointIndex", index)
                 endpoints.setdefault(str(row["relation_id"]), {})[int(index)] = record
@@ -465,7 +383,9 @@ def build_routing_relations_from_read_model(
     *,
     only_relations_with_formal_routes: bool = True,
 ) -> list[dict[str, Any]]:
-    """Convenience composition: read model + published V5 index -> routing list."""
+    """Join the read model with the index of published routes.
+    将读取模型中的关系与已发布路线索引匹配。
+    """
     formal_index = formal_endpoint_index(v5_payload)
     if only_relations_with_formal_routes:
         relation_ids = sorted({relation_id for relation_id, _ in formal_index})
@@ -481,7 +401,9 @@ def build_routing_context_artifact(
     *,
     v5_sha256: str,
 ) -> dict[str, Any]:
-    """Build the immutable routing projection that is published with one snapshot."""
+    """Build the immutable acquisition projection for a single snapshot.
+    生成单个快照对应的只读获取关系。
+    """
     if not isinstance(v5_sha256, str) or len(v5_sha256) != 64:
         raise ValueError("v5_sha256 must be a lowercase SHA-256 hex digest")
     connection = sqlite3.connect(_readonly_sqlite_uri(database), uri=True)

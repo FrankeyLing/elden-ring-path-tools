@@ -1,29 +1,6 @@
 #!/usr/bin/env python3
-"""Change-batch contract for the unified data-maintenance entry (domain F1).
-
-This module is the **frozen** interface other domains call: it defines the
-``data-change-batch@1`` shape, the six operation actions (《开发文档》8.1), the
-supported record types (《契约》§6.1), the batch state machine (《契约》§6.1 /
-《契约 2 号》§8), and the tool-computed canonical digests (《契约 2 号》§8).
-
-Hard rules implemented here
----------------------------
-* **operations order is batch semantics.**  ``canonical_batch_digest`` and
-  ``operation_fingerprint`` never sort the operation list; sorting it for a
-  digest would change the batch (《开发文档》8.2).
-* **Self-reported digests are never trusted.**  ``batchDigest`` / ``selfDigest``
-  may appear in submitted JSON (so they do not trip the unknown-field check),
-  but they are stripped before hashing and dropped from the normalised batch.
-* **Whole-batch accept or reject.**  Validation either returns a fully
-  validated normalised batch or raises; it never keeps a partially valid subset.
-* **Pure checker.**  No file is written, no data is activated, no ``routing.*``
-  and no ``server.py`` is imported (《契约》§1 import direction).  The only
-  non-stdlib import is ``scripts/snapshot_reader.py`` for ``canonical``.
-
-Normalisation performed by :func:`validate_batch` / :func:`normalize_batch` is
-*ordering only*: unknown fields are rejected, self-reported digest fields are
-dropped, and the surviving keys are re-emitted in a fixed canonical order.
-No value is invented, no default is injected, and no list is reordered.
+"""Validate maintenance batches, compute their digests and enforce the permitted state transitions.
+校验维护批次、计算内容摘要，并检查每次状态变更是否符合约定。
 """
 from __future__ import annotations
 
@@ -34,16 +11,9 @@ from typing import Any, NoReturn
 from scripts.snapshot_reader import content_digest as canonical
 
 
-# ---------------------------------------------------------------------------
-# Versioned schemas
-# ---------------------------------------------------------------------------
-
 BATCH_SCHEMA = "data-change-batch@1"
 BATCH_STATE_SCHEMA = "data-change-batch-state@1"
 
-# ---------------------------------------------------------------------------
-# The six operations (《开发文档》8.1)
-# ---------------------------------------------------------------------------
 
 ACTION_ADD = "add"
 ACTION_REPLACE = "replace"
@@ -61,24 +31,19 @@ ACTIONS: frozenset[str] = frozenset({
     ACTION_RESTORE,
 })
 
-#: Actions that create a new record / revive a revoked one: they have no
-#: "before" content to match, so ``expectedBeforeDigest`` is optional for them.
+# Additions and restorations may omit the previous content digest.
+# 新增和恢复操作可以省略原内容摘要。
 ACTIONS_WITHOUT_EXPECTED_BEFORE_DIGEST: frozenset[str] = frozenset({
     ACTION_ADD,
     ACTION_RESTORE,
 })
 
-#: Every other action must prove which content it edits
-#: (《开发文档》8.1 "必须匹配修改前内容摘要"); a missing digest is rejected with
-#: ``missing_expected_digest``.
+# All other actions require a digest to detect concurrent edits.
+# 其余操作必须提供原内容摘要，以便发现并发修改。
 ACTIONS_REQUIRING_EXPECTED_BEFORE_DIGEST: frozenset[str] = (
     ACTIONS - ACTIONS_WITHOUT_EXPECTED_BEFORE_DIGEST
 )
 
-# ---------------------------------------------------------------------------
-# Record types supported by phase 1 (《契约》§6.1).  Anything else is rejected
-# with 400 ``unsupported_record_type`` - never silently accepted.
-# ---------------------------------------------------------------------------
 
 SUPPORTED_RECORD_TYPES: frozenset[str] = frozenset({
     "acquisition_relation",
@@ -89,9 +54,6 @@ SUPPORTED_RECORD_TYPES: frozenset[str] = frozenset({
     "entity_alias",
 })
 
-# ---------------------------------------------------------------------------
-# Batch state machine (《契约》§6.1 / 《契约 2 号》§8)
-# ---------------------------------------------------------------------------
 
 BATCH_STATES: tuple[str, ...] = (
     "received",
@@ -105,11 +67,8 @@ BATCH_STATES: tuple[str, ...] = (
 
 FAILED_STATE_PREFIX = "failed:"
 
-#: ``event`` names the destination state, so the legal edges are directly
-#: auditable against :data:`BATCH_STATES`.  ``"failed"`` / ``"fail"`` record the
-#: stage the batch failed in (``failed:<stage>``); ``"retry"`` returns a failed
-#: attempt to its stage (a retry is a *new attempt record* for the same batch,
-#: the failed record is kept - 《开发文档》8.4/8.2).
+# Each ordinary event names its destination. Failures and retries have their own rules.
+# 常规事件按目标状态命名。失败和重试另有转换规则。
 TRANSITIONS: dict[str, dict[str, str]] = {
     "received": {"validated": "validated"},
     "validated": {"planned": "planned"},
@@ -122,10 +81,6 @@ TRANSITIONS: dict[str, dict[str, str]] = {
 FAILURE_EVENTS: frozenset[str] = frozenset({"fail", "failed"})
 RETRY_EVENT = "retry"
 
-# ---------------------------------------------------------------------------
-# Error codes.  Format/type failures are 400, unknown batches 404 and stale
-# expectations 409, mirroring routing.contract error conventions.
-# ---------------------------------------------------------------------------
 
 ERROR_INVALID_SCHEMA = "invalid_schema"
 ERROR_INVALID_FIELD = "invalid_field"
@@ -167,10 +122,8 @@ ERROR_STATUS_CODES: dict[str, int] = {
     ERROR_ACTIVE_SNAPSHOT_CONFLICT: 409,
 }
 
-# ---------------------------------------------------------------------------
-# Field inventory.  These tuples are the single source of the batch shape; the
-# sibling ``data/maintenance/batch-schema.json`` must stay in step with them.
-# ---------------------------------------------------------------------------
+# Use the same field inventory for validation and canonicalization.
+# 校验与规范化共用同一份字段清单。
 
 REQUIRED_BATCH_FIELDS: tuple[str, ...] = (
     "batchId",
@@ -181,9 +134,8 @@ REQUIRED_BATCH_FIELDS: tuple[str, ...] = (
     "operations",
 )
 
-#: Fields a submitter may add that the tool deliberately ignores.  Accepting
-#: them keeps a hand-written batch from failing as an "unknown field"; dropping
-#: them keeps a self-reported digest out of both the record and the hash.
+# Ignore caller-supplied digests because the tool computes them from the content.
+# 工具按实际内容计算摘要，因此忽略提交方自行填入的摘要。
 SELF_REPORTED_DIGEST_FIELDS: tuple[str, ...] = ("batchDigest", "selfDigest")
 
 _BATCH_FIELD_ORDER: tuple[str, ...] = ("schema",) + REQUIRED_BATCH_FIELDS
@@ -216,12 +168,8 @@ _BATCH_STATE_RESERVED_KEYS: frozenset[str] = frozenset({
 
 
 class BatchError(Exception):
-    """One rejected change batch.
-
-    Isomorphic to ``routing.contract.RouteRequestError``: ``status_code`` is the
-    HTTP status the CLI/service must report, ``error_code`` is one of
-    :data:`ERROR_CODES` and ``field`` names the offending field (dot path with
-    list indexes, e.g. ``operations[0].action``) when one exists.
+    """Report the reason and field associated with a rejected batch.
+    批次被拒绝时，给出原因和对应字段。
     """
 
     def __init__(
@@ -240,7 +188,9 @@ class BatchError(Exception):
         )
 
     def as_dict(self) -> dict[str, Any]:
-        """Serialisable form for ``validate``/``plan`` failure reports."""
+        """Serialize validation and planning errors for the report.
+        将校验和计划阶段的错误写成可供报告读取的记录。
+        """
         return {
             "statusCode": self.status_code,
             "errorCode": self.error_code,
@@ -248,10 +198,6 @@ class BatchError(Exception):
             "message": self.message,
         }
 
-
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
 
 def _reject(error_code: str, field: str | None, message: str) -> NoReturn:
     raise BatchError(ERROR_STATUS_CODES.get(error_code, 400), error_code, field, message)
@@ -273,25 +219,22 @@ def _require_string_list(value: Any, field: str) -> list[str]:
 
 
 def _strip_self_reported_digest(mapping: dict[str, Any]) -> dict[str, Any]:
-    """Drop submitter-asserted digests (never trusted, never hashed)."""
+    """Remove declared digests before computing the actual digest.
+    计算实际摘要前移除自行声明的摘要。
+    """
     return {key: value for key, value in mapping.items() if key not in SELF_REPORTED_DIGEST_FIELDS}
 
 
 def _normalize_operation(operation: dict[str, Any]) -> dict[str, Any]:
-    """Re-emit an operation with a fixed key order, without touching values."""
+    """Emit operation fields in a fixed order without changing values.
+    按固定顺序输出操作字段，保留原值。
+    """
     return {name: operation[name] for name in _OPERATION_FIELD_ORDER if name in operation}
 
 
-# ---------------------------------------------------------------------------
-# Digests - operations order is semantics, so it is never sorted
-# ---------------------------------------------------------------------------
-
 def operation_fingerprint(operation: dict) -> str:
-    """Canonical sha256 of a single operation.
-
-    ``canonical`` already sorts object keys, so the digest is independent of the
-    order the submitter wrote the operation's *fields* in; the order of the
-    operations themselves is untouched by construction.
+    """Compute the operation digest independently of field insertion order.
+    按规范化内容计算操作摘要，字段插入顺序不影响结果。
     """
     if not isinstance(operation, dict):
         _reject(ERROR_INVALID_VALUE, "operations[]", "operation must be a JSON object")
@@ -299,18 +242,8 @@ def operation_fingerprint(operation: dict) -> str:
 
 
 def canonical_batch_digest(batch: dict) -> str:
-    """Tool-computed canonical digest of a whole batch.
-
-    Construction (《契约》§6.1, 《开发文档》8.2):
-      1. drop every self-reported digest field from the batch object;
-      2. replace ``operations`` with the list of per-operation canonical
-         fingerprints, **in the submitted order** (no sorting, ever);
-      3. canonical-hash the resulting object (``sort_keys=True``,
-         ``separators=(",", ":")``) -> full 64-hex sha256.
-
-    Computing this digest must never reorder ``operations``: two batches that
-    differ only in operation order are different batches and must hash
-    differently.
+    """Hash the batch in declared operation order because changing that order can change the result.
+    操作换序可能改变结果，因此计算批次摘要时必须保留操作顺序。
     """
     if not isinstance(batch, dict):
         _reject(ERROR_INVALID_SCHEMA, "batch", "batch must be a JSON object")
@@ -321,16 +254,9 @@ def canonical_batch_digest(batch: dict) -> str:
     return canonical(payload)
 
 
-# ---------------------------------------------------------------------------
-# Validation / normalisation
-# ---------------------------------------------------------------------------
-
 def normalize_batch(batch: dict) -> dict:
-    """Re-emit a batch in canonical key order.
-
-    Non-validating: unknown keys and self-reported digest fields are dropped,
-    values are copied verbatim, and ``operations`` keeps its submitted order.
-    :func:`validate_batch` calls this only after every rule has passed.
+    """Project known fields in canonical order. Validate separately before accepting a batch.
+    按固定顺序输出已知字段。接收批次前必须单独执行校验。
     """
     if not isinstance(batch, dict):
         _reject(ERROR_INVALID_SCHEMA, "batch", "batch must be a JSON object")
@@ -400,12 +326,8 @@ def _validate_operation(operation: Any, index: int, seen_operation_ids: set[str]
 
 
 def validate_batch(batch: object) -> dict:
-    """Strictly validate a decoded batch; return the normalised batch.
-
-    Never generates or mutates data: values are copied verbatim, defaults are
-    not invented, and ``operations`` keeps its submitted order.  The whole batch
-    is accepted or rejected - there is no partial application.  Every violation
-    raises :class:`BatchError`.
+    """Validate a decoded batch and return a normalized copy.
+    校验已解码的批次并返回规范化副本。
     """
     if not isinstance(batch, dict):
         _reject(ERROR_INVALID_SCHEMA, "batch", "batch must be a JSON object")
@@ -446,12 +368,10 @@ def validate_batch(batch: object) -> dict:
     return normalize_batch(batch)
 
 
-# ---------------------------------------------------------------------------
-# State machine
-# ---------------------------------------------------------------------------
-
 def is_failed_state(state: str) -> bool:
-    """True for ``failed:<stage>`` with a non-empty stage."""
+    """Check for the failure prefix followed by a nonempty stage.
+    检查失败标记后是否带有非空的阶段名称。
+    """
     return (
         isinstance(state, str)
         and state.startswith(FAILED_STATE_PREFIX)
@@ -460,43 +380,33 @@ def is_failed_state(state: str) -> bool:
 
 
 def is_active_state(state: str) -> bool:
-    """True only for the activated state ``active`` (``activating`` is not live)."""
+    """Recognize only completed activation as active.
+    只有启用完成后才视为生效。
+    """
     return state == "active"
 
 
 def stage_of(state: str) -> str:
-    """Plain stage name of a state: ``failed:preparing`` -> ``preparing``."""
+    """Recover the stage name from a normal or failed state.
+    从正常状态或失败状态中取出阶段名称。
+    """
     if is_failed_state(state):
         return state[len(FAILED_STATE_PREFIX):]
     return state
 
 
 def is_known_state(state: str) -> bool:
-    """True when ``state`` is a batch state or a well-formed ``failed:<stage>``."""
+    """Require a registered stage even for failures.
+    即使执行失败，阶段名称也必须已登记。
+    """
     if is_failed_state(state):
         return stage_of(state) in BATCH_STATES
     return state in BATCH_STATES
 
 
 def next_state(current: str, event: str) -> str:
-    """Return the state reached from ``current`` by ``event``.
-
-    ``event`` is the **destination state name** (``validated``, ``planned``,
-    ``preparing``, ``prepared``, ``activating``, ``active``) so the table can be
-    audited against :data:`BATCH_STATES` one-to-one.  Additional events:
-
-    * ``"fail"`` / ``"failed"`` -> ``failed:<stage of current>`` (《开发文档》8.3);
-    * ``"failed:<stage>"`` -> records that exact failure of the current stage;
-    * ``"retry"`` -> back to the stage of a failed attempt (the caller must keep
-      the failed attempt record: recovery uses a new attempt of the same batch,
-      and a successful batch is never re-executed - 《开发文档》8.2/8.4);
-    * an event equal to ``current`` -> ``current``, i.e. an idempotent re-run of
-      an already reached stage (a retried, already activated batch reports the
-      activated fact instead of failing).
-
-    ``active`` is terminal apart from that self transition.  Every illegal move
-    raises ``BatchError(stage_conflict)``; an unrecognised *current* state raises
-    ``invalid_value`` because there is no transition table to consult.
+    """Advance to a legal destination or retry the failed stage. Repeating the current state is idempotent.
+    按允许的顺序进入下一状态，或重试失败的阶段。重复提交当前状态不会改变结果。
     """
     if not isinstance(current, str) or current == "":
         _reject(ERROR_INVALID_VALUE, "state", "current state must be a non-empty string")
@@ -538,13 +448,8 @@ def next_state(current: str, event: str) -> str:
 
 
 def batch_state_record(*, batch_id: str, stage: str, detail: Any = None, **extra: Any) -> dict:
-    """Build one batch state record (《契约》§6.1, 《开发文档》8.3).
-
-    ``stage`` is a batch state (``received``…``active``) or a failure state
-    (``failed:<stage>``).  ``detail`` and ``extra`` carry the per-stage facts
-    (plan digest, prepared receipt, attempt number, ...).  The returned record
-    is JSON-serialisable and uses a fixed key order; reserved keys cannot be
-    overridden through ``extra``.
+    """Capture the batch stage and the evidence available at that point.
+    记录批次所处阶段和当时已有的依据。
     """
     if not isinstance(batch_id, str) or batch_id == "":
         _reject(ERROR_INVALID_VALUE, "batchId", "batchId must be a non-empty string")

@@ -1,31 +1,6 @@
 #!/usr/bin/env python3
-"""Record-level dependencies, impact scoping, build ordering and cache keys.
-
-Domain E of the "backend formal routing and data add/remove maintenance"
-programme.  The defect this module exists to remove is the recorded one:
-
-  《开发文档》3.3-1 —— "候选目录、共享道路、中央来源清单和审核文件**以整份内容摘要
-  进入公共依赖**；公共依赖变化会使**全部**路线进入受影响集合。"
-
-So dependencies are held **per business object** (:func:`build_record_dependencies`)
-and the impact set is computed through the **reverse dependency graph restricted by
-the declarative matrix in** `data/maintenance/impact-rules.json`
-(:func:`impacted_objects`).  File-level content digests are kept in a separate
-bucket (`fileDigests`) and are never mixed into business-object digests — 9.1:
-"记录文件变化与业务对象变化分开统计".
-
-Two graphs that must never be confused (9.1):
-
-* the **build dependency graph** — a DAG over maintenance/generation units, used for
-  execution order (:func:`build_order`).  A true cycle here is an error
-  (``build_dependency_cycle``).
-* the **game road graph** — a directed graph that *legitimately contains cycles*.
-  It is not consulted by :func:`build_order`, so ``A -> B -> A`` road edges can never
-  be misreported as a build cycle.
-
-Import direction (IMPLEMENTATION-CONTRACT §1 / §6.4): standard library plus
-``scripts/acquisition_execution.py`` only.  No ``routing.*``, no ``server.py``,
-no ``research-*``.
+"""Trace dependencies between records, order the build and compare its output. Only the build graph must be acyclic.
+按记录追踪依赖、安排构建顺序并核对结果。构建任务之间不能循环依赖，游戏道路允许形成环路。
 """
 from __future__ import annotations
 
@@ -37,9 +12,6 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from scripts import acquisition_execution as ax
 
-# ---------------------------------------------------------------------------
-# Schemas and frozen constants
-# ---------------------------------------------------------------------------
 
 RECORD_DEPENDENCIES_SCHEMA = "record-dependencies@1"
 DEPENDENCY_IMPACT_SCHEMA = "dependency-impact@1"
@@ -47,23 +19,19 @@ DIGEST_COMPARISON_SCHEMA = "dependency-digest-comparison@1"
 INCREMENTAL_COMPARISON_SCHEMA = "incremental-vs-full-comparison@1"
 
 
-#: Error code raised when the *build* dependency graph contains a real cycle.
 BUILD_DEPENDENCY_CYCLE = "build_dependency_cycle"
 
-#: `reasons[o].via` is a diagnosis aid, not a proof obligation: paths are capped so
-#: a pathological chain cannot make the impact report unbounded.
+# Cap diagnostic paths without limiting the dependency traversal.
+# 只限制报告中显示的路径长度，依赖检查会继续遍历。
 MAX_VIA = 16
-#: Bound on the number of structural differences reported by the T27 comparator.
 MAX_DIFFERENCES = 500
-#: Bound on nodes visited by the comparator (defensive; inputs are trusted but large).
 MAX_COMPARISON_NODES = 200_000
-#: Bounded recursion depth for the metadata normalisers (fail closed, never exhaust the stack).
+# Reject deeply nested metadata before exhausting the call stack.
+# 元数据嵌套过深时提前拒绝，避免耗尽调用栈。
 MAX_NORMALISE_DEPTH = 64
 
-#: Fields whose list order carries no business meaning: sorted and de-duplicated by the
-#: default comparison normaliser (9.4: "对象和集合先规范化，不依赖字段顺序").
-#: Deliberately *not* included: `nodes`, `edges`, `steps`, `path`, … — for a route the step
-#: order is business meaning, so reordering them must stay a real difference.
+# Sort only declared sets because route steps must retain their order.
+# 只对声明为集合的字段排序，避免改动路线步骤的先后顺序。
 SET_LIKE_FIELD_KEYS: tuple[str, ...] = (
     "aliases", "requires", "conditionRefs", "conditions", "bindingIds", "provenanceRefs",
     "activatedGraceIds", "knownEntityIds", "graceIds", "sourceIds", "sourceFiles",
@@ -75,9 +43,8 @@ SET_LIKE_FIELD_KEYS: tuple[str, ...] = (
 GLOBAL_SCOPE = "global"
 RECORD_SCOPE = "record"
 
-#: Conservative fallback used when a change matches no declarative rule.  It never
-#: shrinks the reverse closure, because an unrecognised change cannot be proven safe
-#: to shrink (9.2 last row: 不得为提高缓存命中率跳过检查).
+# Unknown changes must include every transitive dependent.
+# 遇到未知变更时，必须检查所有直接和间接依赖该记录的对象。
 FALLBACK_RULE_ID = "impact.unknown_change_conservative"
 _FALLBACK_RULE: dict[str, Any] = {
     "ruleId": FALLBACK_RULE_ID,
@@ -99,7 +66,9 @@ _FALLBACK_RULE: dict[str, Any] = {
 
 
 class BuildDependencyCycleError(RuntimeError):
-    """Raised by :func:`build_order` for a real cycle in the *build* dependency graph."""
+    """Build tasks depend on one another in a cycle.
+    构建任务之间出现了循环依赖。
+    """
 
     code = BUILD_DEPENDENCY_CYCLE
 
@@ -114,23 +83,22 @@ class BuildDependencyCycleError(RuntimeError):
 
 
 class DependencyInputError(ValueError):
-    """Raised for structurally unusable dependency input (never silently repaired)."""
+    """The supplied dependency records have an invalid structure.
+    传入的依赖记录结构无效。
+    """
 
-
-# ---------------------------------------------------------------------------
-# Small deterministic helpers
-# ---------------------------------------------------------------------------
 
 def _text(value: Any) -> str:
     return value if isinstance(value, str) else ("" if value is None else str(value))
 
 
 def _token(value: Any) -> str:
-    """Normalise a field-class token so `displayName` == `display_name` == `displayname`."""
+    """Match field categories across naming conventions.
+    统一字段类别的写法，便于匹配同名字段。
+    """
     return "".join(ch for ch in _text(value).lower() if ch.isalnum())
 
 
-#: Token form of :data:`SET_LIKE_FIELD_KEYS` (defined here because it needs :func:`_token`).
 SET_LIKE_FIELD_TOKENS: frozenset[str] = frozenset(_token(key) for key in SET_LIKE_FIELD_KEYS)
 
 
@@ -139,12 +107,8 @@ def _sorted_unique(values: Iterable[Any]) -> list[str]:
 
 
 def _normalise_json(value: Any, _depth: int = 0) -> Any:
-    """Deep, order-independent normalisation (keys sorted; sets -> sorted lists).
-
-    Never leaves a Python `set` behind, so the result is always JSON-serialisable and
-    therefore hashable by :func:`acquisition_execution.canonical`.  Recursion is
-    explicitly bounded (:data:`MAX_NORMALISE_DEPTH`) and fails closed with
-    :class:`DependencyInputError` rather than exhausting the interpreter stack.
+    """Canonicalize nested mappings and sets while preserving sequence order.
+    统一嵌套映射和集合的表示，并保留序列的原始顺序。
     """
     if _depth > MAX_NORMALISE_DEPTH:
         raise DependencyInputError(f"value nesting exceeds MAX_NORMALISE_DEPTH={MAX_NORMALISE_DEPTH}")
@@ -161,7 +125,9 @@ def _normalise_json(value: Any, _depth: int = 0) -> Any:
 
 
 def _stable_sort_key(value: Any) -> str:
-    """Total, type-safe ordering key for mixed collections (avoids TypeError on mixed types)."""
+    """Order mixed types without comparing their values directly.
+    为不同类型的值生成统一排序键，避免直接比较异类值。
+    """
     try:
         return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
     except (TypeError, ValueError):  # pragma: no cover - default=str keeps this reachable only for exotic types
@@ -169,12 +135,16 @@ def _stable_sort_key(value: Any) -> str:
 
 
 def _lookup(mapping: Mapping[Any, Any]) -> dict[str, Any]:
-    """String-keyed view of a mapping, so non-string keys are still addressable."""
+    """Make non-string keys addressable by their string representation.
+    用字符串形式查找非字符串键。
+    """
     return {_text(key): mapping[key] for key in mapping}
 
 
 def _normalise_target(value: Any, _depth: int = 0) -> Any:
-    """`resolved_target` keeps mapping/sequence shape but treats binding sets as sets."""
+    """Canonicalize target bindings as sets without reordering the target sequence.
+    按集合整理目标绑定，同时保留目标顺序。
+    """
     if _depth > MAX_NORMALISE_DEPTH:
         raise DependencyInputError(f"resolved_target nesting exceeds MAX_NORMALISE_DEPTH={MAX_NORMALISE_DEPTH}")
     if isinstance(value, Mapping):
@@ -204,7 +174,9 @@ def _normalise_mapping(value: Any) -> dict[str, Any]:
 
 
 def _normalise_id_collection(value: Any) -> list[str] | None:
-    """`None` means "unknown collection" and must stay distinct from `[]` (= confirmed empty)."""
+    """Keep unknown ownership distinct from a confirmed empty collection.
+    区分持有情况未知与已确认没有持有记录。
+    """
     if value is None:
         return None
     if isinstance(value, (str, bytes)):
@@ -217,15 +189,8 @@ def _normalise_id_collection(value: Any) -> list[str] | None:
 
 
 def _records_of(dependencies: Any) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
-    """Accept either a `record-dependencies@1` report or a plain `{objectId: record}` map.
-
-    Record types come from the report's additive ``recordTypes`` side table, or from an
-    optional ``recordType`` key on an individual record.  The frozen
-    :func:`dependency_record` shape deliberately has **no** ``recordType``; a caller that
-    builds records by hand and wants rule gating must therefore either pass the
-    ``record-dependencies@1`` report produced by :func:`build_record_dependencies` or add
-    ``recordType`` itself.  When the type is unknown, rule gating is skipped for that object
-    and the full reverse closure is rechecked — conservative, never silently narrower.
+    """Read records and their types from a dependency report or a keyed mapping.
+    从依赖报告或按编号索引的映射中读取记录和类型。
     """
     if dependencies is None:
         return {}, {}
@@ -258,7 +223,9 @@ def _records_of(dependencies: Any) -> tuple[dict[str, dict[str, Any]], dict[str,
 
 
 def _dependents_index(records: Mapping[str, Mapping[str, Any]]) -> dict[str, set[str]]:
-    """Union of declared `reverseDeps` and reverse edges derived from `directDeps`."""
+    """Combine declared reverse links with those inferred from direct dependencies.
+    合并显式反向引用和从直接依赖推导的反向引用。
+    """
     index: dict[str, set[str]] = {}
     for object_id, record in records.items():
         for dependent in record.get("reverseDeps") or ():
@@ -273,10 +240,6 @@ def _dependents_index(records: Mapping[str, Mapping[str, Any]]) -> dict[str, set
     return index
 
 
-# ---------------------------------------------------------------------------
-# 1. Record-level dependency records
-# ---------------------------------------------------------------------------
-
 def dependency_record(
     *,
     object_id: str,
@@ -286,11 +249,8 @@ def dependency_record(
     direct_deps: Iterable[str] = (),
     reverse_deps: Iterable[str] = (),
 ) -> dict[str, Any]:
-    """One record-level dependency entry (契约 §6.4, frozen shape).
-
-    ``direct_deps`` are the objects this object *reads* (its prerequisites);
-    ``reverse_deps`` are the objects that *read this object*.  Both are sorted and
-    de-duplicated so the record is byte-identical for equivalent input.
+    """Record prerequisites and dependents separately for each object.
+    每个对象分别记录它引用的对象和引用它的对象。
     """
     if not _text(object_id):
         raise DependencyInputError("objectId must be a non-empty string")
@@ -310,34 +270,8 @@ def build_record_dependencies(
     rule_version: str | None = None,
     text_reader: Callable[[str], Any] | None = None,
 ) -> dict[str, Any]:
-    """Build record-level dependencies for a batch of business objects.
-
-    ``objects``: iterable of ``{"objectId", "recordType", "fields": {...}, "directDeps": [...]}``.
-    A **dependency-source bundle** may be passed instead — a mapping with ``records`` (the
-    object list) plus optional ``files`` (``[{"fileId","relativePath"/"path","digest"}]``)
-    and ``ruleVersion``.  That is the shape the maintenance tooling already produces, and
-    ``rule_version`` may then be omitted because the bundle carries it.
-
-    Optional per-object extras that are honoured, never invented:
-
-    * ``fieldClasses``  — explicit field *categories* (defaults to the sorted keys of ``fields``);
-    * ``reverseDeps``   — explicitly declared dependents (merged with the derived reverse index);
-    * ``contentDigest`` — a pre-computed object digest (the tool's own digest is authoritative);
-    * ``fileDigests``   — file-level digests this object was derived from;
-    * ``sourcePath`` / ``textPointer`` — a pointer resolved through ``text_reader``.
-
-    ``text_reader(pointer) -> str | None`` reads the *file* text referenced by an object.
-    Its digest lands in ``fileDigests`` — **separate** from business-object digests (9.1).
-
-    A game **road graph** may be carried on an object (``roadGraph`` / ``roadEdges``); it is
-    hashed into that object's own content digest but is **never** turned into a build
-    dependency edge, so road cycles cannot pollute :func:`build_order`.
-
-    A ``directDeps`` entry with no dependency record is **reported** (``missingDependencyIds``),
-    never silently dropped: 9.2's last row forbids shrinking a check to improve the cache hit
-    rate, and an unregistered prerequisite is exactly a case where silence would be unsafe.
-
-    Returns ``{"schema","ruleVersion","records","fileDigests","recordTypes","counts","warnings"}``.
+    """Index dependencies by object and record file digests separately. Report missing prerequisites so a partial graph stays visible.
+    按对象建立依赖索引，另行记录文件摘要。报告会列出缺失的前置记录，便于检查依赖图是否完整。
     """
     bundle = None
     if isinstance(objects, Mapping):
@@ -404,7 +338,8 @@ def build_record_dependencies(
         else:
             field_classes = []
 
-        # A road graph, if present, is content of this object only.
+        # Road edges are content within one record, so they impose no build order.
+        # 道路连接属于记录内容，不参与构建排序。
         content_source = {
             "recordType": record_type,
             "fields": _normalise_json(fields),
@@ -449,14 +384,13 @@ def build_record_dependencies(
         }
         observed_types[object_id] = record_type
 
-    # Derive the reverse index from the union of all direct dependencies.
     derived_reverse: dict[str, set[str]] = {object_id: set() for object_id in staged}
     for object_id in sorted(staged):
         for dependency in staged[object_id]["directDeps"]:
             derived_reverse.setdefault(dependency, set()).add(object_id)
 
-    # A declared prerequisite with no dependency record is a gap in the graph, not a
-    # licence to shrink the check (9.2 last row).  Report it loudly and name the referrers.
+    # Preserve missing references for the impact report.
+    # 保留缺失的引用，以便在影响报告中列出。
     missing_dependencies: dict[str, list[str]] = {}
     for object_id in sorted(staged):
         for dependency in staged[object_id]["directDeps"]:
@@ -482,8 +416,8 @@ def build_record_dependencies(
             reverse_deps=reverse,
         )
 
-    # File-level digests: declared by the bundle, then overridden by anything the objects
-    # themselves declared.  Never merged into the object digests above (9.1).
+    # A file digest declared by its object takes precedence over the bundle value.
+    # 对象自己声明的文件摘要优先于整包提供的值。
     for name in declared_file_digests:
         file_digests.setdefault(name, declared_file_digests[name])
 
@@ -491,10 +425,9 @@ def build_record_dependencies(
         "schema": RECORD_DEPENDENCIES_SCHEMA,
         "ruleVersion": _text(rule_version),
         "records": records,
-        # 9.1: file-level digests are accounted separately from business objects.
         "fileDigests": {key: file_digests[key] for key in sorted(file_digests)},
-        # Side table: the frozen `dependency_record` shape has no recordType, and impact
-        # gating needs it.  Extra keys are additive; every frozen key is present above.
+        # Keep type information outside the fixed record format.
+        # 在固定格式的记录之外保存类型，供规则匹配使用。
         "recordTypes": {key: observed_types[key] for key in sorted(observed_types)},
         "missingDependencyIds": sorted(missing_dependencies),
         "missingDependencies": {key: sorted(set(value)) for key, value in sorted(missing_dependencies.items())},
@@ -529,7 +462,9 @@ def load_impact_rules(source: Any = None) -> dict[str, Any]:
 
 
 def _coerce_rules(impact_rules: Any) -> list[dict[str, Any]]:
-    """Normalise any accepted ``impact_rules`` argument into a list of rule mappings."""
+    """Convert supported rule documents into a list of rules.
+    将支持的规则文档统一为规则列表。
+    """
     if impact_rules is None:
         document = load_impact_rules()
     elif isinstance(impact_rules, Mapping):
@@ -559,12 +494,8 @@ def _normalise_changes(
     records: Mapping[str, Mapping[str, Any]],
     record_types: Mapping[str, str],
 ) -> tuple[list[dict[str, Any]], list[str], bool]:
-    """Deterministic change list; `changedFields` falls back to the record's fieldClasses.
-
-    Returns ``(changes, warnings, global_declared)``.  ``global_declared`` is ``True`` when a
-    change declares ``scope="global"``.  Such a change need not name one object — a whole
-    rule-table change (``{"kind":"rule_version_change","scope":"global"}``) has no single
-    ``objectId`` — so it is recorded here rather than dropped for lacking one.
+    """Order changes consistently and infer missing field categories from each record.
+    统一变更顺序，并从对应记录补齐缺失的字段类别。
     """
     merged: dict[str, dict[str, Any]] = {}
     warnings: list[str] = []
@@ -580,8 +511,8 @@ def _normalise_changes(
         object_id = _text(raw.get("objectId")) or _text(raw.get("recordId"))
         if not object_id:
             if entry_global:
-                # A global rule change is not scoped to one object; the caller has told us
-                # everything needed.  Not a gap, so no warning.
+                # A declared global rule has no individual record to look up.
+                # 显式声明的全局规则不绑定单条记录。
                 continue
             warnings.append("skipped change without objectId")
             continue
@@ -631,21 +562,8 @@ def _normalise_changes(
 
 
 def _match_rules(change: Mapping[str, Any], rules: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Deterministic rule match for one change (see impact-rules.json `notes`).
-
-    A rule matches when:
-
-    * it demands an explicit declaration (``requiresChangeKind`` — the global row) and the
-      change declares that ``changeKind``; or
-    * the change's ``changeKind`` equals the rule's ``changeKind``; or
-    * the rule is not type-scoped (``recordTypes`` contains ``"*"``) or the object's
-      ``recordType`` is listed, **and** the rule is not field-scoped or one of its
-      ``changedFields`` tokens matches one of the change's field classes.
-
-    Conservative by construction: an object whose record type is unknown and is not covered
-    by ``"*"`` falls through to :data:`_FALLBACK_RULE`, which never shrinks the reverse
-    closure.  Guessing a narrower rule here would be "improving the cache hit rate by
-    skipping checks", which 9.2 forbids.
+    """Match declared change kinds or the record type and field categories. Unmatched changes retain the full reverse dependency chain.
+    按声明的变更种类或记录类型与字段类别匹配规则。没有匹配项时保留全部反向依赖。
     """
     matched: list[dict[str, Any]] = []
     change_kind = change.get("changeKind")
@@ -658,7 +576,8 @@ def _match_rules(change: Mapping[str, Any], rules: Sequence[Mapping[str, Any]]) 
             continue
         rule_kind = _text(rule.get("changeKind"))
         if rule.get("requiresChangeKind"):
-            # The global row must be *declared*, never inferred, or it would swallow every change.
+            # Require an explicit declaration before expanding to every record.
+            # 只有明确声明全局变更时才按全局规则检查。
             if rule_kind in declared_kinds:
                 matched.append(dict(rule))
             continue
@@ -674,7 +593,9 @@ def _match_rules(change: Mapping[str, Any], rules: Sequence[Mapping[str, Any]]) 
         rule_fields = [_token(item) for item in rule.get("changedFields") or ()]
         if rule_fields and "*" not in rule_fields:
             if not changed_fields:
-                continue  # a field-scoped rule cannot be proven to apply without field categories
+                # A field-specific rule requires a known field category.
+                # 缺少字段类别时无法确认字段规则是否适用。
+                continue
             if not (changed_fields & set(rule_fields)):
                 continue
         matched.append(dict(rule))
@@ -693,7 +614,9 @@ def _append_reason(
 ) -> None:
     rule_ids_by_object.setdefault(object_id, set()).add(rule_id)
     if object_id in reasons:
-        return  # first writer wins; iteration order is deterministic, so this is stable
+        # Stable traversal preserves the first explanation for each object.
+        # 按固定顺序遍历，保留每个对象首次匹配的原因。
+        return
     trimmed = list(via)
     if len(trimmed) > MAX_VIA:
         trimmed = trimmed[:MAX_VIA] + [f"...(+{len(via) - MAX_VIA})"]
@@ -706,24 +629,8 @@ def impacted_objects(
     *,
     impact_rules: Any = None,
 ) -> dict[str, Any]:
-    """Compute the affected set from the record-level dependency graph (9.2 matrix).
-
-    ``changes``: ``[{"objectId","recordType","changedFields":[<字段类别>]}, ...]``.
-    An optional ``changeKind`` on a change selects a matrix row explicitly; without it the
-    row is matched by record type plus field class.
-
-    This is **record-level, not file-level**: a change to one object only pulls in the
-    objects that actually reach it through ``directDeps``/``reverseDeps`` and that the
-    matched rule allows to be rechecked.  A ``scope: "global"`` rule keeps the documented
-    full-impact escape hatch and is counted truthfully (``checksSkipped`` stays ``0``).
-
-    A change may declare globality either by naming the matrix row
-    (``changeKind="global_condition_rule_change"``) or by carrying ``scope="global"`` /
-    ``{"kind":"rule_version_change","scope":"global"}"``.  Either way it is **declared**, not
-    inferred, so the global row can never swallow the record-scoped rows.
-
-    An empty dependency set cannot answer "nothing is affected" (T26 ③): if the caller has
-    no usable records, the result is reported as unresolved rather than as an empty impact set.
+    """Follow reverse dependencies from each change and explain why each record needs checking.
+    从每项变更沿反向依赖逐层追踪，列出各条记录需要复核的原因。
     """
     records, record_types = _records_of(dependencies)
     rules = _coerce_rules(impact_rules)
@@ -741,8 +648,8 @@ def impacted_objects(
     global_rule_ids: list[str] = []
 
     if global_declared:
-        # Declared whole-scope change: no dependency records are needed to answer, but the
-        # answer must still be "everything", never "nothing" (9.2 last row).
+        # A global change includes the entire known set.
+        # 全局变更覆盖所有已知对象。
         for rule in sorted(rules, key=_rule_sort_key):
             if _text(rule.get("scope")) == GLOBAL_SCOPE:
                 global_rule_ids.append(_text(rule.get("ruleId")))
@@ -797,7 +704,6 @@ def impacted_objects(
                     )
                     queue.append((dependent, (path + [dependent])[:MAX_VIA]))
 
-    # ---- global-scope rules: full impact, truthfully counted, nothing skipped --------
     if global_rule_ids:
         global_rule_id = sorted(set(global_rule_ids))[0]
         impacted = set(universe)
@@ -817,18 +723,10 @@ def impacted_objects(
             _append_reason(reasons, rule_ids_by_object, object_id, global_rule_id, [object_id], reason)
         not_redone = {}
 
-    # An empty dependency graph cannot answer "nothing else is affected": with no records at
-    # all there is no way to prove the changed objects have no dependents, so the input is
-    # rejected as unusable rather than answered with the changed objects alone (T26 ③).
-    # §9.2: 无法安全缩小时按全量处理，不得为提高缓存命中率跳过检查 —— an empty input is the
-    # least safe case, not a free pass.
-    #
-    # The test is `not records`, deliberately NOT `not universe`: `universe` always contains
-    # the directly changed ids, so `not universe` is only reachable when no change carries an
-    # id at all.  Testing `universe` left this guard dead for the case that actually matters —
-    # a caller passing `{}` alongside a real change would have been answered with a 1-element
-    # set that silently omitted every dependent (e.g. a route-edge change returning just the
-    # edge, dropping graph_index/bindings/plan caches).
+    # A change supplies its own identifier even when the dependency graph is empty.
+    # 即使依赖图为空，变更本身也会提供对象编号。
+    # Check for actual records before accepting a partial impact set.
+    # 必须先确认依赖图中有记录，才能采信局部检查范围。
     if not records and (normalised_changes or global_declared):
         raise DependencyInputError(
             "impacted_objects: no usable dependency records for the supplied changes; "
@@ -837,9 +735,8 @@ def impacted_objects(
             "by build_record_dependencies."
         )
 
-    # A changed object with no dependency record is legitimate for a newly added object (no
-    # prior dependents exist), so it is reported rather than rejected.  It is still surfaced,
-    # because "the change refers to something the graph does not know" must never be silent.
+    # New records may have no prior dependencies. List them separately.
+    # 新记录可能没有既往依赖，因此单独列出。
     changed_without_records = sorted(set(directly_changed) - set(records))
 
     unaffected = [object_id for object_id in universe if object_id not in impacted]
@@ -855,22 +752,17 @@ def impacted_objects(
             "changedObjects": len(directly_changed),
             "impactedObjects": len(impacted),
         },
-        # --- additive diagnostics (frozen keys above are unchanged) -------------------
         "impactedCount": len(impacted),
         "transitivelyImpacted": sorted(impacted - set(directly_changed)),
         "matchedRules": {key: matched_rules[key] for key in sorted(matched_rules)},
         "ruleIdsByObject": {key: sorted(rule_ids_by_object[key]) for key in sorted(rule_ids_by_object)},
         "globalScope": bool(global_rule_ids),
         "globalRuleIds": sorted(set(global_rule_ids)),
-        # 9.2 last row: a global rule change must not skip checks.
         "checksSkipped": 0,
         "notRedone": sorted(not_redone),
         "notRedoneByRule": {key: not_redone[key] for key in sorted(not_redone)},
         "granularity": "record",
-        # Unresolved dependency references are surfaced, never dressed up as "no work needed".
         "unresolved": False,
-        # Changed objects the dependency graph does not know: legitimate for a brand-new
-        # object, but reported so "changed something with no known dependents" is visible.
         "changedWithoutRecords": changed_without_records,
         "missingDependencyIds": (
             list(dependencies.get("missingDependencyIds") or [])
@@ -885,11 +777,8 @@ def file_level_impact_baseline(
     changes: Iterable[Mapping[str, Any]],
     dependencies: Any = None,
 ) -> dict[str, Any]:
-    """Reference implementation of the **pre-change (3.3-1) behaviour**, for comparison only.
-
-    Whole-file content digests live in the public dependency set, so *any* change makes
-    *every* object affected.  It exists so a test can print the two numbers side by side;
-    it must never be used to decide real work.
+    """Estimate the former file-wide impact for comparison in tests only.
+    估算按整份文件重查时的范围，仅供测试对照。
     """
     records, _ = _records_of(dependencies)
     declared = [_text(item.get("objectId")) for item in changes or () if isinstance(item, Mapping)]
@@ -922,21 +811,9 @@ def file_level_impact_baseline(
     }
 
 
-# ---------------------------------------------------------------------------
-# 2. Build order over the *build* dependency graph (9.1)
-# ---------------------------------------------------------------------------
-
 def build_order(dependencies: Any) -> list[str]:
-    """Topological order of the **build** dependency graph (never the road graph).
-
-    9.1: "构建依赖与游戏道路不是同一张图：道路允许环路；生成任务的先后依赖必须能确定
-    执行顺序，不能把道路有环误判为构建循环。"  Only ``directDeps`` is consulted, so cyclic
-    road edges carried alongside an object are irrelevant here.
-
-    Deterministic (lexicographic tie-break) and iterative — no recursion, so a large
-    graph cannot exhaust the stack.  A genuine cycle raises
-    :class:`BuildDependencyCycleError` (``code == "build_dependency_cycle"``) instead of
-    looping forever.
+    """Order build tasks by prerequisites. Report a concrete dependency cycle if no complete order exists.
+    按前置依赖排列构建任务。如果无法排出完整顺序，就给出一条实际的循环依赖路径。
     """
     records, _ = _records_of(dependencies)
     nodes = sorted(records)
@@ -973,7 +850,9 @@ def build_order(dependencies: Any) -> list[str]:
 
 
 def _find_build_cycle(deps_of: Mapping[str, Sequence[str]], candidates: Sequence[str]) -> list[str]:
-    """Iterative colour DFS that returns one concrete cycle for the error message."""
+    """Find a cycle using an explicit traversal stack.
+    用显式遍历栈找出一条循环路径。
+    """
     candidate_set = set(candidates)
     white, grey, black = 0, 1, 2
     colour = {node: white for node in candidates}
@@ -1009,10 +888,6 @@ def _find_build_cycle(deps_of: Mapping[str, Sequence[str]], candidates: Sequence
     return list(candidates[:1])
 
 
-# ---------------------------------------------------------------------------
-# 3. File digests vs business-object digests (9.1 / T27)
-# ---------------------------------------------------------------------------
-
 def _digest_change(previous: Mapping[str, Any], current: Mapping[str, Any]) -> dict[str, Any]:
     changed = sorted(key for key in set(previous) | set(current) if previous.get(key) != current.get(key))
     added = sorted(key for key in current if key not in previous)
@@ -1030,15 +905,8 @@ def _digest_change(previous: Mapping[str, Any], current: Mapping[str, Any]) -> d
 
 
 def _coerce_digest_report(objects: Any, files: Any) -> dict[str, Any]:
-    """Build a ``record-dependencies@1``-shaped report from raw objects + files.
-
-    The acceptance suite (T27 ③) passes the two collections directly --
-    ``file_digest_vs_object_digest(objects, files)`` or
-    ``file_digest_vs_object_digest(objects=..., files=...)`` -- because 9.1's
-    requirement is that file-level and object-level digests are counted
-    *separately*, not that the caller already assembled a full report.  This
-    adapter keeps that call shape working while the report form stays the
-    canonical internal representation.
+    """Convert raw object and file collections into one dependency report.
+    将对象与文件集合整理为统一的依赖报告。
     """
     if not isinstance(objects, (list, tuple)) and not isinstance(objects, Mapping):
         raise DependencyInputError(
@@ -1085,31 +953,11 @@ def _coerce_digest_report(objects: Any, files: Any) -> dict[str, Any]:
 
 
 def file_digest_vs_object_digest(report: Any = None, files: Any = None, **kwargs: Any) -> dict[str, Any]:
-    """Summarise **record-file changes** and **business-object changes** separately.
-
-    Accepts either a single ``record-dependencies@1`` report (``mode="single"``) or a
-    before/after pair — ``{"previous": <report>, "current": <report>}`` (also ``before``/
-    ``after``) — in which case the two sides are compared independently and the report
-    additionally exposes where they disagree:
-
-    * ``recordsUnchangedButFileChanged`` — a file digest moved while no object digest did
-      (exactly the coarse accounting 3.3-1 complained about, now visible);
-    * ``recordsChangedButFileUnchanged`` — an object's own content moved with no file digest
-      movement (declared-content change).
-
-    The two buckets are never merged into one number.
-
-    Call shapes accepted (T27 ③):
-    - ``file_digest_vs_object_digest(report)``
-    - ``file_digest_vs_object_digest(objects, files)``
-    - ``file_digest_vs_object_digest(files, objects)``   (order detected by shape)
-    - ``file_digest_vs_object_digest(objects=..., files=...)``
+    """Report file and object digests separately, with changes when a baseline is supplied.
+    分别列出文件与对象摘要。提供基准版本后，报告会列出两类摘要的变化。
     """
-    # -- adapter: raw (objects, files) pair -------------------------------
-    # Positional order is the documented one: ``(objects, files)``.  Do NOT try
-    # to guess a swap: two plain mappings are indistinguishable by shape, and a
-    # "helpful" heuristic silently exchanged the two buckets, which is exactly
-    # the file/object conflation 9.1 forbids.
+    # Keep the declared argument order because either collection may contain records.
+    # 两组输入都可能包含记录，因此按约定顺序读取对象和文件。
     objects = kwargs.pop("objects", None)
     if objects is None and files is not None:
         objects = report
@@ -1145,8 +993,6 @@ def file_digest_vs_object_digest(report: Any = None, files: Any = None, **kwargs
     object_change = _digest_change(_digest_of(previous_records), _digest_of(current_records))
 
     changed_objects = set(object_change["changed"]) | set(object_change["added"]) | set(object_change["removed"])
-    # Explicit typed maps for the CURRENT side: exactly one file-level map and
-    # one object-level map, never merged into a single number (《开发文档》9.1).
     current_object_digests = _digest_of(current_records)
     current_file_digests = {_text(k): _text(v) for k, v in current_files.items()}
     return {
@@ -1157,10 +1003,8 @@ def file_digest_vs_object_digest(report: Any = None, files: Any = None, **kwargs
             "current": current_raw.get("ruleVersion"),
         },
         "separateAccounting": True,
-        # NOTE: the two typed maps carry the plain names a consumer counts
-        # (fileDigests / objectDigests).  Their change-analysis siblings below
-        # therefore avoid the word "digest" in their own key names, so a
-        # name-matching consumer cannot count the same collection twice.
+        # Give changes their own keys so the current digest tables remain directly countable.
+        # 当前摘要表和变化明细分开保存，调用方可直接统计表中条目。
         "fileDigests": current_file_digests,
         "objectDigests": current_object_digests,
         "fileChanges": file_change,
@@ -1182,22 +1026,9 @@ def file_digest_vs_object_digest(report: Any = None, files: Any = None, **kwargs
     }
 
 
-# ---------------------------------------------------------------------------
-# 4. Incremental vs clean full comparison (9.3 / T27)
-# ---------------------------------------------------------------------------
-
 def _deep_normalise(value: Any, _depth: int = 0, _key: str | None = None) -> Any:
-    """Default comparison normalisation for :func:`compare_incremental_vs_full`.
-
-    * mapping keys are sorted, so field insertion order never matters;
-    * `set`/`frozenset` become sorted lists;
-    * **set-like list fields are sorted and de-duplicated** (:data:`SET_LIKE_FIELD_KEYS`:
-      ``aliases``, ``requires``, ``bindingIds``, ``conditionRefs``, …), because their order
-      carries no meaning — 9.4 requires exactly this kind of normalisation;
-    * **every other sequence keeps its order**, because for a route the step order *is*
-      business meaning: reordering steps is a different result, not an equivalent one.
-
-    Bounded (:data:`MAX_NORMALISE_DEPTH`) so a pathological document cannot exhaust the stack.
+    """Normalize set-like fields and mapping keys while preserving ordered route steps.
+    统一集合字段与映射键的顺序，保留路线步骤顺序。
     """
     if _depth > MAX_NORMALISE_DEPTH:
         raise DependencyInputError(
@@ -1223,7 +1054,9 @@ def _deep_normalise(value: Any, _depth: int = 0, _key: str | None = None) -> Any
 
 
 def _jsonable(value: Any, _depth: int = 0) -> Any:
-    """Best-effort JSON view for difference reporting; never raises."""
+    """Make mismatched values readable in a difference report.
+    将不匹配的值转换成便于查看的形式。
+    """
     if _depth > MAX_NORMALISE_DEPTH:
         return "<depth-limit>"
     if isinstance(value, Mapping):
@@ -1249,10 +1082,8 @@ def _count_summary(value: Any) -> dict[str, int]:
 
 
 def _structural_differences(left: Any, right: Any) -> tuple[list[dict[str, Any]], bool, int]:
-    """Bounded, deterministic structural diff (explicit stack, no recursion).
-
-    Only the mismatch *path* and the two offending values are reported; every reported
-    value goes through :func:`_jsonable` so the comparison report is always serialisable.
+    """Compare structures iteratively and bound the number of reported paths.
+    逐层比较结构，限制报告中的差异路径数量。
     """
     differences: list[dict[str, Any]] = []
     truncated = False
@@ -1309,22 +1140,8 @@ def compare_incremental_vs_full(
     *,
     normalise: Callable[[Any], Any] | None = None,
 ) -> dict[str, Any]:
-    """Compare the **normalised business result** of an incremental and a clean full build.
-
-    9.3 / T27: "比较器不能只比数量".  The comparison is structural over the normalised
-    documents, so two results that carry the same counts but different content are
-    reported as unequal (``equivalent: False``) while ``countComparison.countsMatch``
-    stays ``True`` — which is precisely the failure mode a count-only comparator hides.
-
-    Everything the two documents contain is compared, so a caller that passes both
-    accounting levels — ``{"objects": {...}, "files": {...}}`` — gets **both** checked
-    (T27 ③: object digests identical but file digests drifted must still be unequal).
-    Neither bucket is privileged and neither is ignored.
-
-    ``normalise`` is injectable (e.g. to strip timings/run ids).  The default is
-    :func:`_deep_normalise`: mapping keys sorted and set-like fields
-    (:data:`SET_LIKE_FIELD_KEYS`) sorted, while every other sequence keeps its order —
-    because for a route the step order **is** business meaning.
+    """Compare normalized results field by field. Matching counts alone can hide reordered steps and changed file digests.
+    逐字段对比增量构建与全量构建的规范化结果。即使数量相同，也可以识别步骤换序和文件摘要变化。
     """
     normaliser = normalise or _deep_normalise
     incremental_normalised = normaliser(incremental_result)
@@ -1341,7 +1158,6 @@ def compare_incremental_vs_full(
         "differences": differences,
         "differencesTruncated": truncated,
         "differenceCount": len(differences),
-        # Hard-coded False: this comparator never decides equivalence from counts alone.
         "countsOnly": False,
         "comparisonMode": "canonical_structural",
         "countComparison": {
@@ -1361,14 +1177,8 @@ def compare_incremental_vs_full(
     }
 
 
-# ---------------------------------------------------------------------------
-# 5. Player route result cache key (9.4)
-# ---------------------------------------------------------------------------
-
-# Accepted spellings for each logical cache-key input.  The field names in
-# 《开发文档》7.2/9.4 are camelCase JSON; the Python callers and the acceptance
-# suite each picked a different snake_case rendering.  Normalising here keeps a
-# single canonical key instead of letting the caller's spelling change it.
+# Accept both serialized field names and their Python aliases.
+# 兼容序列化字段名及其在 Python 中的别名。
 _CACHE_KEY_ALIASES: dict[str, tuple[str, ...]] = {
     "snapshot_id": ("snapshot_id", "snapshotId"),
     "rules_version": ("rules_version", "rulesVersion"),
@@ -1385,12 +1195,8 @@ _CACHE_KEY_ALIASES: dict[str, tuple[str, ...]] = {
 
 
 def _pick_cache_key_inputs(args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
-    """Merge positional/keyword cache-key inputs into the canonical field names.
-
-    Accepted shapes (all documented by the acceptance suite T26):
-    - ``route_cache_key(**fields)``
-    - ``route_cache_key(fields)``                      # one positional mapping
-    - ``route_cache_key(fields, rules_version)``       # mapping + explicit rule version
+    """Convert positional and named arguments to canonical cache fields.
+    将位置参数和具名参数转换成统一的缓存字段。
     """
     merged: dict[str, Any] = {}
     if args:
@@ -1405,12 +1211,12 @@ def _pick_cache_key_inputs(args: tuple[Any, ...], kwargs: dict[str, Any]) -> dic
             if len(args) > 2:
                 raise DependencyInputError(
                     "route_cache_key: at most 2 positional arguments are accepted")
-            # Explicit second positional wins over the mapping's own value.
+            # The second argument overrides the value in the mapping.
+            # 第二个位置参数优先于映射中的同名值。
             merged["rules_version"] = args[1]
     elif kwargs and not any(
         name in kwargs for aliases in _CACHE_KEY_ALIASES.values() for name in aliases
     ):
-        # A bare single mapping passed by keyword is not an accepted shape.
         raise DependencyInputError("route_cache_key: no cache-key fields were supplied")
     merged.update(kwargs)
 
@@ -1421,8 +1227,8 @@ def _pick_cache_key_inputs(args: tuple[Any, ...], kwargs: dict[str, Any]) -> dic
             raise DependencyInputError(
                 f"route_cache_key: missing required field {canonical!r} "
                 f"(accepted spellings: {', '.join(aliases)})")
-        # Prefer the canonical spelling when several aliases are present so an
-        # inconsistent caller cannot silently produce a different key.
+        # Prefer the canonical spelling when several aliases coexist.
+        # 同一字段有多种写法时优先使用标准名称。
         for name in aliases:
             if name in merged:
                 resolved[canonical] = merged[name]
@@ -1431,26 +1237,8 @@ def _pick_cache_key_inputs(args: tuple[Any, ...], kwargs: dict[str, Any]) -> dic
 
 
 def route_cache_key(*args: Any, **kwargs: Any) -> str:
-    """Cache key for one **player route result** (《开发文档》9.4, class 3 of 3).
-
-    9.4 red lines, reproduced because they constrain every use of this key:
-
-    * **"在没有独立正确性证明前，禁止跨图版本复用路线结果"** —— therefore the *complete*
-      runtime triple ``(snapshotId, rulesVersion, activationSequence)`` is part of the key.
-      Data-identical re-activation still gets a new sequence, and a rules change with
-      unchanged data must not collide either (T31).
-    * **"无路结果同样受新增连接影响，不能长期保留。"** —— a negative (unreachable/unknown)
-      result is keyed exactly like a positive one and expires with its version; it must not
-      be retained as a durable fact.
-    * New shortcuts, new bridges and lifted condition restrictions can invalidate an old
-      optimum on roads that were not themselves edited, so the key is scoped to one graph
-      version only — never shared across versions.
-
-    Objects and collections are normalised first (keys sorted, id collections sorted and
-    de-duplicated, ``set`` accepted) so the key does **not** depend on field insertion
-    order or on the order a caller happened to pass a collection in.  ``knownEntityIds``
-    keeps the 7.2 distinction: ``None`` (= unknown) is different from ``[]`` (= confirmed
-    empty) and produces a different key.
+    """Bind the route result to its version, resolved target and player state. Keep simulations separate from ordinary requests.
+    路线结果按版本、具体目标和玩家状态区分。模拟请求与普通请求分别缓存。
     """
     fields = _pick_cache_key_inputs(args, kwargs)
     payload = {
