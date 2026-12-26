@@ -4,6 +4,8 @@
 
 [签收程序](release_records.py)按规则版本和使用范围保存整组用例的内容摘要。荒废废墟的样例须包含四种开门情形，地图试装须包含王城与灰城两种状态。即使报告同时删掉用例和结果，剩下的用例也无法通过摘要核对。调整预期时，维护者应先独立核对测试仓的完整用例，再更新对应的摘要并重跑试装。
 
+试装前，维护者要从已核验的安装包和测试仓取得三份摘要，写入配置的 `acceptanceRevisions`。测试仓的 `python -I -B scripts/check_release_candidate.py --scope fixture --print-revisions` 可列出样例所用的程序、工具和测试摘要。王城试装使用 `--scope trial`。工具会在生成报告、准备和启用时核对配置，并从封存文件重算节点、边、路线偏好和锚点数量。更换测试脚本或安装包后要重新核对配置。
+
 | 操作场景 | 命令 | 核查位置 |
 | --- | --- | --- |
 | 空目录第一次启用 | `python -I -m scripts.data_change initialize --help` | 首次启用后，`inspect` 返回的序号为 1 |

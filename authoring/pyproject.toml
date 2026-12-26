@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "elden-ring-path-authoring"
-version = "1.0.0a7"
+version = "1.0.0a8"
 description = "Build a route generation from a working copy of the registered evidence"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["elden-ring-path-tools==1.0.0a12"]
+dependencies = ["elden-ring-path-tools==1.0.0a13"]
 
 [tool.setuptools]
 packages = ["cartography", "cartography.acquisition", "cartography.evidence", "cartography.geometry"]

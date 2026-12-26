@@ -13,6 +13,7 @@ from scripts.snapshot_reader import (
 
 GRAPH = "data/v1/graph-v1.json"
 PROFILES = "data/v1/route-profiles.json"
+REFERENCES = "data/v1/entities/route-map-anchor-bindings.json"
 POLICY = "data/maintenance/impact-rules.json"
 BASELINE_FIELDS = ("snapshotId", "rulesVersion", "activationSequence")
 VERSION_FIELDS = ("programVersion", "toolVersion", "rulesVersion", "formatVersion", "minReaderVersion")
@@ -106,11 +107,38 @@ def verify_cases(candidate, scope, cases):
     require(expected and digest(cases) == expected, "Unexpected acceptance cases for these rules")
 
 
+def inspect_candidate(root, config, candidate):
+    """Derive the acceptance counts from the sealed files on each read.
+    每次核对时从封存的文件重算验收统计。
+    """
+    directory = checked_candidate(root, candidate)
+    require(REFERENCES in candidate["files"], "Missing route anchor index")
+    payload = read(within(directory, GRAPH))
+    profiles = read(within(directory, PROFILES))
+    anchors = read(within(directory, REFERENCES))
+    require(anchors["schema"] == "elden-ring-route-map-anchor-bindings@1", "Unknown route anchor index")
+    nodes = {node["id"] for node in payload["nodes"]}
+    edges = {edge["id"]: edge for edge in payload["edges"]}
+    names = [item["id"] for item in profiles["profiles"]]
+    references = {entry["routeNodeId"] for entry in anchors["records"]}
+    limit = config["maxCandidateEdges"]
+    require(nodes and len(nodes) == len(payload["nodes"]) and 0 < len(edges) == len(payload["edges"]) <= limit,
+            "Invalid graph or edge limit exceeded")
+    require(len(set(names)) == len(names) and profiles["defaultProfile"] in names, "Invalid profile list")
+    require(len(anchors["records"]) == len(references) and references and references <= nodes,
+            "Empty, duplicate or missing anchor references")
+    return payload, profiles, edges, {
+        "graph": {"nodes": len(nodes), "edges": len(edges)},
+        "profiles": {"profiles": names, "default": profiles["defaultProfile"]},
+        "resources": {"edges": len(edges), "limit": limit, "files": len(candidate["files"])},
+        "references": {"anchors": len(references), "missing": []},
+    }
+
+
 def verify_report(root, config, candidate, report):
     """Only local fixture and installation checks are accepted at this stage.
     这一阶段的验收记录仅能用于本地样例与试装。
     """
-    checked_candidate(root, candidate)
     require(report["schema"] == "candidate-acceptance@1", "Unknown acceptance record")
     require(report["scope"] in {"fixture", "trial"} and report["releaseAllowed"] is False,
             "A local trial cannot authorize public distribution")
@@ -120,24 +148,27 @@ def verify_report(root, config, candidate, report):
             "Expected local content revisions bound to the candidate")
     require(all(isinstance(repositories.get(k), str) and DIGEST.fullmatch(repositories[k])
                 for k in ("program", "tools", "tests", "data")), "Missing repository revisions")
-    require(report["environment"] and report["toolArguments"] and report["cases"], "Incomplete acceptance record")
+    require({k: repositories[k] for k in ("program", "tools", "tests")} == config.get("acceptanceRevisions"),
+            "Installed revisions differ from the approved configuration")
+    env = report["environment"]
+    require(isinstance(env, dict) and all(isinstance(env.get(k), str) and env[k].strip()
+            for k in ("python", "system", "machine")), "Incomplete acceptance environment")
+    require(report["toolArguments"] and report["cases"], "Incomplete acceptance record")
     require(report["toolArguments"] == {
         "scope": report["scope"], "candidate": candidate["generationPath"] + "/candidate.json",
         "configDigest": digest(config), "planDigest": report["planDigest"],
     }, "Acceptance tool inputs differ from the candidate")
     verify_cases(candidate, report["scope"], report["cases"])
     checks = report["checks"]
-    expected_names = {"graph", "profiles", "resources", "references", *[c["name"] for c in report["cases"]]}
-    require(len(checks) == len(expected_names) == 4 + len(report["cases"])
+    *_, inventory = inspect_candidate(root, config, candidate)
+    expected_names = set(inventory) | {case["name"] for case in report["cases"]}
+    require(len(checks) == len(expected_names) == len(inventory) + len(report["cases"])
             and {x["name"] for x in checks} == expected_names
             and all(x["passed"] is True and x["detail"] for x in checks), "Failed or missing acceptance checks")
     require(report["candidateManifest"] == candidate, "Report names another candidate")
     details = {item["name"]: item["detail"] for item in checks}
-    require(details["resources"]["files"] == len(candidate["files"])
-            and details["resources"]["limit"] == config["maxCandidateEdges"]
-            and 0 < details["resources"]["edges"] == details["graph"]["edges"] <= config["maxCandidateEdges"]
-            and details["references"]["anchors"] > 0 and not details["references"]["missing"],
-            "Acceptance counters disagree")
+    for name, expected in inventory.items():
+        require(digest(details[name]) == digest(expected), f"Acceptance counters disagree: {name}")
     for case in report["cases"]:
         observed = details[case["name"]]
         require(observed["edges"] == case["edges"]
