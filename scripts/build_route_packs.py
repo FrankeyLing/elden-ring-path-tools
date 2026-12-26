@@ -17,6 +17,7 @@ from scripts.connection_proofs import check_connection, load_connections
 from scripts.editions import TOOL_VERSION
 from scripts.featured import load_featured
 from scripts.grace_policy import map_audit, travel_policy
+from scripts.player_projection import player_registries, player_starts, player_trace
 from scripts.snapshot_reader import (
     active_artifact_path_from_manifest, canonical_bytes, load_active_artifact_manifest, within,
 )
@@ -45,6 +46,7 @@ class Walk:
     origin: str
     key: str
     body: bytes
+    original: bytes | None = None
 
 
 def groups(walks: Iterable[Walk], target: int):
@@ -81,7 +83,8 @@ def write_routes(root: Path, walks: Iterable[Walk], target: int, resources: dict
                 raise ValueError(f"Duplicate route {walk.key}")
             checksum = digest(walk.body)
             if connections is not None and walk.key in connections:
-                check_connection(connections[walk.key], checksum, json.loads(walk.body))
+                source = walk.original or walk.body
+                check_connection(connections[walk.key], digest(source), json.loads(source))
             bucket[walk.key] = {
                 "origin": walk.origin, "pack": pack, "unpacked": len(content),
                 "offset": offset, "size": len(walk.body), "sha256": checksum,
@@ -93,7 +96,10 @@ def write_routes(root: Path, walks: Iterable[Walk], target: int, resources: dict
     for prefix, entries in sorted(buckets.items()):
         resources["routes/" + prefix] = store(root, canonical_bytes(entries))
         if connections is not None:
-            selected = {key: connections[key] for key in entries if key in connections}
+            # Verify the original above, then bind the same directions to the emitted bytes.
+            # 先核对原路，再把同一组通行方向绑定到玩家实际读取的字节。
+            selected = {key: {**connections[key], "digest": row["sha256"]}
+                        for key, row in entries.items() if key in connections}
             if selected:
                 payload = canonical_bytes(selected)
                 if len(payload) > 64 * 1024 * 1024:
@@ -103,13 +109,16 @@ def write_routes(root: Path, walks: Iterable[Walk], target: int, resources: dict
                 largestPack=largest, oversizedWalks=oversize, target=target)
 
 
-def iter_walks(root: Path, starts: dict, guides: dict, snapshot: str, expected=None):
+def iter_walks(root: Path, starts: dict, guides: dict, snapshot: str, expected=None, *, player_only=False):
     for key in sorted(starts, key=lambda k: (starts[k], k)):
         origin = starts[key]
         raw = read_walk(root, key, origin, snapshot, guides)
         if expected is not None and key in expected and digest(raw) != expected[key]:
             raise ValueError(f"Audited walk changed: {key}")
-        yield Walk(origin, key, raw)
+        if player_only:
+            yield Walk(origin, key, canonical_bytes(player_trace(json.loads(raw))), raw)
+        else:
+            yield Walk(origin, key, raw)
 
 
 def attach_catalog(source: Path, output: Path, catalog: Path, pointer: dict) -> tuple[dict, dict]:
@@ -136,11 +145,13 @@ def compressed_registry(output: Path, raw: bytes) -> dict:
 
 def assemble(source: Path, output: Path, target: int, program_version: str, *,
              catalog: Path | None = None, audit: Path | None = None, itineraries: Path | None = None,
-             connections: Path | None = None):
+             connections: Path | None = None, player_only: bool = False):
     source = source.resolve(strict=True)
     output = output.resolve()
     if output == source or output.is_relative_to(source) or target < 1 or not program_version.strip():
         raise ValueError("Use a separate empty destination, a positive target and a program version")
+    if player_only and (itineraries is None or connections is None):
+        raise ValueError("Player builds require itineraries and junction proofs")
     if itineraries is not None and audit is None:
         raise ValueError("Featured itineraries need a map audit")
     if connections is not None and audit is None:
@@ -185,10 +196,15 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     proofs = None
     if connections is not None:
         proofs, evidence["connectionAudit"] = load_connections(connections, source, registries, evidence["mapAudit"])
+    if player_only:
+        starts = player_starts(registries, directory, starts, proofs)
+        registries = player_registries(registries, directory, featured)
+        evidence["projection"] = "player"
+    encode = compressed_registry if player_only else store
     for stem, registry in registries.items():
         registry.pop("activationSequence", None)
-        resources[stem] = store(output, canonical_bytes(registry))
-    walks = iter_walks(source, starts, guide["guides"], pointer["snapshotId"], expected)
+        resources[stem] = encode(output, canonical_bytes(registry))
+    walks = iter_walks(source, starts, guide["guides"], pointer["snapshotId"], expected, player_only=player_only)
     stats = write_routes(output, walks, target, resources, connections=proofs)
     if pointer != load_active_artifact_manifest(source):
         raise RuntimeError("Input generation changed during assembly")
@@ -215,10 +231,11 @@ def main():
     parser.add_argument("--audit", type=Path)
     parser.add_argument("--itineraries", type=Path)
     parser.add_argument("--connections", type=Path)
+    parser.add_argument("--player-only", action="store_true", help="Exclude audit data from the internal player trial")
     args = parser.parse_args()
     print(json.dumps(assemble(args.root, args.output, args.target, args.program_version,
                               catalog=args.catalog, audit=args.audit, itineraries=args.itineraries,
-                              connections=args.connections), sort_keys=True))
+                              connections=args.connections, player_only=args.player_only), sort_keys=True))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,90 @@
+"""Select the fields the player and old bookmarks read from a reviewed edition.
+从已核验的资料中选出玩家程序和旧书签实际读取的字段。
+"""
+
+
+def _pick(row, *fields):
+    return {name: row[name] for name in fields if name in row}
+
+
+def player_starts(registries, catalog, starts, proofs):
+    if not catalog.get("evidence") or not catalog.get("sources"):
+        raise ValueError("A player build requires the reviewed catalog")
+    selected = {}
+
+    def include(key, origin):
+        if starts.get(key) != origin or not origin or key not in proofs:
+            raise ValueError(f"Missing proof or changed route origin: {key}")
+        selected[key] = origin
+
+    for source in catalog["sources"]:
+        for site in source["sites"]:
+            access = site["access"]
+            if access["routeId"]:
+                include(access["routeId"], access["origin"])
+            elif access["level"] != "here":
+                raise ValueError(f"Missing route: {site['siteId']}")
+    for key, row in registries["grace-walks"]["routes"].items():
+        include(key, row[0])
+    return selected
+
+
+def player_registries(registries, catalog, featured):
+    guide = registries["player-guide"]
+    version = {key: guide[key] for key in ("snapshotId", "rulesVersion")}
+    original = registries["player-sources"]
+    accepted = {source["sourceId"]: source for source in catalog["sources"]}
+    sites = {}
+    sources = {}
+    for key, source in accepted.items():
+        old = original["sources"][key]
+        # Preserve the old cardinality so a retired site cannot turn a guess into a unique claim.
+        # 保留旧地点编号，避免撤回地点后把含糊的旧记录误判为唯一领取。
+        sources[key] = {"sites": old["sites"],
+                        "rewards": [{"item": row["item"]} for row in old["rewards"] if row["item"] in source["items"]]}
+        for site in source["sites"]:
+            name = site["siteId"]
+            sites[name] = {"panel": original["sites"][name]["panel"]}
+    aliases = {}
+    for item, rows in original["sameAction"].items():
+        kept = {key: name for key, name in rows.items() if name in accepted and item in accepted[name]["items"]}
+        if kept:
+            aliases[item] = kept
+
+    def bookmarks(rows):
+        return {key: _pick(row, "endpoint", "entity", "node", "origin", "relation")
+                for key, row in rows.items() if key in featured["guides"]}
+
+    return {
+        "player-guide": {**version, **_pick(guide, "assets", "denied", "graces", "travelPolicy"),
+                         "guides": bookmarks(guide["guides"])},
+        "player-trails": {**version, "items": bookmarks(registries["player-trails"]["items"])},
+        "player-sources": {**version, "sources": sources, "sites": sites, "sameAction": aliases},
+        "grace-walks": registries["grace-walks"],
+    }
+
+
+def _gap(gap):
+    data = _pick(gap, "reason", "detail")
+    if gap.get("mechanism"):
+        data["mechanism"] = _pick(gap["mechanism"], "kind", "flag", "stoneswordKeys")
+    return data
+
+
+def player_trace(route):
+    receipt = route["receipt"]
+    guide = route["guide"]
+    if receipt.get("approachOnly") or not guide.get("steps"):
+        raise ValueError(f"Incomplete player walk: {route['id']}")
+    result = {**_pick(route, "schema", "version", "id", "origin"),
+              "parts": [{"points": part["points"]} for part in route["parts"]],
+              "guide": _pick(guide, "steps", "labels", "levels", "length", "relief"),
+              "receipt": {**_pick(receipt, "start", "end", "crossMap"),
+                          "gaps": [_gap(gap) for gap in receipt.get("gaps", [])]}}
+    if receipt.get("bridgeStop"):
+        result["receipt"]["bridgeStop"] = _pick(receipt["bridgeStop"], "grace")
+    if route.get("returnParts"):
+        result["returnParts"] = [{"points": part["points"]} for part in route["returnParts"]]
+    if route.get("retrace"):
+        result["retrace"] = _pick(route["retrace"], "steps", "labels", "length")
+    return result

@@ -1,0 +1,51 @@
+import unittest
+
+from scripts.player_projection import player_registries, player_starts, player_trace
+
+
+class Projection(unittest.TestCase):
+    def setUp(self):
+        self.site = {"siteId": "pool", "access": {"routeId": "path", "origin": "paper", "level": "walk"}}
+        self.catalog = {"evidence": {"geometry": "review"}, "sources": [
+            {"sourceId": "box", "items": ["star"], "sites": [self.site]},
+        ]}
+        self.registers = {
+            "player-guide": {"snapshotId": "fold", "rulesVersion": "one", "guides": {}},
+            "player-sources": {
+                "sources": {"box": {"sites": ["pool", "retired"], "rewards": [{"item": "star"}, {"item": "ink"}]}},
+                "sites": {"pool": {"panel": "paper", "secret": True}}, "sameAction": {},
+            },
+            "player-trails": {"items": {}},
+            "grace-walks": {"routes": {"bridge": ["paper", "pool"]}},
+        }
+
+    def test_legacy_cardinality(self):
+        public = player_registries(self.registers, self.catalog, {"guides": {}})
+        self.assertEqual(public["player-sources"]["sources"]["box"],
+                         {"sites": ["pool", "retired"], "rewards": [{"item": "star"}]})
+        self.assertEqual(public["player-sources"]["sites"], {"pool": {"panel": "paper"}})
+
+    def test_proof_and_origin(self):
+        starts = {"path": "paper", "bridge": "paper", "retired": "paper"}
+        self.assertEqual(player_starts(self.registers, self.catalog, starts, starts),
+                         {"path": "paper", "bridge": "paper"})
+        for original, proofs in ((starts, {"path"}), ({**starts, "path": "pool"}, starts)):
+            with self.assertRaisesRegex(ValueError, "Missing proof"):
+                player_starts(self.registers, self.catalog, original, proofs)
+
+    def test_gap_and_direction(self):
+        part = {"faces": [[9]], "points": [[1, 2, 3]]}
+        gap = {"detail": "Climb", "mechanism": {"kind": "ladder", "archive": "draft"}}
+        route = {"id": "path", "receipt": {"gaps": [gap]}, "parts": [part, part],
+                 "guide": {"steps": [[0, 0, 0, "Start"]]}, "sources": ["draft"]}
+        clean = player_trace(route)
+        self.assertEqual(clean["parts"], [{"points": part["points"]}] * 2)
+        self.assertEqual(clean["receipt"]["gaps"], [{"detail": "Climb", "mechanism": {"kind": "ladder"}}])
+        self.assertNotIn("sources", clean)
+        route["receipt"]["approachOnly"] = True
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            player_trace(route)
+
+
+if __name__ == "__main__":
+    unittest.main()
