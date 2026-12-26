@@ -3,4 +3,4 @@
 """
 
 PROGRAM_VERSION = "1.0.0-alpha.5"
-TOOL_VERSION = "1.0.0-alpha.11"
+TOOL_VERSION = "1.0.0-alpha.12"

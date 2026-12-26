@@ -8,7 +8,7 @@
 
 ## 离线安装
 
-安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a5` 和工具包 `1.0.0a11` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
+安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a5` 和工具包 `1.0.0a12` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
 
 ```powershell
 python -m venv .venv
@@ -36,7 +36,7 @@ $candidate = Join-Path $root $path
 & $python -I -m scripts.data_change plan-install --root $root --candidate $candidate --config $config --out "$root/plan.json" --batch-id ruins-first
 ```
 
-独立测试程序会读取同一份候选、计划和设置，并将报告保存为 `trial/acceptance.json`。[维护命令](data_maintenance/)会核对报告里的版本、文件摘要和每个场景的结果。试装通过后，才能用下面的命令启用候选。
+独立测试程序会读取同一份候选、计划和设置，并将报告保存为 `trial/acceptance.json`。[维护命令](data_maintenance/)会按规则版本和试装范围核对[场景清单](data_maintenance/)，再逐项核对报告里的版本、文件摘要和实际结果。试装通过后，才能用下面的命令启用候选。
 
 ```powershell
 & $python -I -m scripts.data_change prepare --root $root --config $config --plan "$root/plan.json" --staging "$root/review" --acceptance "$root/acceptance.json"

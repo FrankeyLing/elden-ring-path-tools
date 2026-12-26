@@ -17,6 +17,13 @@ POLICY = "data/maintenance/impact-rules.json"
 BASELINE_FIELDS = ("snapshotId", "rulesVersion", "activationSequence")
 VERSION_FIELDS = ("programVersion", "toolVersion", "rulesVersion", "formatVersion", "minReaderVersion")
 
+# Pin independent expectations by rule revision. A report cannot choose its own test set.
+# 按规则版本核准独立预期，报告不能自行指定应测场景。
+CASE_DIGESTS = {
+    ("fixture-ruins-v1", "fixture"): "ae76f80948d8dd7a03b872e32378695fb8d2b1dd2336a21e179a93e857479548",
+    ("impact-rules-20260921-1", "trial"): "2287f5ddddcaa785538f9430746a98825957993f36d2951558b00346b2ff8b2f",
+}
+
 
 def require(ok, message):
     if not ok:
@@ -94,6 +101,11 @@ def identity(root, config, candidate):
     }
 
 
+def verify_cases(candidate, scope, cases):
+    expected = CASE_DIGESTS.get((candidate["rulesVersion"], scope))
+    require(expected and digest(cases) == expected, "Unexpected acceptance cases for these rules")
+
+
 def verify_report(root, config, candidate, report):
     """Only local fixture and installation checks are accepted at this stage.
     这一阶段的验收记录仅能用于本地样例与试装。
@@ -113,6 +125,7 @@ def verify_report(root, config, candidate, report):
         "scope": report["scope"], "candidate": candidate["generationPath"] + "/candidate.json",
         "configDigest": digest(config), "planDigest": report["planDigest"],
     }, "Acceptance tool inputs differ from the candidate")
+    verify_cases(candidate, report["scope"], report["cases"])
     checks = report["checks"]
     expected_names = {"graph", "profiles", "resources", "references", *[c["name"] for c in report["cases"]]}
     require(len(checks) == len(expected_names) == 4 + len(report["cases"])
