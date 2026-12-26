@@ -2,6 +2,7 @@
 从已核验的资料中选出玩家程序和旧书签实际读取的字段。
 """
 
+from math import isfinite
 
 from player_delivery import registered_routes
 from scripts.approach import equipment
@@ -101,10 +102,27 @@ def player_registries(registries, catalog, featured):
     }
 
 
+def _recall(lift):
+    # The lever belongs to the tower frame. Only the lower landing can call this upward ride.
+    # 拉杆坐标属于塔内坐标系。上行路线只能从下层召回轿厢。
+    levers = lift["levers"]
+    points = [lever["point"] for lever in levers]
+    if (lift.get("ascend") is not True or len(points) != 2 or
+            any(len(p) != 3 or not all(type(v) in (int, float) and isfinite(v) for v in p) for p in points)):
+        raise ValueError("Invalid tower lift")
+    lower, upper = sorted(points, key=lambda p: p[1])
+    if upper[1] == lower[1] or abs(lower[1] - lift["platform"]["point"][1]) > 1:
+        raise ValueError("Unresolved lift landing")
+    return lower
+
+
 def _gap(gap):
     data = _pick(gap, "reason", "detail")
     if gap.get("mechanism"):
-        data["mechanism"] = _pick(gap["mechanism"], "kind", "flag", "stoneswordKeys")
+        mechanism = gap["mechanism"]
+        data["mechanism"] = _pick(mechanism, "kind", "flag", "stoneswordKeys")
+        if mechanism["kind"] == "towerLift":
+            data["mechanism"]["recall"] = _recall(mechanism)
     return data
 
 

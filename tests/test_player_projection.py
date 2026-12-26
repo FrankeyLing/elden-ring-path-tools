@@ -85,6 +85,23 @@ class Projection(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, variant):
                 player_starts(self.registers, self.catalog, original, evidence)
 
+    def test_lift_recall(self):
+        lower = [9, 2, 7]
+        lift = {"kind": "towerLift", "ascend": True, "platform": {"point": [10, 2.5, 5]},
+                "levers": [{"point": [8, 50, 7]}, {"point": lower}]}
+        route = {"id": "lift", "parts": [], "receipt": {"gaps": [{"mechanism": lift}]},
+                 "guide": {"steps": [[0, 0, 0, "Lift"]]}}
+        for _ in range(2):
+            result = player_trace(route)["receipt"]["gaps"][0]
+            self.assertEqual(result, {"mechanism": {"kind": "towerLift", "recall": lower}})
+            lift["levers"].reverse()
+        lower[1] = 50
+        with self.assertRaisesRegex(ValueError, "landing"):
+            player_trace(route)
+        lift["levers"].pop()
+        with self.assertRaisesRegex(ValueError, "Invalid tower lift"):
+            player_trace(route)
+
     def test_gap_and_direction(self):
         part = {"faces": [[9]], "points": [[1, 2, 3]]}
         gap = {"detail": "Climb", "mechanism": {"kind": "ladder", "archive": "draft"}}
