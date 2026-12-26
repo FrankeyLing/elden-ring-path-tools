@@ -3,6 +3,9 @@
 """
 
 
+from player_delivery import registered_routes
+
+
 def _pick(row, *fields):
     return {name: row[name] for name in fields if name in row}
 
@@ -12,8 +15,10 @@ def player_starts(registries, catalog, starts, proofs):
         raise ValueError("A player build requires the reviewed catalog")
     selected = {}
 
-    def include(key, origin):
-        if starts.get(key) != origin or not origin or key not in proofs:
+    def include(key, origin, *, variant=False):
+        if variant and key in proofs:
+            raise ValueError(f"Unexpected junction proof for detour: {key}")
+        if starts.get(key) != origin or not origin or (not variant and key not in proofs):
             raise ValueError(f"Missing proof or changed route origin: {key}")
         selected[key] = origin
 
@@ -24,8 +29,11 @@ def player_starts(registries, catalog, starts, proofs):
                 include(access["routeId"], access["origin"])
             elif access["level"] != "here":
                 raise ValueError(f"Missing route: {site['siteId']}")
-    for key, row in registries["grace-walks"]["routes"].items():
-        include(key, row[0])
+    # A crater detour inherits its departure, never the original path's junctions.
+    # 陨石坑改道沿用原来的出发赐福，但地形已变，不能沿用原路的岔口。
+    grace = registries["grace-walks"]
+    for key, origin in registered_routes("grace-walks", grace, strict=True):
+        include(key, origin, variant=key not in grace["routes"])
     return selected
 
 

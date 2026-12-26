@@ -16,7 +16,10 @@ class Projection(unittest.TestCase):
                 "sites": {"pool": {"panel": "paper", "secret": True}}, "sameAction": {},
             },
             "player-trails": {"items": {}},
-            "grace-walks": {"routes": {"bridge": ["paper", "pool"]}},
+            "grace-walks": {
+                "routes": {"grace-00000000000001": ["paper", "pool"]},
+                "pairs": {"paper": {"pool": "grace-00000000000001"}},
+            },
         }
 
     def test_legacy_cardinality(self):
@@ -26,12 +29,22 @@ class Projection(unittest.TestCase):
         self.assertEqual(public["player-sources"]["sites"], {"pool": {"panel": "paper"}})
 
     def test_proof_and_origin(self):
-        starts = {"path": "paper", "bridge": "paper", "retired": "paper"}
+        starts = {"path": "paper", "grace-00000000000001": "paper", "retired": "paper"}
         self.assertEqual(player_starts(self.registers, self.catalog, starts, starts),
-                         {"path": "paper", "bridge": "paper"})
+                         {"path": "paper", "grace-00000000000001": "paper"})
         for original, proofs in ((starts, {"path"}), ({**starts, "path": "pool"}, starts)):
             with self.assertRaisesRegex(ValueError, "Missing proof"):
                 player_starts(self.registers, self.catalog, original, proofs)
+
+    def test_crater_inherits_departure_only(self):
+        base, variant = "grace-00000000000001", "grace-00000000000002"
+        self.registers["grace-walks"]["crater"] = {base: [variant, 150, 8]}
+        starts = {"path": "paper", base: "paper", variant: "paper"}
+        proofs = {"path", base}
+        self.assertEqual(player_starts(self.registers, self.catalog, starts, proofs), starts)
+        for original, evidence in (({**starts, variant: "pool"}, proofs), (starts, proofs | {variant})):
+            with self.assertRaisesRegex(ValueError, variant):
+                player_starts(self.registers, self.catalog, original, evidence)
 
     def test_gap_and_direction(self):
         part = {"faces": [[9]], "points": [[1, 2, 3]]}

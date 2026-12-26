@@ -8,7 +8,7 @@
 
 ## 离线安装
 
-安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a4` 和工具包 `1.0.0a10` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
+安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a5` 和工具包 `1.0.0a11` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
 
 ```powershell
 python -m venv .venv
@@ -49,12 +49,12 @@ $candidate = Join-Path $root $path
 已有完整地图和步行资料的安装目录可以用来制作静态分包。打包器按赐福起点分组，并把超过目标大小的单条路线独立装包。制作网页试装版时，先按[目录制作说明](catalog/)生成 `catalog.json`。打包器会核对三个输入文件的内容摘要，把目录压缩后写入清单，并登记解压后的准确字节数。
 
 ```powershell
-& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.14 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
+& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.15 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
 ```
 
 为玩家提供折返与岔口预览时，须先按[路线核验说明](itineraries/)准备精选路线和连接证据。打包器会逐条比对原路摘要、地形锚点和换层方向。
 
-在上面的命令中加上 `--player-only` 并改用空的输出目录，就可以按玩家程序的实际读取范围试装。工具会保留已核验的目录、赐福间步行和旧书签映射。它会在打包前逐条检查原路线与换层证据，再用交付内容的摘要绑定对应的岔口记录。核查用的原表、地形面编号、旧搜索索引和目录以外的路线都留在制作环境。
+在上面的命令中加上 `--player-only` 并改用空的输出目录，就可以按玩家程序的实际读取范围试装。工具会保留已核验的目录、赐福间步行和旧书签映射。工具会按赐福登记表保留陨石坑出现后的改道。玩家只能沿登记方向走这些改道，因为地形变化后原路的岔口证据就失效了。工具会核对其余路线的换层证据，再用交付内容的摘要绑定对应的岔口记录。核查用的原表、地形面编号、旧搜索索引和目录以外的路线都留在制作环境。
 
 清单中的 `projection: player` 标明了这份资料的内容范围。清单中的 `audience` 字段记录了资料的分发范围。`internal` 表示只供内部试装。
 
