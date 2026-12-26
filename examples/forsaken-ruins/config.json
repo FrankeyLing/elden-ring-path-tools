@@ -2,7 +2,7 @@
   "maxCandidateEdges": 32,
   "acceptanceRevisions": {
     "program": "7858fd5a8e7d7a11ec5edf6b6d664e97351dd91f10851221e8b9d2861f61a796",
-    "tools": "11908cb211024bdc0f6c5f100f5c6f9865af273539095286355e83ea7baca323",
+    "tools": "306f679c63c5ad8ef342414a1c0e8f48c91375202a38a4ffd5dabcbe4767f2cd",
     "tests": "0368ceb9377debb565f5eaddd0fb84b6399924c4e5cb0cc78768fe7de2a62bb0"
   },
   "listenHost": "127.0.0.1",
