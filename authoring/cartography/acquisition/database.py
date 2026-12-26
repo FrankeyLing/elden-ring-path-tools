@@ -154,6 +154,10 @@ def merge_relation_variants(rows: list[dict[str, Any]]) -> tuple[dict[str, Any],
     ordered = sorted(rows, key=canonical_json)
     merged = dict(ordered[0])
     for key in ("items", "endpointInstances", "evidence"):
+        # A single declaration already defines the endpoint order used by its access records.
+        # 只有一份声明时直接保留端点顺序，通行记录中的序号才会指向原位置。
+        if key == "endpointInstances" and len(ordered) == 1:
+            continue
         values: list[Any] = []
         seen: set[str] = set()
         for row in ordered:
@@ -169,6 +173,38 @@ def merge_relation_variants(rows: list[dict[str, Any]]) -> tuple[dict[str, Any],
         encoded = canonical_json(row)
         variants.append((index, hashlib.sha256(encoded.encode("utf-8")).hexdigest(), encoded, "canonical" if index == 0 else "merged_duplicate"))
     return merged, variants
+
+
+def _entity_ids(relation: dict) -> set[str]:
+    ids = {item["item"] for item in relation.get("items", [])
+           if isinstance(item, dict) and isinstance(item.get("item"), str)}
+    for value in (relation.get("entityId"), relation.get("from")):
+        if isinstance(value, str) and value:
+            ids.add(value)
+    return ids
+
+
+def _access_key(binding: dict, declarations: list[dict]) -> str:
+    """Resolve an ordinal in its source declarations before merging variants.
+    先在原声明中按序号查找实物，合并变体后再按实物匹配端点。
+    """
+    index = binding["endpointIndex"]
+    entity = binding.get("entityId")
+    label = f"{binding['relationId']}[{index}] for {entity}"
+    keys = set()
+    for row in declarations:
+        if entity and entity not in _entity_ids(row):
+            continue
+        endpoints = row.get("endpointInstances", [])
+        if not isinstance(endpoints, list) or index >= len(endpoints) or not isinstance(endpoints[index], dict):
+            raise ValueError(f"Missing access endpoint: {label}")
+        keys.add(endpoint_physical_key(endpoints[index]))
+    if len(keys) != 1:
+        raise ValueError(f"Expected one physical access endpoint: {label}")
+    key = keys.pop()
+    if binding.get("endpointPhysicalKey", key) != key:
+        raise ValueError(f"Conflicting physical access endpoint: {label}")
+    return key
 
 
 def build(
@@ -254,7 +290,7 @@ def build(
             for condition_id in (graph_edges_by_id.get(str(edge_id), {}).get("requires") or [])
         })
 
-    formal_access_by_endpoint: dict[tuple[str, int], dict[str, set[str]]] = {}
+    access_by_relation: dict[str, list[dict]] = {}
     for binding in formal_access_payload.get("records", []):
         relation_id = binding.get("relationId")
         endpoint_index = binding.get("endpointIndex")
@@ -262,16 +298,13 @@ def build(
         if (
             not isinstance(relation_id, str)
             or not relation_id
-            or not isinstance(endpoint_index, int)
+            or type(endpoint_index) is not int
             or endpoint_index < 0
             or not isinstance(route_node_id, str)
             or not route_node_id
         ):
             raise ValueError("formal acquisition access binding has an invalid endpoint key")
-        by_node = formal_access_by_endpoint.setdefault((relation_id, endpoint_index), {})
-        by_node.setdefault(route_node_id, set()).update(
-            formal_route_condition_ids.get(str(binding.get("routeId")), [])
-        )
+        access_by_relation.setdefault(relation_id, []).append(binding)
 
     out.parent.mkdir(parents=True, exist_ok=True)
     # Reclaim only abandoned staging files before starting a new build.
@@ -449,6 +482,9 @@ def build(
         grouped_relations: dict[str, list[dict[str, Any]]] = {}
         for relation in relations:
             grouped_relations.setdefault(relation["id"], []).append(relation)
+        missing = access_by_relation.keys() - grouped_relations.keys()
+        if missing:
+            raise ValueError(f"Missing formal access relations: {sorted(missing)}")
         merged_relations = []
         for relation_id in sorted(grouped_relations):
             merged, variants = merge_relation_variants(grouped_relations[relation_id])
@@ -470,12 +506,14 @@ def build(
             )
         for relation in merged_relations:
             relation_id = relation["id"]
+            access_by_key: dict[str, dict[str, set[str]]] = {}
             formal_relation_conditions: dict[str, set[str]] = {}
-            for (bound_relation_id, _endpoint_index), by_node in formal_access_by_endpoint.items():
-                if bound_relation_id != relation_id:
-                    continue
-                for node_id, condition_ids in by_node.items():
-                    formal_relation_conditions.setdefault(str(node_id), set()).update(condition_ids)
+            for binding in access_by_relation.get(relation_id, []):
+                key = _access_key(binding, grouped_relations[relation_id])
+                node = binding["routeNodeId"]
+                conditions = formal_route_condition_ids.get(str(binding.get("routeId")), [])
+                access_by_key.setdefault(key, {}).setdefault(node, set()).update(conditions)
+                formal_relation_conditions.setdefault(node, set()).update(conditions)
             if formal_relation_conditions:
                 existing_relation_binding = relation.get("topologyBinding") or {}
                 relation["topologyBinding"] = {
@@ -533,14 +571,9 @@ def build(
                 endpoint_id for endpoint_id, _basis in identity_rows if endpoint_id
             )
             physical_key_counts = Counter(key for key in physical_keys if key)
-            relation_entity_ids = {
-                item.get("item")
-                for item in relation.get("items", [])
-                if isinstance(item, dict) and isinstance(item.get("item"), str)
-            }
-            for value in (relation.get("entityId"), relation.get("from")):
-                if isinstance(value, str) and value:
-                    relation_entity_ids.add(value)
+            if any(physical_key_counts[key] != 1 for key in access_by_key):
+                raise ValueError(f"Ambiguous merged access endpoint: {relation_id}")
+            relation_entity_ids = _entity_ids(relation)
             for endpoint_index, endpoint in enumerate(endpoint_records):
                 if not isinstance(endpoint, dict):
                     quarantine_rows.append((
@@ -581,9 +614,7 @@ def build(
                         endpoint_value["plannableRouteNodeId"] = formal_binding.get(
                             "endpointNodeId"
                         )
-                formal_route_conditions = formal_access_by_endpoint.get(
-                    (relation_id, endpoint_index), {}
-                )
+                formal_route_conditions = access_by_key.get(physical_key, {})
                 formal_route_nodes = sorted(formal_route_conditions)
                 if formal_route_nodes:
                     existing_binding = endpoint_value.get("topologyBinding") or {}
