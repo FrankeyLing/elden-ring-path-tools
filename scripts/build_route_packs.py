@@ -19,7 +19,7 @@ from scripts.snapshot_reader import (
 
 DEFAULT_TARGET = 1_048_576
 FORMAT = 1
-TOOL_VERSION = "1.0.0-alpha.2"
+TOOL_VERSION = "1.0.0-alpha.3"
 
 
 def digest(content: bytes) -> str:
@@ -96,7 +96,24 @@ def iter_walks(root: Path, starts: dict, guides: dict, snapshot: str):
         yield Walk(origin, key, read_walk(root, key, origin, snapshot, guides))
 
 
-def assemble(source: Path, output: Path, target: int, program_version: str):
+def attach_catalog(source: Path, output: Path, catalog: Path, pointer: dict) -> dict:
+    """Bind the search projection to the exact registers used for staging.
+    目录必须来自本次装配所用的同一组登记表。
+    """
+    raw = catalog.read_bytes()
+    doc = json.loads(raw)
+    if (doc.get("format") != 1 or doc.get("audience") != "internal"
+            or doc.get("snapshotId") != pointer["snapshotId"]
+            or doc.get("rulesVersion") != pointer["rulesVersion"]):
+        raise ValueError("Incompatible search catalog")
+    expected = {stem: digest(within(source, f"data/{stem}.json").read_bytes())
+                for stem in ("player-guide", "player-sources", "walk-index")}
+    if doc.get("inputs") != expected:
+        raise ValueError("Catalog input changed")
+    return store(output, raw)
+
+
+def assemble(source: Path, output: Path, target: int, program_version: str, *, catalog: Path | None = None):
     source = source.resolve(strict=True)
     output = output.resolve()
     if output == source or output.is_relative_to(source) or target < 1 or not program_version.strip():
@@ -121,6 +138,8 @@ def assemble(source: Path, output: Path, target: int, program_version: str):
     for stem, registry in registries.items():
         registry.pop("activationSequence", None)
         resources[stem] = store(output, canonical_bytes(registry))
+    if catalog is not None:
+        resources["catalog"] = attach_catalog(source, output, catalog, pointer)
     walks = iter_walks(source, starts, registries["player-guide"]["guides"], pointer["snapshotId"])
     stats = write_routes(output, walks, target, resources)
     if pointer != load_active_artifact_manifest(source):
@@ -144,8 +163,9 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--target", type=int, default=DEFAULT_TARGET)
     parser.add_argument("--program-version", required=True)
+    parser.add_argument("--catalog", type=Path)
     args = parser.parse_args()
-    print(json.dumps(assemble(args.root, args.output, args.target, args.program_version), sort_keys=True))
+    print(json.dumps(assemble(args.root, args.output, args.target, args.program_version, catalog=args.catalog), sort_keys=True))
 
 
 if __name__ == "__main__":
