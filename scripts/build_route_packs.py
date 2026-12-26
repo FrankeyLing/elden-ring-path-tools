@@ -14,6 +14,7 @@ from typing import Iterable
 
 from player_delivery import MAP_PREFIX, map_root, map_urls, read_registries, read_walk
 from scripts.editions import TOOL_VERSION
+from scripts.grace_policy import map_audit, travel_policy
 from scripts.snapshot_reader import (
     active_artifact_path_from_manifest, canonical_bytes, load_active_artifact_manifest, within,
 )
@@ -110,10 +111,12 @@ def attach_catalog(source: Path, output: Path, catalog: Path, pointer: dict) -> 
                 for stem in ("player-guide", "player-sources", "walk-index")}
     if doc.get("inputs") != expected:
         raise ValueError("Catalog input changed")
-    return {**store(output, gzip.compress(raw, compresslevel=6, mtime=0)), "codec": "gzip", "unpacked": len(raw)}
+    return {**store(output, gzip.compress(raw, compresslevel=6, mtime=0)), "codec": "gzip",
+            "unpacked": len(raw), "contentSha256": digest(raw)}
 
 
-def assemble(source: Path, output: Path, target: int, program_version: str, *, catalog: Path | None = None):
+def assemble(source: Path, output: Path, target: int, program_version: str, *,
+             catalog: Path | None = None, audit: Path | None = None):
     source = source.resolve(strict=True)
     output = output.resolve()
     if output == source or output.is_relative_to(source) or target < 1 or not program_version.strip():
@@ -135,11 +138,19 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *, c
     for url in sorted(map_urls(source)):
         name = url.removeprefix(MAP_PREFIX)
         resources["maps/" + name] = store(output, within(map_root(source), name).read_bytes())
+    if audit is not None:
+        if catalog is None:
+            raise ValueError("Map audit needs a catalog")
+        guide = registries["player-guide"]
+        guide["travelPolicy"] = travel_policy(source, pointer, guide)
     for stem, registry in registries.items():
         registry.pop("activationSequence", None)
         resources[stem] = store(output, canonical_bytes(registry))
     if catalog is not None:
         resources["catalog"] = attach_catalog(source, output, catalog, pointer)
+    evidence = {}
+    if audit is not None:
+        evidence["mapAudit"] = map_audit(audit, pointer["snapshotId"], resources["catalog"]["contentSha256"])
     walks = iter_walks(source, starts, registries["player-guide"]["guides"], pointer["snapshotId"])
     stats = write_routes(output, walks, target, resources)
     if pointer != load_active_artifact_manifest(source):
@@ -150,7 +161,7 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *, c
         "formatVersion": FORMAT, "minReaderVersion": FORMAT, "audience": "internal",
         "snapshotId": pointer["snapshotId"], "rulesVersion": pointer["rulesVersion"],
         "programVersion": program_version, "toolVersion": TOOL_VERSION,
-        "resources": resources, "statistics": stats,
+        "resources": resources, "statistics": stats, **evidence,
     })
     (output / "manifest.json").write_bytes(manifest)
     return {**stats, "manifest": digest(manifest), "manifestBytes": len(manifest),
@@ -164,8 +175,10 @@ def main():
     parser.add_argument("--target", type=int, default=DEFAULT_TARGET)
     parser.add_argument("--program-version", required=True)
     parser.add_argument("--catalog", type=Path)
+    parser.add_argument("--audit", type=Path)
     args = parser.parse_args()
-    print(json.dumps(assemble(args.root, args.output, args.target, args.program_version, catalog=args.catalog), sort_keys=True))
+    print(json.dumps(assemble(args.root, args.output, args.target, args.program_version,
+                              catalog=args.catalog, audit=args.audit), sort_keys=True))
 
 
 if __name__ == "__main__":
