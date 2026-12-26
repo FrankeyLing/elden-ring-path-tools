@@ -14,7 +14,7 @@ from events.authoring import dialogue_lines
 from player_delivery import read_registries
 from scripts.snapshot_reader import sha256_file
 
-from .audit import methods, read_checks, validate_population
+from .audit import methods, read_checks, source_needs, validate_population
 from .eligibility import resolve, selection
 from .ledger import load_sources
 from .proofs import Proofs
@@ -54,6 +54,8 @@ def audit(args):
     index = EventIndex.read(args.events, args.definitions, local_templates=local_templates(groups.values()))
     dialogue = dialogue_lines(args.talks) if args.talks else {}
     proof = Proofs(raw, investigation, index, book["sites"], dialogue)
+    book = {**book, "sources": {sid: {**row, "needs": source_needs(row, book)}
+                                for sid, row in book["sources"].items()}}
     records = list(methods(catalog, book, groups, checked, walks, proof))
     missing = resolve(records)
     trial = selection(records, missing, True)
@@ -90,7 +92,7 @@ def audit(args):
             outcome = None if candidates else (source.get("status") or "not_listed")
             out.write(encode({
                 "sourceId": sid, "kind": source["kind"], "items": groups[sid]["items"],
-                "withheld": outcome, "relations": groups[sid]["relations"],
+                "withheld": outcome, "relations": groups[sid]["relations"], "needs": source["needs"],
                 "originalRows": groups[sid]["originalRows"], "supplementRows": groups[sid]["supplementRows"],
                 "sites": candidates[0].sites if candidates else [],
                 "excluded": candidates[0].excluded if candidates else {"not_listed": source["sites"]},

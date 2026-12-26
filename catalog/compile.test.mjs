@@ -43,7 +43,7 @@ test('shared route retains only the rewards at the selected site', async t => {
     keysDigest: await digest(Buffer.from([...ids].sort().join('\n') + '\n'))};
   await mkdir(join(root, 'maps'));
   const geometry = await save('maps/summary.json', {...header, rejected: 0});
-  const report = {sourceId: 'actor', kind, withheld: null,
+  const report = {sourceId: 'actor', kind, withheld: null, needs: [],
     sites: sites.map(siteId => ({siteId, claimId: 'actor:' + siteId, routeId: 'shared'}))};
   const vouchers = Object.fromEntries(ids.map((id, i) => [id, {...items[id],
     methods: [{sourceId: 'actor', eligible: i < 2, proofs: ['inspect'], unmet: [], problems: [],

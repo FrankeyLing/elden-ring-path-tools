@@ -4,6 +4,7 @@
 
 from unittest import TestCase
 
+from evidence.audit import source_needs
 from evidence.eligibility import Method, resolve, selection
 from evidence.__main__ import distribution
 from evidence.routes import problem
@@ -45,6 +46,24 @@ class Selection(TestCase):
         first = candidate("different", "a")
         self.assertNotIn("recipe", select(choice, first))
         self.assertIn("recipe", select(choice, first, candidate("other", "b")))
+
+    def test_either_miner_bell_unlocks_the_shop(self):
+        book = {"items": {item: {"sources": [item]} for item in ("a", "b", "token")},
+                "sources": {item: {"rewards": [{"item": item, "param": number}]}
+                            for item, number in (("a", 1), ("b", 2), ("token", 3))}}
+        store = {"kind": "商店购买", "bellEvidence": {"anyBell": [1, 2]},
+                 "needs": [{"item": item, "quantity": 1} for item in book["items"]]}
+        purchase = candidate("shop", "scrap", source_needs(store, book))
+        token = candidate("quest", "token")
+        for name in ("a", "b"):
+            bell = candidate("cave", name)
+            self.assertIn("shop", select(purchase, bell, token))
+            self.assertNotIn("shop", select(purchase, bell))
+        self.assertNotIn("shop", select(purchase, token))
+        with self.assertRaisesRegex(ValueError, "Missing bell"):
+            source_needs({**store, "needs": store["needs"][1:]}, book)
+        with self.assertRaisesRegex(ValueError, "Ambiguous bell"):
+            source_needs({**store, "needs": store["needs"] * 2}, book)
 
     def test_shared_stock_counts_once(self):
         rows = [candidate("north", "ore", stock="merchant"), candidate("south", "ore", stock="merchant"),

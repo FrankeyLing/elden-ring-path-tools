@@ -99,8 +99,8 @@ assert.equal(seen.size, Object.keys(raw.sites).length);
 const document = {format: 1, audience: 'internal', snapshotId: guide.snapshotId, rulesVersion: guide.rulesVersion,
   inputs, items, graces, sources, withdrawn: raw.retiredSites};
 if (options.evidence !== undefined) {
-  await selectVerified(document, options.evidence, options.geometry);
-  await attachDetails(document, raw, guide);
+  const ledger = await selectVerified(document, options.evidence, options.geometry);
+  await attachDetails(document, raw, guide, ledger);
   if (options.categories !== undefined) {
     const verified = await readCategories(options.categories, options['categories-hash'], raw, inputs['player-sources']);
     for (const item of items) if (verified.has(item.id)) item.category = verified.get(item.id);
@@ -230,4 +230,5 @@ async function selectVerified(full, directory, geometry) {
   full.sources = selected;
   full.evidence = {catalogSha256, geometry: audit.inputs.geometry, audit: await digest(summary),
     selection: audit.reports['structural.json'], releaseAllowed: false};
+  return ledger;
 }

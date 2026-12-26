@@ -34,6 +34,10 @@ A recipe is eligible only when all required ingredients have a source. A chain o
 
 核查工具先排除撤回的地点、未证实的触发条件和无法抵达的路线，再沿材料和任务依赖逐层追查取法。多家商人共用的库存只计算一次。若两个物品只能互相转换，玩家必须先从其他途径取得其中一件。人物是否完成前置任务由查询时的进度记录判断。
 
+The Twin Maiden Husks accept either of two miner bells for Glintstone Scrap. Each alternative must have a distinct, verified award number. The catalog reads these requirements from the source ledger.
+
+孪生老妪出售崩裂辉石的货单接受两种矿工铃珠中的任意一种。核查程序会从奖励记录逐一核对两种铃珠的编号，再将可供选择的物品写入来源记录。如果其中一种铃珠没有可靠取法，玩家也可以用另一种解锁货单。
+
 ## Frozen results / 冻结批次
 
 The six quest branches use the 365 files under `talkesd-py-by-map`. For example, the Lusat event waits for Sellen’s progress and one of two conversations. The evaluator replays both paths, drops each required flag in turn, and tests the collected state. The actor must point to consecutive guaranteed awards sharing one collection flag. Without `--talks`, these branches stay unresolved.

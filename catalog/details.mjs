@@ -65,7 +65,7 @@ function actions(source, details) {
     details.warning = details.flags[0] || source.action;
 }
 
-export async function attachDetails(document, raw, guide) {
+export async function attachDetails(document, raw, guide, ledger) {
   const listed = new Map(document.sources.map(source => [source.sourceId, source]));
   function requirement(row) {
     const need = {itemId: row.item, name: row.name, quantity: row.quantity, role: row.role ?? 'required'};
@@ -87,8 +87,11 @@ export async function attachDetails(document, raw, guide) {
         rollSummary, discovery, draws, attachedTo, needs: needs?.map(requirement),
         sharedId: sharedId(raw, row.sourceId, grant)};
     });
+    const needs = ledger.get(row.sourceId).needs;
+    const identity = n => [n.item, n.quantity, n.sources];
+    assert.deepEqual(needs.map(identity), (original.needs ?? []).map(identity), row.sourceId);
     const details = {
-      mode, needs: (original.needs ?? []).map(requirement), rewards,
+      mode, needs: needs.map(requirement), rewards,
       flags: original.flags ?? [], repeat: original.repeat ?? '',
       alternatives: (original.alternatives ?? []).filter(id => listed.has(id)),
     };

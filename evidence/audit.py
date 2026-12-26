@@ -94,6 +94,31 @@ def _sites(row, source, group, book, walks, places, routes, proofs):
     return approved, dict(excluded)
 
 
+def source_needs(source, book):
+    """Match each interchangeable bell to a distinct award before relaxing a requirement.
+    先逐颗核对铃珠的奖励编号，确认无误后才按任选其一处理。
+    """
+    needs = source["needs"]
+    bells = source.get("bellEvidence", {}).get("anyBell")
+    if bells is None:
+        return needs
+    require(source["kind"] == "商店购买" and len(set(bells)) == len(bells) >= 2, "Invalid bell alternatives")
+    remaining, result = set(bells), []
+    for need in needs:
+        item = need["item"]
+        params = {grant.get("param") for sid in book["items"][item]["sources"]
+                  for grant in book["sources"][sid]["rewards"] if grant["item"] == item}
+        if not params.intersection(bells):
+            require(need.get("role") != "oneOf", "Overlapping alternative groups")
+            result.append(need)
+            continue
+        require(len(params) == 1 and params <= remaining and need["quantity"] == 1, "Ambiguous bell award")
+        remaining.difference_update(params)
+        result.append({**need, "role": "oneOf"})
+    require(not remaining, "Missing bell award")
+    return result
+
+
 def _needs(source, grants):
     needs = list(source["needs"])
     for grant in grants:
