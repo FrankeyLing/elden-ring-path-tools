@@ -4,24 +4,16 @@
 """
 from __future__ import annotations
 
-import hashlib
-import json
 from collections import defaultdict
 from typing import Any, Iterable
+
+from scripts.snapshot_reader import canonical_text, content_digest
 
 
 class SharedTopologyError(ValueError):
     """Report a malformed or disconnected shared route graph.
     报告共用路网的格式错误或断路。
     """
-
-
-def canonical(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-
-
-def digest(value: Any) -> str:
-    return hashlib.sha256(canonical(value).encode("utf-8")).hexdigest()
 
 
 def edge_identity(edge: dict[str, Any]) -> dict[str, Any]:
@@ -41,7 +33,7 @@ def edge_identity(edge: dict[str, Any]) -> dict[str, Any]:
 
 
 def edge_key(edge: dict[str, Any]) -> str:
-    return digest(edge_identity(edge))
+    return content_digest(edge_identity(edge))
 
 
 def _require_string(value: Any, label: str) -> str:
@@ -195,7 +187,7 @@ def isolate_document(document: dict[str, Any]) -> dict[str, Any]:
             eid = edge.get("edgeId") if isinstance(edge, dict) else None
             try:
                 _edge_map([edge])
-                if eid in conflicted or (eid in edges and canonical(edges[eid]) != canonical(edge)):
+                if eid in conflicted or (eid in edges and canonical_text(edges[eid]) != canonical_text(edge)):
                     edges.pop(eid, None); conflicted.add(eid)
                     raise SharedTopologyError('conflicting edge identity')
                 edges[eid] = edge

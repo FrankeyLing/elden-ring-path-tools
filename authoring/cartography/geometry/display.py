@@ -17,6 +17,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from scripts.acquisition_execution import read_json
+
 ROOT = Path.cwd().resolve(strict=True)
 from cartography.geometry.shared import edge_key  # noqa: E402
 
@@ -43,10 +45,6 @@ CROSS_MAP_MECHANISMS = {"portal", "spirit_spring"}
 #: 样本中有效路段长 3.5 至 181.4 个像素。两条误连大陆两端的路段长 3,037 和 4,933 个像素，
 #: 因此阈值取在两组之间。
 MAX_LINK_PIXELS = 400.0
-
-
-def _load(path: Path) -> Any:
-    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def _anchor_index(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -148,10 +146,10 @@ def render_kind(mechanism: str | None) -> str:
 
 
 def build() -> dict[str, Any]:
-    graph = _load(GRAPH)
-    registry = _load(REGISTRY)
-    shared_topology = _load(SHARED_TOPOLOGY)
-    anchors = _anchor_index(_load(ANCHORS))
+    graph = read_json(GRAPH)
+    registry = read_json(REGISTRY)
+    shared_topology = read_json(SHARED_TOPOLOGY)
+    anchors = _anchor_index(read_json(ANCHORS))
     edge_by_id = {edge.get("id"): edge for edge in graph.get("edges") or []}
     node_by_id = {node.get("id"): node for node in graph.get("nodes") or []}
 

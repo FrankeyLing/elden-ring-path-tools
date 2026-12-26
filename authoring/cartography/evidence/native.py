@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 from typing import NamedTuple
 
+from scripts.snapshot_reader import canonical_text, content_digest
 from cartography.inputs import game_snapshot_root
 
 ROOT = Path.cwd().resolve(strict=True)
@@ -22,9 +23,6 @@ def read(path):
     raw = path.read_bytes()
     FILES[str(path.relative_to(SNAP)).replace('\\','/')] = hashlib.sha256(raw).hexdigest()
     return json.loads(raw)
-
-def canonical(value):
-    return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'))
 
 @lru_cache(maxsize=12)
 def table(name):
@@ -91,7 +89,7 @@ def native_instance(value):
     if sum(p.identity() == part.identity() for p in parts) > 1:
         identity.append(part.ordinal)
     return {
-        "physicalKey": "native:" + hashlib.sha256(canonical(identity).encode()).hexdigest(),
+        "physicalKey": "native:" + content_digest(identity),
         "mapId": mid, "part": name, "sourceOrdinal": part.ordinal, "npcParamId": part.npc,
         "position": part.position, "nativeIdentity": identity,
     }, None
@@ -294,7 +292,7 @@ def build():
          'crossDomainInstances':sum(len(v['lanes'])>1 for v in instances.values())}
     (OUT/'native-facts.json').write_text(json.dumps(out,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     for name,rows in [('native-fact-records',records),('route-native-joins',route_rows),('topology-assertions',topology),('physical-instances',[dict(v,lanes=sorted(v['lanes'])) for v in instances.values()])]:
-        (OUT/(name+'.jsonl')).write_text(''.join(canonical(r)+'\n' for r in rows),encoding='utf-8')
+        (OUT/(name+'.jsonl')).write_text(''.join(canonical_text(r)+'\n' for r in rows),encoding='utf-8')
     print(json.dumps({'entities':len(summary),'physicalInstances':len(instances),'crossDomainInstances':out['crossDomainInstances'],'counts':out['countsByDomain']},ensure_ascii=False))
     return out
 

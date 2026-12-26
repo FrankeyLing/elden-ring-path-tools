@@ -4,8 +4,9 @@
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
+
+from scripts.acquisition_execution import read_json
 
 ROOT = Path.cwd().resolve(strict=True)
 from cartography.evidence.cache import EvidenceCache  # noqa: E402
@@ -17,13 +18,9 @@ ROUTES = ENTITIES / "formal-composable-acquisition-routes-v5.json"
 CACHE = ROOT / ".local-work" / "evidence-cache" / "evidence-cache.json"
 
 
-def read(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
 def build() -> dict:
-    source_payload = read(SOURCE_MANIFEST)
-    route_payload = read(ROUTES)
+    source_payload = read_json(SOURCE_MANIFEST)
+    route_payload = read_json(ROUTES)
     cache = EvidenceCache(CACHE, root=ROOT)
     cache.begin()
     for source in sorted(source_payload.get("sources", []), key=lambda row: str(row.get("sourceId"))):

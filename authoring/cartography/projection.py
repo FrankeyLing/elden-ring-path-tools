@@ -21,7 +21,6 @@ from urllib.parse import urlparse
 
 from cartography.geometry.shared import (  # noqa: E402
     SharedTopologyError,
-    canonical as shared_canonical,
     edge_key as shared_edge_key,
     isolate_document as validate_shared_topology,
 )
@@ -30,13 +29,16 @@ from cartography.evidence import review as validator
 from cartography.geometry import display
 from cartography.geometry.calibration import display_calibrations, project_pixel
 from cartography.inputs import failpoint
-from scripts.snapshot_reader import CANDIDATE_NAME, canonical_relative, sha256_file, snapshot_content_id
+from scripts.snapshot_reader import (
+    CANDIDATE_NAME, canonical_relative, content_digest, sha256_file, snapshot_content_id,
+)
 from cartography.inputs import game_snapshot_root
 from scripts.acquisition_execution import (  # noqa: E402
     ExecutionMetrics,
     QUALIFICATION_LOGIC_VERSION,
     build_dependency_manifest,
     incremental_plan,
+    read_json,
     write_json_atomic,
 )
 
@@ -162,7 +164,7 @@ def runtime_snapshot_targets() -> list[str]:
     ]
     # A partial directory glob used to hide missing packages.
     # 逐项核对清单，避免目录缺少分包时误把剩余文件当成完整输入。
-    packages = read(ROOT / "data/v1/packages/manifest.json")["packages"]
+    packages = read_json(ROOT / "data/v1/packages/manifest.json")["packages"]
     if not packages:
         raise ValueError("empty package manifest")
     for package in packages:
@@ -199,10 +201,10 @@ def emit_runtime_snapshot(program_version: str, tool_version: str) -> dict[str, 
              "blockedRoutes": display_summary.get("blockedRouteCount")}, ensure_ascii=False))
     v5_sha256 = hashlib.sha256(REGISTRY.read_bytes()).hexdigest()
     routing_context = build_routing_context_artifact(
-        database, read(REGISTRY), v5_sha256=v5_sha256
+        database, read_json(REGISTRY), v5_sha256=v5_sha256
     )
     write_json_atomic(ROUTING_CONTEXT, routing_context)
-    rules = read(ROOT / "data/maintenance/impact-rules.json")
+    rules = read_json(ROOT / "data/maintenance/impact-rules.json")
     return ArtifactSnapshotPublisher(ROOT).stage(
         runtime_snapshot_targets(), label="composable-route-v5",
         program_version=program_version, tool_version=tool_version,
@@ -210,20 +212,11 @@ def emit_runtime_snapshot(program_version: str, tool_version: str) -> dict[str, 
     )
 
 
-def read(path: Path) -> Any:
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
 def write(path: Path, value: Any) -> None:
     started = time.perf_counter()
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     if BUILD_METRICS is not None:
         BUILD_METRICS.add("container_write", seconds=time.perf_counter() - started, detail=str(path.relative_to(ROOT)))
-
-
-def canonical(value: Any) -> str:
-    payload = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def normal_map_id(value: Any) -> str:
@@ -295,7 +288,7 @@ def iter_routes(*, report: Path | None = None) -> list[dict[str, Any]]:
     isolation = []
     for path in sorted(BATCH_DIR.glob("*.json")):
         try:
-            batch = read(path)
+            batch = read_json(path)
             if not isinstance(batch, dict) or batch.get("schema") not in {
                 "elden-ring-route-batch-v5@1", "elden-ring-composable-route-batch@1",
             }:
@@ -312,12 +305,12 @@ def iter_routes(*, report: Path | None = None) -> list[dict[str, Any]]:
             isolation.append({"path": path.name, "reason": str(exc)})
     routes = []
     for route_id, variants in sorted(grouped.items()):
-        digests = {canonical(r) for _, r in variants}
+        digests = {content_digest(r) for _, r in variants}
         route = dict(variants[0][1])
         if len(digests) > 1:
             route["_integrationConflict"] = "same routeId has distinct frozen declarations"
             isolation.append({"routeId": route_id, "reason": route["_integrationConflict"],
-                              "variants": [{"path": name, "sha256": canonical(r)} for name, r in variants]})
+                              "variants": [{"path": name, "sha256": content_digest(r)} for name, r in variants]})
         routes.append(route)
     if report is not None:
         write_json_atomic(report, {"records": isolation})
@@ -334,12 +327,12 @@ def _block_cache_key() -> str:
     """Identify the source manifest that owns a cached set of text blocks.
     用摘要标识这组缓存文本所属的来源清单。
     """
-    return canonical(read(BLOCK_MANIFEST))
+    return content_digest(read_json(BLOCK_MANIFEST))
 
 
 def _load_block_text_cache(key: str) -> dict[str, dict[str, Any]]:
     try:
-        payload = read(_BLOCK_TEXT_CACHE)
+        payload = read_json(_BLOCK_TEXT_CACHE)
     except (OSError, TypeError, ValueError, json.JSONDecodeError):
         return {}
     if not isinstance(payload, dict) or payload.get("schema") != "elden-ring-v5-block-text-cache@1":
@@ -359,12 +352,12 @@ def _save_block_text_cache(key: str, entries: dict[str, dict[str, Any]]) -> None
 
 
 def block_lookup(metrics: ExecutionMetrics | None = None, *, persist_cache: bool = True) -> SourceBlockLookup:
-    manifest = read(BLOCK_MANIFEST)
+    manifest = read_json(BLOCK_MANIFEST)
     rows = manifest.get("blocks", [])
     cache_key = _block_cache_key()
     cache = _load_block_text_cache(cache_key)
     fresh: dict[str, dict[str, Any]] = {}
-    sources = read(SOURCES).get("sources", [])
+    sources = read_json(SOURCES).get("sources", [])
     source_by_id = {row.get("sourceId"): row for row in sources}
     lookup = SourceBlockLookup()
     folded_rows: dict[str, list[tuple[Any, str, dict[str, Any]]]] = {}
@@ -457,7 +450,7 @@ def atom_block(atom: dict[str, Any], lookup: dict[tuple[str, str], dict[str, Any
 
 def candidate_by_key() -> dict[tuple[str, int], dict[str, Any]]:
     result: dict[tuple[str, int], dict[str, Any]] = {}
-    for row in read(CANDIDATES).get("records", []):
+    for row in read_json(CANDIDATES).get("records", []):
         key = (row.get("relationId"), row.get("endpointIndex"))
         result.setdefault(key, row)
     return result
@@ -469,7 +462,7 @@ def semantic_review() -> dict[str, dict[str, Any]]:
     """
     if not REVIEW.is_file():
         raise ValueError(f"missing explicit V5 semantic review: {REVIEW}")
-    payload = read(REVIEW)
+    payload = read_json(REVIEW)
     rows = payload.get("routes", [])
     if not isinstance(rows, list):
         raise ValueError("V5 semantic repair review routes must be a list")
@@ -500,7 +493,7 @@ def qualify_formal_routes(
     """
     if not FROZEN_FACTS.is_file():
         raise ValueError(f"missing frozen review facts: {FROZEN_FACTS}")
-    payload = read(FROZEN_FACTS)
+    payload = read_json(FROZEN_FACTS)
     if payload.get("schema") != "elden-ring-v5-semantic-repair-facts@1":
         raise ValueError(f"unexpected frozen review facts schema: {payload.get('schema')!r}")
     facts = {
@@ -511,7 +504,7 @@ def qualify_formal_routes(
     previous_cache: dict[str, dict[str, Any]] = {}
     if QUALIFICATION_CACHE.is_file():
         try:
-            cache_payload = read(QUALIFICATION_CACHE)
+            cache_payload = read_json(QUALIFICATION_CACHE)
             if cache_payload.get("schema") == "elden-ring-v5-qualification-cache@1":
                 previous_cache = cache_payload.get("routes", {})
         except (OSError, TypeError, ValueError, json.JSONDecodeError):
@@ -1080,7 +1073,7 @@ def _source_manifest() -> dict[str, dict[str, Any]]:
     global _SOURCE_MANIFEST_CACHE
     if _SOURCE_MANIFEST_CACHE is None:
         try:
-            payload = read(SOURCES)
+            payload = read_json(SOURCES)
             _SOURCE_MANIFEST_CACHE = {
                 str(row.get("sourceId")): row
                 for row in payload.get("sources", [])
@@ -1227,7 +1220,7 @@ def shared_topology_document() -> dict[str, Any]:
     if not SHARED_TOPOLOGY.is_file():
         raise ValueError(f"missing shared topology adapter: {SHARED_TOPOLOGY}")
     try:
-        return validate_shared_topology(read(SHARED_TOPOLOGY))
+        return validate_shared_topology(read_json(SHARED_TOPOLOGY))
     except SharedTopologyError as exc:
         raise ValueError(f"invalid shared topology adapter: {exc}") from exc
 
@@ -1291,7 +1284,7 @@ def build_shared_projection(
         for node in scene.get("nodes", []):
             try:
                 _, ep = relation_endpoint(acquisitions, node)
-                if node.get("reviewedEndpointSha256") and canonical(ep) != node["reviewedEndpointSha256"]:
+                if node.get("reviewedEndpointSha256") and content_digest(ep) != node["reviewedEndpointSha256"]:
                     raise ValueError("reviewed endpoint changed")
                 if node.get("reviewedPhysicalEndpoint") and any(
                     ep.get(k) != v for k, v in node["reviewedPhysicalEndpoint"].items()
@@ -1336,8 +1329,8 @@ def build_shared_projection(
                     "entityId": binding["entityId"], "relationId": relation_id,
                     "endpointIndex": binding["endpointIndex"], "routeNodeId": node_id,
                     "method": binding["method"], "mapId": normal_map_id(endpoint.get("map")),
-                    "relationSha256": canonical(relation), "endpointSha256": canonical(endpoint),
-                    "endpointPhysicalKey": "sha256:" + canonical(physical_identity(endpoint)),
+                    "relationSha256": content_digest(relation), "endpointSha256": content_digest(endpoint),
+                    "endpointPhysicalKey": "sha256:" + content_digest(physical_identity(endpoint)),
                     "sourceIdentity": source_identity(relation, endpoint),
                     "conditionState": "satisfied" if actual_mode == "none" else "requires_state",
                 })
@@ -1416,7 +1409,7 @@ def build_registry(
         route = route if isinstance(route, dict) else {}
         route_id = route.get("routeId") or f"invalid-route-{route_index:04d}"
         originally_formal = route_id in formal_route_ids
-        dependency_digest = canonical([dependency_routes.get(route_id, {}).get("digest"),
+        dependency_digest = content_digest([dependency_routes.get(route_id, {}).get("digest"),
                                        (review_rows or {}).get(route_id)])
         cached_fragment = projection_cache.get(route_id, {})
         # Include the rule version in the cache key because revised checks can change an unchanged
@@ -1477,9 +1470,9 @@ def build_registry(
                         "routeNodeId": route["endpointNodeId"],
                         "method": route["method"],
                         "mapId": normal_map_id(endpoint.get("map")),
-                        "relationSha256": canonical(relation),
-                        "endpointSha256": canonical(endpoint),
-                        "endpointPhysicalKey": "sha256:" + canonical(physical_identity(endpoint)),
+                        "relationSha256": content_digest(relation),
+                        "endpointSha256": content_digest(endpoint),
+                        "endpointPhysicalKey": "sha256:" + content_digest(physical_identity(endpoint)),
                         "sourceIdentity": source_identity(relation, endpoint),
                     })
             for edge_index, edge in enumerate(edges):
@@ -1555,7 +1548,7 @@ def build_registry(
                     "mapId": normal_map_id(endpoint.get("map")),
                     "originNodeId": route["originNodeId"],
                     "endpointNodeId": route["endpointNodeId"],
-                    "endpointPhysicalKey": "sha256:" + canonical(physical_identity(endpoint)),
+                    "endpointPhysicalKey": "sha256:" + content_digest(physical_identity(endpoint)),
                     "pathNodeIds": list(route["pathNodeIds"]),
                     "pathEdgeIds": path_edge_ids,
                     "bindingIds": binding_ids,
@@ -2036,7 +2029,7 @@ def tile_calibrations() -> dict[str, dict[str, Any]]:
     path = ENTITIES / "player-entity-map-projection-candidates.json"
     calibrations: dict[str, dict[str, Any]] = {}
     if path.is_file():
-        payload = read(path)
+        payload = read_json(path)
         calibrations = {
             str(row["mapId"]): row
             for row in payload.get("calibrations", [])
@@ -2045,7 +2038,7 @@ def tile_calibrations() -> dict[str, dict[str, Any]]:
     anchors_path = ENTITIES / "formal-map-anchor-index.json"
     if not anchors_path.is_file():
         return calibrations
-    for map_id, row in display_calibrations(read(anchors_path)).items():
+    for map_id, row in display_calibrations(read_json(anchors_path)).items():
         calibrations.setdefault(map_id, row)
     return calibrations
 
@@ -2097,7 +2090,7 @@ def reviewed_route_status() -> dict[str, str]:
     按路线读取复核状态。台账不可读时，没有依据撤下锚点。
     """
     try:
-        payload = read(SEMANTIC_REVIEWS)
+        payload = read_json(SEMANTIC_REVIEWS)
     except (OSError, TypeError, ValueError, json.JSONDecodeError):
         return {}
     rows = payload.get("reviews")
@@ -2162,8 +2155,8 @@ def expected_occurrence_nodes() -> dict[str, str]:
     列出每个必要节点所依据的已验证路线，便于复核锚点。
     """
     try:
-        evidence = read(OCCURRENCE_EVIDENCE)
-        reviews = read(SEMANTIC_REVIEWS)
+        evidence = read_json(OCCURRENCE_EVIDENCE)
+        reviews = read_json(SEMANTIC_REVIEWS)
     except (OSError, TypeError, ValueError, json.JSONDecodeError):
         return {}
     verified = {
@@ -2186,7 +2179,7 @@ def expected_shared_nodes() -> set[str]:
     核对预期节点时也要包含共用路线引用的节点，即使暂时无法定位。
     """
     try:
-        shared = read(SHARED_TOPOLOGY)
+        shared = read_json(SHARED_TOPOLOGY)
     except (OSError, TypeError, ValueError, json.JSONDecodeError):
         return set()
     nodes: set[str] = set()
@@ -2427,7 +2420,7 @@ def rebuild_player_and_packages() -> None:
         [sys.executable, "cartography.evidence.build"],
     ]
     package_dir = ROOT / "data/v1/packages"
-    generated_at = read(package_dir / "manifest.json")["generatedAt"]
+    generated_at = read_json(package_dir / "manifest.json")["generatedAt"]
     commands.append([
         sys.executable, "cartography.geometry.packages",
         "--graph", str(GRAPH), "--out", str(package_dir), "--generated-at", generated_at,
@@ -2450,7 +2443,7 @@ def rebuild_player_and_packages() -> None:
 def previous_outputs_match(catalog_digest: str) -> bool:
     if not EXECUTION_METRICS.is_file():
         return False
-    previous = read(EXECUTION_METRICS)
+    previous = read_json(EXECUTION_METRICS)
     if previous.get("catalogInputs") != catalog_digest:
         return False
     files = {}
@@ -2469,7 +2462,7 @@ def catalog_inputs_digest() -> str:
                  ENTITIES / "route-display-geometry-v1.json"}
     inputs = [ROOT / ".local-work/central-integration/native-facts.json",
               ROOT / "data/v1/zh-cn/official-zh-mapping.json", *ENTITIES.glob("*.json")]
-    return canonical({path.relative_to(ROOT).as_posix(): sha256_file(path)
+    return content_digest({path.relative_to(ROOT).as_posix(): sha256_file(path)
                       for path in inputs if path not in generated and path.is_file()})
 
 
@@ -2514,28 +2507,28 @@ def build(program_version: str, tool_version: str) -> dict[str, Any]:
             "status": "candidate",
             "reason": f"Unknown review status {status!r}; isolated pending a valid route-specific decision.",
         }
-    acquisition_payload = read(ACQUISITIONS)
+    acquisition_payload = read_json(ACQUISITIONS)
     acquisitions = {row.get("id"): row for row in acquisition_payload.get("relations", []) if row.get("id")}
-    entities = {row.get("id"): row for row in read(ENTITY_REGISTRY).get("entities", []) if row.get("id")}
+    entities = {row.get("id"): row for row in read_json(ENTITY_REGISTRY).get("entities", []) if row.get("id")}
     shop_conditions = {
         row.get("relationId"): row
-        for row in read(MATERIAL_SHOP_BATCH).get("canonicalShopRelations", [])
+        for row in read_json(MATERIAL_SHOP_BATCH).get("canonicalShopRelations", [])
         if row.get("relationId")
     }
     lookup = block_lookup(BUILD_METRICS)
     source_digest_parts: dict[str, list[dict[str, Any]]] = {}
     for (source_id, text), row in lookup.items():
         source_digest_parts.setdefault(source_id, []).append({
-            "text": canonical(text),
+            "text": content_digest(text),
             "manifestSha256": row.get("sha256"),
         })
     for source_id, failures in lookup.failures.items():
         source_digest_parts.setdefault(source_id, []).append({"failures": sorted(failures)})
     source_digests = {
-        source_id: canonical(sorted(parts, key=lambda value: canonical(value)))
+        source_id: content_digest(sorted(parts, key=lambda value: content_digest(value)))
         for source_id, parts in sorted(source_digest_parts.items())
     }
-    frozen_payload = read(FROZEN_FACTS)
+    frozen_payload = read_json(FROZEN_FACTS)
     frozen_rows = {
         row.get("routeId"): row
         for row in frozen_payload.get("routes", [])
@@ -2548,12 +2541,12 @@ def build(program_version: str, tool_version: str) -> dict[str, Any]:
         source_digests=source_digests,
         acquisitions=acquisitions,
         global_digests={
-            "candidateRegistry": canonical(read(CANDIDATES)),
-            "dispositions": canonical(read(DISPOSITIONS)),
-            "sharedTopology": canonical(read(SHARED_TOPOLOGY)),
-            "centralInputs": canonical(read(ROOT / "data/v1/central-integration/input-provenance.json")),
-            "centralReviews": canonical(read(ROOT / "data/v1/central-integration/adjudications.json")),
-            "runtimeAcquisitionContext": canonical({
+            "candidateRegistry": content_digest(read_json(CANDIDATES)),
+            "dispositions": content_digest(read_json(DISPOSITIONS)),
+            "sharedTopology": content_digest(read_json(SHARED_TOPOLOGY)),
+            "centralInputs": content_digest(read_json(ROOT / "data/v1/central-integration/input-provenance.json")),
+            "centralReviews": content_digest(read_json(ROOT / "data/v1/central-integration/adjudications.json")),
+            "runtimeAcquisitionContext": content_digest({
                 "schema": "elden-ring-routing-acquisition-context@1",
                 "endpointIdentity": "registered-identity-v1",
                 "routeBinding": "relation-plus-physical-key-v1",
@@ -2564,14 +2557,14 @@ def build(program_version: str, tool_version: str) -> dict[str, Any]:
     previous_dependency = {}
     if DEPENDENCY_MANIFEST.is_file():
         try:
-            previous_dependency = read(DEPENDENCY_MANIFEST)
+            previous_dependency = read_json(DEPENDENCY_MANIFEST)
         except (OSError, TypeError, ValueError, json.JSONDecodeError):
             previous_dependency = {}
     dependency_plan = incremental_plan(previous_dependency, dependency_manifest)
     projection_cache: dict[str, dict[str, Any]] = {}
     if PROJECTION_CACHE.is_file():
         try:
-            projection_payload = read(PROJECTION_CACHE)
+            projection_payload = read_json(PROJECTION_CACHE)
             if projection_payload.get("schema") == "elden-ring-v5-projection-cache@1":
                 projection_cache = projection_payload.get("routes", {})
         except (OSError, TypeError, ValueError, json.JSONDecodeError):
@@ -2589,7 +2582,7 @@ def build(program_version: str, tool_version: str) -> dict[str, Any]:
     shared_document = shared_topology_document()
     with BUILD_METRICS.timed("projection", detail="shared-topology"):
         shared = build_shared_projection(shared_document, acquisitions, lookup)
-    disposition_payload = read(DISPOSITIONS)
+    disposition_payload = read_json(DISPOSITIONS)
     if disposition_payload.get("schema") != "elden-ring-composable-route-v5-dispositions@1":
         raise ValueError(f"unexpected V5 disposition schema: {disposition_payload.get('schema')!r}")
     dispositions = disposition_payload.get("records")
@@ -2634,8 +2627,8 @@ def build(program_version: str, tool_version: str) -> dict[str, Any]:
         "frozenRevocationErrors": frozen_errors,
         "buildRevokedRouteIds": sorted(build_revoked_ids),
     }
-    graph = read(GRAPH)
-    central_review = read(ROOT / "data/v1/central-integration/adjudications.json")
+    graph = read_json(GRAPH)
+    central_review = read_json(ROOT / "data/v1/central-integration/adjudications.json")
     central_conditions = central_review.get("conditions", [])
     condition_ids = {r["id"] for r in central_conditions}
     graph["conditions"] = [r for r in graph.get("conditions", []) if r["id"] not in condition_ids] + central_conditions
@@ -2644,7 +2637,7 @@ def build(program_version: str, tool_version: str) -> dict[str, Any]:
     with BUILD_METRICS.timed("projection", detail="graph"):
         project_graph(graph, active_formal_routes, acquisitions, candidates)
         project_shared_graph(graph, shared, acquisitions)
-    formal = read(FORMAL)
+    formal = read_json(FORMAL)
     withdrawn_routes = {r["routeId"] for r in central_review.get("withdrawals", [])}
     formal["records"] = [r for r in formal["records"] if not withdrawn_routes.intersection(r.get("routeEvidenceIds", []))]
     with BUILD_METRICS.timed("projection", detail="formal"):
@@ -2657,7 +2650,7 @@ def build(program_version: str, tool_version: str) -> dict[str, Any]:
             removed_route_ids=route_ids,
         )
         project_shared_formal(formal, shared, acquisitions, entities, shop_conditions)
-    anchors = read(ANCHORS)
+    anchors = read_json(ANCHORS)
     with BUILD_METRICS.timed("projection", detail="anchors"):
         project_anchors(
             anchors,

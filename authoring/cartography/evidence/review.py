@@ -10,6 +10,9 @@ import json
 from pathlib import Path
 from typing import Any
 
+from scripts.acquisition_execution import read_json
+from scripts.snapshot_reader import content_digest
+
 
 ROOT = Path.cwd().resolve(strict=True)
 ENTITIES = ROOT / "data" / "v1" / "entities"
@@ -22,16 +25,6 @@ OUTPUT = ENTITIES / "v5-semantic-repair-review.json"
 FACTS = ENTITIES / "v5-semantic-repair-audit-facts.json"
 
 
-def read(path: Path) -> Any:
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def canonical(value: Any) -> str:
-    return hashlib.sha256(
-        json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
-
-
 def semantic_declaration(route: dict[str, Any]) -> dict[str, Any]:
     """Include proof text, roles, joins and source versions in the review digest so any change
     requires rechecking.
@@ -40,13 +33,13 @@ def semantic_declaration(route: dict[str, Any]) -> dict[str, Any]:
     try:
         sources = {
             row.get("sourceId"): row
-            for row in read(SOURCES).get("sources", [])
+            for row in read_json(SOURCES).get("sources", [])
             if isinstance(row, dict) and row.get("sourceId")
         }
     except (OSError, TypeError, ValueError, json.JSONDecodeError):
         sources = {}
     try:
-        blocks = read(BLOCK_MANIFEST).get("blocks", [])
+        blocks = read_json(BLOCK_MANIFEST).get("blocks", [])
     except (OSError, TypeError, ValueError, json.JSONDecodeError):
         blocks = []
 
@@ -84,7 +77,7 @@ def semantic_declaration(route: dict[str, Any]) -> dict[str, Any]:
             })
         return {
             "proofAtoms": atoms,
-            "joins": sorted((dict(join) for join in (edge.get("joins") or [])), key=canonical),
+            "joins": sorted((dict(join) for join in (edge.get("joins") or [])), key=content_digest),
         }
 
     edge_fields = (
@@ -107,11 +100,11 @@ def semantic_declaration(route: dict[str, Any]) -> dict[str, Any]:
 
 
 def relation_digest(relation: dict[str, Any]) -> str:
-    return canonical(relation)
+    return content_digest(relation)
 
 
 def endpoint_digest(endpoint: dict[str, Any]) -> str:
-    return canonical(endpoint)
+    return content_digest(endpoint)
 
 
 SEMANTIC_REVIEW_FIELDS = [
@@ -123,7 +116,7 @@ SEMANTIC_REVIEW_FIELDS = [
 
 
 def evidence_receipt_digest(fact: dict[str, Any]) -> str:
-    return canonical({
+    return content_digest({
         "reviewedDeclarationSha256": fact.get("reviewedDeclarationSha256"),
         "reviewedRelationSha256": fact.get("reviewedRelationSha256"),
         "reviewedEndpointSha256": fact.get("reviewedEndpointSha256"),
@@ -139,7 +132,7 @@ def map_id(value: Any) -> str:
 def routes() -> dict[str, dict[str, Any]]:
     result: dict[str, dict[str, Any]] = {}
     for path in sorted(BATCH_DIR.glob("*.json")):
-        for route in read(path).get("routes", []):
+        for route in read_json(path).get("routes", []):
             result[route["routeId"]] = route
     return dict(sorted(result.items()))
 
@@ -147,7 +140,7 @@ def routes() -> dict[str, dict[str, Any]]:
 def audit_facts(route_ids: set[str], baseline_commit: str) -> dict[str, dict[str, Any]]:
     if not FACTS.is_file():
         raise ValueError(f"missing explicit V5D audit-facts ledger: {FACTS}")
-    payload = read(FACTS)
+    payload = read_json(FACTS)
     if payload.get("schema") != "elden-ring-v5-semantic-repair-facts@1":
         raise ValueError(f"unexpected V5D audit-facts schema: {payload.get('schema')!r}")
     if payload.get("baselineCommit") != baseline_commit:
@@ -262,7 +255,7 @@ def validate_frozen_route(
 ) -> None:
     route_id = route["routeId"]
     frozen_hashes = fact.get("reviewedDeclarationSha256") or {}
-    if frozen_hashes.get(route_id) != canonical(semantic_declaration(route)):
+    if frozen_hashes.get(route_id) != content_digest(semantic_declaration(route)):
         raise ValueError(
             f"{route_id}: current declaration differs from the frozen reviewed digest; explicit re-review required"
         )

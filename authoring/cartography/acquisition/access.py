@@ -5,9 +5,10 @@ formats.
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
+
+from scripts.acquisition_execution import read_json
 
 ROOT = Path.cwd().resolve(strict=True)
 ENTITIES = ROOT / "data" / "v1" / "entities"
@@ -16,18 +17,14 @@ V5_ROUTES = ENTITIES / "formal-composable-acquisition-routes-v5.json"
 V5_STATUS = "composable_route_v5_verified"
 
 
-def _read(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
 def load_player_formal_access() -> dict[str, Any]:
     """Load player access bindings without promoting candidates or changing the route graph.
     只载入经过核实的玩家通行关系，保留候选状态和原有路网。
     """
     review = ROOT / "data/v1/central-integration/adjudications.json"
     return combine_player_formal_access(
-        _read(V4_ACCESS), _read(V5_ROUTES), _read(ROOT / "data/v1/graph-v1.json"),
-        _read(review) if review.is_file() else {},
+        read_json(V4_ACCESS), read_json(V5_ROUTES), read_json(ROOT / "data/v1/graph-v1.json"),
+        read_json(review) if review.is_file() else {},
     )
 
 

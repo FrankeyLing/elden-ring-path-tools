@@ -5,13 +5,14 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-import hashlib
 import json
 import os
 from pathlib import Path
 import tempfile
 import time
 from typing import Any, Iterator
+
+from scripts.snapshot_reader import content_digest
 
 
 EXECUTION_SCHEMA = "elden-ring-acquisition-execution@1"
@@ -22,11 +23,6 @@ QUALIFICATION_LOGIC_VERSION = "v5-qualification-20260917-2"
 # 跳过的读取只计次数，避免混入读取阶段的耗时。
 STAGES = ("source_read", "source_parse", "qualification", "projection", "container_write",
           "source_read_skipped")
-
-
-def canonical(value: Any) -> str:
-    payload = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def read_json(path: Path) -> Any:
@@ -179,7 +175,7 @@ def build_dependency_manifest(
             "endpointIndex": endpoint_index,
             "sourceIds": sources,
             "conditionIds": sorted(condition_ids),
-            "digest": canonical(dependency),
+            "digest": content_digest(dependency),
         }
     return {
         "schema": "elden-ring-acquisition-dependency-manifest@1",
@@ -279,7 +275,7 @@ def prepare_corridor_batch(batch: dict[str, Any], acquisitions: dict[str, dict[s
             required = ("fromNodeId", "toNodeId", "mechanism", "direction")
             if not isinstance(connection_id, str) or not connection_id or any(not connection.get(key) for key in required):
                 raise ValueError(f"{corridor['corridorId']}: incomplete connection")
-            identity = canonical({key: connection.get(key) for key in (*required, "requires", "mapId")})
+            identity = content_digest({key: connection.get(key) for key in (*required, "requires", "mapId")})
             previous_id = by_identity.get(identity)
             if previous_id is not None:
                 if previous_id != connection_id:
@@ -316,7 +312,7 @@ def prepare_corridor_batch(batch: dict[str, Any], acquisitions: dict[str, dict[s
                 raise ValueError(f"{corridor['corridorId']}: {entity_id} is not yielded by {relation_id}")
             key = f"{entity_id}:{relation_id}:{endpoint_index}"
             row = {
-                "bindingId": "corridor-binding-" + canonical(key)[:20],
+                "bindingId": "corridor-binding-" + content_digest(key)[:20],
                 "corridorId": corridor["corridorId"],
                 "entityId": entity_id,
                 "relationId": relation_id,
@@ -334,7 +330,7 @@ def prepare_corridor_batch(batch: dict[str, Any], acquisitions: dict[str, dict[s
     projection = {
         "schema": CORRIDOR_PROJECTION_SCHEMA,
         "batchId": batch_id,
-        "inputDigest": canonical(batch),
+        "inputDigest": content_digest(batch),
         "sharedConnections": sorted(shared.values(), key=lambda row: row["connectionId"]),
         "acquisitionBindings": sorted(bindings.values(), key=lambda row: row["bindingId"]),
         "stats": {
@@ -344,7 +340,7 @@ def prepare_corridor_batch(batch: dict[str, Any], acquisitions: dict[str, dict[s
             "uniquePhysicalBindings": len(bindings),
         },
     }
-    projection["projectionDigest"] = canonical(projection)
+    projection["projectionDigest"] = content_digest(projection)
     return projection
 
 

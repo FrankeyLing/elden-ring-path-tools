@@ -13,6 +13,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+from scripts.acquisition_execution import read_json
 from cartography.acquisition.maps import enrich_endpoint, load_map_index, summarize_endpoint_map_bindings
 from cartography.acquisition.identity import physical_instance_id, physical_instance_key
 from cartography.acquisition.access import load_player_formal_access
@@ -98,10 +99,6 @@ TECHNICAL_NODE_KINDS = {"acquisition_endpoint"}
 TECHNICAL_NODE_ENTITY_TYPES = {"pickup_point"}
 
 
-def load(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
 def copy_name(name: dict[str, Any] | None) -> dict[str, str]:
     name = name or {}
     return {key: str(value) for key, value in name.items() if value}
@@ -171,21 +168,21 @@ def main() -> int:
                         default=DATA / "entities" / "player-entity-index.json")
     args = parser.parse_args()
 
-    registry = load(DATA / "entities" / "entity-registry.json")
-    locations = load(DATA / "entities" / "location-catalog.json")
-    gaps = load(DATA / "entities" / "gap-catalog.json")
-    acquisitions = load(DATA / "entities" / "acquisition-registry.json")
-    pickups = load(DATA / "entities" / "pickup-location-bindings.json")
-    reinforce = load(DATA / "entities" / "reinforce-catalog.json")
-    graph = load(DATA / "graph-v1.json")
-    messages = load(MESSAGE_REGIONS_FILE)
-    summon_endpoints = load(SUMMON_ENDPOINTS_FILE)
-    formal_route_overrides = load(FORMAL_ROUTE_OVERRIDES_FILE)
+    registry = read_json(DATA / "entities" / "entity-registry.json")
+    locations = read_json(DATA / "entities" / "location-catalog.json")
+    gaps = read_json(DATA / "entities" / "gap-catalog.json")
+    acquisitions = read_json(DATA / "entities" / "acquisition-registry.json")
+    pickups = read_json(DATA / "entities" / "pickup-location-bindings.json")
+    reinforce = read_json(DATA / "entities" / "reinforce-catalog.json")
+    graph = read_json(DATA / "graph-v1.json")
+    messages = read_json(MESSAGE_REGIONS_FILE)
+    summon_endpoints = read_json(SUMMON_ENDPOINTS_FILE)
+    formal_route_overrides = read_json(FORMAL_ROUTE_OVERRIDES_FILE)
     formal_access_bindings = load_player_formal_access()
-    material_shop_batch = load(MATERIAL_SHOP_BATCH_FILE)
-    bell_bearing_acq = load(BELL_BEARING_ACQ_FILE)
-    boss_reward_endpoints = load(BOSS_REWARD_ENDPOINTS_FILE)
-    formal_occurrence_route_evidence = load(FORMAL_OCCURRENCE_ROUTE_EVIDENCE_FILE)
+    material_shop_batch = read_json(MATERIAL_SHOP_BATCH_FILE)
+    bell_bearing_acq = read_json(BELL_BEARING_ACQ_FILE)
+    boss_reward_endpoints = read_json(BOSS_REWARD_ENDPOINTS_FILE)
+    formal_occurrence_route_evidence = read_json(FORMAL_OCCURRENCE_ROUTE_EVIDENCE_FILE)
     topology_map_index = load_map_index(
         DATA / "entities" / "local-abstract-topology-graph.json"
     )

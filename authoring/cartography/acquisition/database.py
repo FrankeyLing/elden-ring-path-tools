@@ -23,11 +23,11 @@ from data_maintenance.routing_bridge import (  # noqa: E402
     endpoint_physical_key,
     formal_endpoint_index,
 )
+from scripts.snapshot_reader import canonical_text
 from player_entity_read_model import (  # noqa: E402
     NGRAM_WIDTH,
     SCHEMA,
     SCHEMA_SQL,
-    json_text,
     normalize_search,
     player_aliases,
 )
@@ -143,15 +143,11 @@ def map_id(endpoint: dict[str, Any]) -> str | None:
     return value or None
 
 
-def canonical_json(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-
-
 def merge_relation_variants(rows: list[dict[str, Any]]) -> tuple[dict[str, Any], list[tuple[int, str, str, str]]]:
     """Merge facts for a shared reward relation and retain each original row in relation_variants.
     同一首领的多项奖励可能共用一个关系编号。合并奖励时用 relation_variants 保留所有原始行。
     """
-    ordered = sorted(rows, key=canonical_json)
+    ordered = sorted(rows, key=canonical_text)
     merged = dict(ordered[0])
     for key in ("items", "endpointInstances", "evidence"):
         # A single declaration already defines the endpoint order used by its access records.
@@ -162,15 +158,15 @@ def merge_relation_variants(rows: list[dict[str, Any]]) -> tuple[dict[str, Any],
         seen: set[str] = set()
         for row in ordered:
             for value in row.get(key, []) or []:
-                encoded = canonical_json(value)
+                encoded = canonical_text(value)
                 if encoded not in seen:
                     seen.add(encoded)
                     values.append(value)
         if values:
-            merged[key] = sorted(values, key=canonical_json)
+            merged[key] = sorted(values, key=canonical_text)
     variants = []
     for index, row in enumerate(ordered):
-        encoded = canonical_json(row)
+        encoded = canonical_text(row)
         variants.append((index, hashlib.sha256(encoded.encode("utf-8")).hexdigest(), encoded, "canonical" if index == 0 else "merged_duplicate"))
     return merged, variants
 
@@ -335,21 +331,21 @@ def build(
                 entity_id,
                 row.get("kind"),
                 row.get("category"),
-                json_text(row.get("name", {})),
-                json_text(player_aliases(row.get("aliases", []))),
-                json_text(row.get("sources", [])),
-                json_text(row.get("properties", {})),
-                json_text(row.get("topology", {})),
-                json_text(row.get("counts", {})),
-                json_text(row.get("reinforcementOutgoing", [])),
-                json_text(row.get("reinforcementIncoming", [])),
-                json_text(row.get("setMembership", [])),
-                json_text(row.get("occurrences", [])),
-                json_text(row.get("verificationStates", [])),
-                json_text(row.get("acquisitionTargets", [])),
-                json_text(row.get("members", [])),
-                json_text(row.get("shopSales", [])),
-                json_text({
+                canonical_text(row.get("name", {})),
+                canonical_text(player_aliases(row.get("aliases", []))),
+                canonical_text(row.get("sources", [])),
+                canonical_text(row.get("properties", {})),
+                canonical_text(row.get("topology", {})),
+                canonical_text(row.get("counts", {})),
+                canonical_text(row.get("reinforcementOutgoing", [])),
+                canonical_text(row.get("reinforcementIncoming", [])),
+                canonical_text(row.get("setMembership", [])),
+                canonical_text(row.get("occurrences", [])),
+                canonical_text(row.get("verificationStates", [])),
+                canonical_text(row.get("acquisitionTargets", [])),
+                canonical_text(row.get("members", [])),
+                canonical_text(row.get("shopSales", [])),
+                canonical_text({
                     "registry": registry_entities.get(entity_id),
                     "legacyIndex": legacy_payload.get("schema"),
                 }),
@@ -539,15 +535,15 @@ def build(
                 relation_id,
                 relation.get("method"),
                 relation.get("from"),
-                json_text(stripped_relation(relation)),
-                json_text(condition) if condition is not None else None,
+                canonical_text(stripped_relation(relation)),
+                canonical_text(condition) if condition is not None else None,
             ))
             seen_entities = set()
             for item_index, item in enumerate(relation.get("items", [])):
                 entity_id = item.get("item") if isinstance(item, dict) else None
                 if not isinstance(entity_id, str) or not entity_id:
                     continue
-                item_rows.append((relation_id, entity_id, item_index, json_text(item)))
+                item_rows.append((relation_id, entity_id, item_index, canonical_text(item)))
                 if entity_id in legacy_entities and entity_id not in seen_entities:
                     relation_entity_rows.append((entity_id, relation_id, item_index))
                     seen_entities.add(entity_id)
@@ -646,21 +642,21 @@ def build(
                             if values
                         }
                 instance_id = physical_instance_id(endpoint)
-                key_json = json_text(physical_instance_key(endpoint))
+                key_json = canonical_text(physical_instance_key(endpoint))
                 position = endpoint_value.get("position")
                 physical_rows.setdefault(instance_id, (
                     instance_id,
                     key_json,
-                    json_text(endpoint_value),
+                    canonical_text(endpoint_value),
                     map_id(endpoint_value),
-                    json_text(position) if position is not None else None,
+                    canonical_text(position) if position is not None else None,
                 ))
-                endpoint_rows.append((relation_id, endpoint_index, instance_id, json_text(endpoint_value)))
+                endpoint_rows.append((relation_id, endpoint_index, instance_id, canonical_text(endpoint_value)))
                 binding = endpoint_value.get("topologyBinding")
                 if binding is not None:
-                    topology_rows.append((relation_id, endpoint_index, json_text(binding)))
+                    topology_rows.append((relation_id, endpoint_index, canonical_text(binding)))
             for evidence_index, evidence in enumerate(relation.get("evidence", [])):
-                evidence_rows.append((relation_id, evidence_index, json_text(evidence)))
+                evidence_rows.append((relation_id, evidence_index, canonical_text(evidence)))
         connection.executemany("INSERT INTO relations VALUES (?, ?, ?, ?, ?)", relation_rows)
         connection.executemany("INSERT INTO relation_variants VALUES (?, ?, ?, ?, ?)", relation_variant_rows)
         connection.executemany("INSERT INTO relation_items VALUES (?, ?, ?, ?)", item_rows)
@@ -670,7 +666,7 @@ def build(
         connection.executemany("INSERT INTO topology_bindings VALUES (?, ?, ?)", topology_rows)
         connection.executemany("INSERT INTO relation_evidence VALUES (?, ?, ?)", evidence_rows)
 
-        snapshot_id = hashlib.sha256(json_text(input_hashes).encode("utf-8")).hexdigest()
+        snapshot_id = hashlib.sha256(canonical_text(input_hashes).encode("utf-8")).hexdigest()
         metadata = {
             "schema": SCHEMA,
             "snapshot_id": snapshot_id,
@@ -701,7 +697,7 @@ def build(
         }
         connection.executemany(
             "INSERT INTO metadata(key, value) VALUES (?, ?)",
-            [(key, json_text(value) if isinstance(value, (dict, list)) else str(value)) for key, value in metadata.items()],
+            [(key, canonical_text(value) if isinstance(value, (dict, list)) else str(value)) for key, value in metadata.items()],
         )
         audit_rows = [
             ("entity-registry", entity_id, "entities", entity_id, "migrated", "normative entity identity")
