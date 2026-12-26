@@ -40,6 +40,16 @@ class Projection(unittest.TestCase):
         del self.registers["walk-index"]["notices"]["path"]
         self.assertEqual(project()["notices"], {})
 
+    def test_site_condition_is_local_to_one_actor(self):
+        originals = self.registers["player-sources"]["sites"]
+        originals["pool"].update(map="m61_54_39_00", role="destination", part="c5590_9021")
+        originals["shore"] = {**originals["pool"], "part": "c5590_9020"}
+        self.catalog["sources"][0]["sites"].append({**self.site, "siteId": "shore"})
+        self.registers["player-sources"]["sources"]["box"]["sites"].append("shore")
+        guide = player_registries(self.registers, self.catalog, {"guides": {}})["player-guide"]
+        self.assertEqual(set(guide["siteRequirements"]), {"pool"})
+        self.assertIn("瑟涅桑克斯", guide["siteRequirements"]["pool"])
+
     def test_proof_and_origin(self):
         starts = {"path": "paper", "grace-00000000000001": "paper", "retired": "paper"}
         self.assertEqual(player_starts(self.registers, self.catalog, starts, starts),

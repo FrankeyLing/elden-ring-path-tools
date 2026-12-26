@@ -37,6 +37,18 @@ def player_starts(registries, catalog, starts, proofs):
     return selected
 
 
+# After the boss fight a reload replaces ceiling spawns with distinct ground actors.
+# 击败首领并重新载入后，地面上的角色会替换原先悬在洞顶的角色。
+_GROUND_ACTORS = frozenset(f"c5590_{i}" for i in range(9021, 9035))
+
+
+def _site_requirement(place):
+    if (place.get("map") == "m61_54_39_00" and place.get("role") == "destination"
+            and place.get("part") in _GROUND_ACTORS):
+        return "这只腐烂肉块在“古龙”瑟涅桑克斯被击败后才会出现在地面。如果刚结束战斗，请在赐福休息后再来。"
+    return None
+
+
 def player_registries(registries, catalog, featured):
     guide = registries["player-guide"]
     version = {key: guide[key] for key in ("snapshotId", "rulesVersion")}
@@ -46,6 +58,7 @@ def player_registries(registries, catalog, featured):
     sources = {}
     notices = registries["walk-index"]["notices"]
     selected = {}
+    requirements = {}
     for key, source in accepted.items():
         old = original["sources"][key]
         # Preserve the old cardinality so a retired site cannot turn a guess into a unique claim.
@@ -54,7 +67,10 @@ def player_registries(registries, catalog, featured):
                         "rewards": [{"item": row["item"]} for row in old["rewards"] if row["item"] in source["items"]]}
         for site in source["sites"]:
             name = site["siteId"]
-            sites[name] = {"panel": original["sites"][name]["panel"]}
+            place = original["sites"][name]
+            sites[name] = {"panel": place["panel"]}
+            if condition := _site_requirement(place):
+                requirements[name] = condition
             # Notices belong to the chosen route, never to every reward in its source.
             # 出发提醒只跟随选定路线，同组其他领取点不能沿用。
             route = site["access"]["routeId"]
@@ -75,7 +91,8 @@ def player_registries(registries, catalog, featured):
 
     return {
         "player-guide": {**version, **_pick(guide, "assets", "denied", "graces", "travelPolicy"),
-                         "guides": bookmarks(guide["guides"]), "notices": selected},
+                         "guides": bookmarks(guide["guides"]), "notices": selected,
+                         "siteRequirements": requirements},
         "player-trails": {**version, "items": bookmarks(registries["player-trails"]["items"])},
         "player-sources": {**version, "sources": sources, "sites": sites, "sameAction": aliases},
         "grace-walks": registries["grace-walks"],
