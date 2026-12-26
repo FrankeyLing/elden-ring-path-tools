@@ -1,2 +1,2 @@
 elden-ring-path-runtime==1.0.0a7 --hash=sha256:94d4b09924ffefbc52915f2581781db93e3467878e0cc8ade6e9042881c08892
-elden-ring-path-tools==1.0.0a17 --hash=sha256:a9e779cb9e7907aaa1c915438b71eab397b3b6f8a1cf970133e2235d6eee4972
+elden-ring-path-tools==1.0.0a18 --hash=sha256:da589c81d63822f20b10a6bb54a90b1be7786ed9c1bc89a473fc8e10113bf06c
