@@ -1,11 +1,11 @@
 # 试装目录制作
 
-制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.4` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
+制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.6` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
 
 ```sh
-npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.4.tgz
+npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.6.tgz
 node compile.mjs ./input/data ./catalog.json
-python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --program-version 1.0.0-alpha.4
+python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --program-version 1.0.0-alpha.6
 ```
 
 制作器会先核对物品和来源的双向引用，并检查每个地点的标记是否落在对应底图内。地下底图保留原有裁切与拼接偏移。缺少定位的赐福只保留名称和区域。验收时，可以用“熏火教堂”检查同名赐福有无被误合并。

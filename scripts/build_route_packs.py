@@ -110,7 +110,7 @@ def attach_catalog(source: Path, output: Path, catalog: Path, pointer: dict) -> 
                 for stem in ("player-guide", "player-sources", "walk-index")}
     if doc.get("inputs") != expected:
         raise ValueError("Catalog input changed")
-    return store(output, raw)
+    return {**store(output, gzip.compress(raw, compresslevel=6, mtime=0)), "codec": "gzip", "unpacked": len(raw)}
 
 
 def assemble(source: Path, output: Path, target: int, program_version: str, *, catalog: Path | None = None):
