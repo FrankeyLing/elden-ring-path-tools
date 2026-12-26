@@ -1,22 +1,22 @@
 # 试装目录制作
 
-制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.18` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
+制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.19` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
 
 ```sh
-npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.18.tgz
+npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.19.tgz
 node --test compile.test.mjs
 node compile.mjs ./input/data ./all.json
 ```
 
-制作器会先核对物品和来源的双向引用，并检查每个地点的标记是否落在对应底图内。地下底图保留原有裁切与拼接偏移。缺少定位的赐福只保留名称和区域。验收时，可以用“熏火教堂”检查同名赐福有无被误合并。
+制作器会先核对物品和来源的双向引用，并检查每个地点的标记是否落在对应底图内。地下底图保留原有裁切与拼接偏移。缺少定位的赐福可以附上[已核对的图层和同名地标](赐福说明.md)。这些说明不会改变地图位置或通行资格。
 
 ## 逐件筛选
 
 维护者先用 `all.json` 完成[地图核验](../authoring/cartography/geometry/)和[逐件核查](../evidence/)，将两份报告分别写入 `geometry` 与 `review` 目录。随后用同一批输入生成内部试装目录。筛选命令会复算原目录的摘要，并核对报告中的物品编号、地点、路线、领取记录和奖励。报告与输入不一致时，命令会退出。
 
 ```sh
-node compile.mjs ./input/data ./catalog.json --evidence ./review --geometry ./geometry --categories ./categories.json --categories-hash "$CATEGORY_DIGEST" --consequences ./consequences.json --consequences-hash "$CONSEQUENCE_DIGEST" --shared-grants ./shared-grants.json --shared-grants-hash "$SHARED_DIGEST"
-python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --audit ./geometry --program-version 1.0.0-alpha.18
+node compile.mjs ./input/data ./catalog.json --evidence ./review --geometry ./geometry --categories ./categories.json --categories-hash "$CATEGORY_DIGEST" --consequences ./consequences.json --consequences-hash "$CONSEQUENCE_DIGEST" --shared-grants ./shared-grants.json --shared-grants-hash "$SHARED_DIGEST" --grace-notes ./grace-notes.json --grace-notes-hash "$GRACE_DIGEST" --reward-names ./reward-names.json --reward-names-hash "$REWARD_DIGEST"
+python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --audit ./geometry --program-version 1.0.0-alpha.19
 ```
 
 [类别证据](类别证据.md)列出了类别表的制作方法。命令中的 `CATEGORY_DIGEST` 取自复核过的类别表。制作器会在核对原始目录和取法之后检查类别表中的全部物品编号，再把类别写入对应条目。若要重放早期的试装，可以同时省略这两个类别参数。
@@ -31,7 +31,9 @@ python -I -m scripts.build_route_packs --root ./input --output ./candidate --cat
 
 ## 获取方式
 
-筛选完成后，`details.mjs` 会从同一份玩家来源记录中提取材料、开局装备、掉落概率、任务与兑换条件。每个前置物品只能引用筛选后可用的来源。职业装备保留原始栏位，箭袋和备用箭袋可以分别填写数量。
+筛选完成后，`details.mjs` 会从同一份玩家来源记录中提取材料、开局装备、掉落概率、任务与兑换条件。每个前置物品只能引用筛选后可用的来源。开局装备保留原菜单编号和栏位。两条记录即使共用物品编号，玩家也能分清箭袋里的箭矢和备用箭袋里的火箭。
+
+制作器会读取[奖励名称校订表](reward-names.mjs)，按来源、物品、参数编号和原始中英文名称逐项核对。校订后的名称必须出现在同一件物品的别名中。核对通过后，制作器会同步更新掉落说明和领取提示。维护者可以运行 `node --test`，复验校订错位、原始材料变化和重复校订等情况。
 
 任务复核表 `consequences.json` 以来源编号登记应提前展示的字段和可供查阅的其他物品。制作命令会核对复核表与原件的摘要，并从筛选后的目录提取原句。字段缺失、遗漏已有警告或相关物品缺少可用取法时，制作会停止。重放未使用任务复核表的旧版目录时，可以同时省略这两个参数。
 

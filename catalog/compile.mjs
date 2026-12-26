@@ -5,26 +5,28 @@ import {parseArgs} from 'node:util';
 import {createCatalog} from '@elden-ring-path/program/catalog';
 import {digest} from '@elden-ring-path/program/release';
 import {applySharedGrants} from './grants.mjs';
+import {applyGraceNotes} from './grace-notes.mjs';
 import {readCategories} from './category.mjs';
+import {correctRewards} from './reward-names.mjs';
 import {applyConsequences, attachDetails} from './details.mjs';
 
+const reviews = ['shared-grants', 'grace-notes', 'consequences', 'categories', 'reward-names'];
+const fields = ['evidence', 'geometry', ...reviews.flatMap(key => [key, key + '-hash'])];
 const {positionals, values: options} = parseArgs({
-  allowPositionals: true, options: {
-    'shared-grants': {type: 'string'}, 'shared-grants-hash': {type: 'string'},
-    consequences: {type: 'string'}, 'consequences-hash': {type: 'string'},
-    evidence: {type: 'string'}, geometry: {type: 'string'},
-    categories: {type: 'string'}, 'categories-hash': {type: 'string'},
-  },
+  allowPositionals: true, options: Object.fromEntries(fields.map(key => [key, {type: 'string'}])),
 });
 const [root, output] = positionals;
 assert(root && output && positionals.length === 2, 'expected frozen data directory and new catalog path');
 assert.equal(options.evidence !== undefined, options.geometry !== undefined, 'incomplete review');
-assert.equal(options.categories !== undefined, options['categories-hash'] !== undefined, 'incomplete category receipt');
-assert(!options.categories || options.evidence, 'categories require the reviewed catalog');
-assert.equal(options.consequences !== undefined, options['consequences-hash'] !== undefined, 'incomplete quest review');
-assert(options.consequences === undefined || options.evidence, 'quest consequences require the reviewed catalog');
-assert.equal(options['shared-grants'] !== undefined, options['shared-grants-hash'] !== undefined, 'incomplete grant review');
-assert(options['shared-grants'] === undefined || options.evidence, 'grants require the reviewed catalog');
+for (const key of reviews) {
+  assert.equal(options[key] !== undefined, options[key + '-hash'] !== undefined, 'incomplete review: ' + key);
+  assert(options[key] === undefined || options.evidence, 'review requires verified selection: ' + key);
+}
+async function review(key) {
+  const bytes = await readFile(options[key]);
+  assert.equal(await digest(bytes), options[key + '-hash'], 'review digest: ' + key);
+  return JSON.parse(bytes);
+}
 const inputs = {};
 async function read(stem) {
   const bytes = await readFile(join(root, stem + '.json'));
@@ -108,20 +110,14 @@ const document = {format: 1, audience: 'internal', snapshotId: guide.snapshotId,
 if (options.evidence !== undefined) {
   const ledger = await selectVerified(document, options.evidence, options.geometry);
   await attachDetails(document, raw, guide, ledger);
+  if (options['grace-notes'] !== undefined) applyGraceNotes(document, await review('grace-notes'));
   for (const item of items) {
     const sequence = raw.items[item.id].sequence;
     if (sequence) item.sequence = sequence.map(({source, action}) => ({source, action}));
   }
-  if (options.consequences !== undefined) {
-    const bytes = await readFile(options.consequences);
-    assert.equal(await digest(bytes), options['consequences-hash'], 'quest review digest');
-    applyConsequences(document, JSON.parse(bytes));
-  }
-  if (options['shared-grants'] !== undefined) {
-    const bytes = await readFile(options['shared-grants']);
-    assert.equal(await digest(bytes), options['shared-grants-hash'], 'grant review digest');
-    applySharedGrants(document, JSON.parse(bytes));
-  }
+  if (options.consequences !== undefined) applyConsequences(document, await review('consequences'));
+  if (options['shared-grants'] !== undefined) applySharedGrants(document, await review('shared-grants'));
+  if (options['reward-names'] !== undefined) correctRewards(document, raw, await review('reward-names'));
   if (options.categories !== undefined) {
     const verified = await readCategories(options.categories, options['categories-hash'], raw, inputs['player-sources']);
     for (const item of items) if (verified.has(item.id)) item.category = verified.get(item.id);

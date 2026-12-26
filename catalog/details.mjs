@@ -14,7 +14,7 @@ function slots(raw, source) {
     const className = gift ? null : raw.startingClasses[menu - 2000];
     const slot = gift ? '遗物' : labels[key];
     assert(award && (gift || className) && slot, 'Missing starting slot ' + key);
-    return {className, slot, itemId: award.item, name: award.name, quantity};
+    return {menu, className, slot, itemId: award.item, name: award.name, quantity};
   });
 }
 
@@ -110,6 +110,7 @@ export async function attachDetails(document, raw, guide, ledger) {
       const {item, name, quantity = 1, price, stock, action, finish, rate, rollSummary, discovery, draws,
         attachedTo, needs} = grant;
       return {itemId: item, name: name ?? raw.items[item].name, quantity, price, stock,
+        en: name && name !== raw.items[item].name ? grant.en || undefined : undefined,
         action: mode === 'item' ? action : undefined, finish, rate,
         rollSummary, discovery, draws, attachedTo, needs: needs?.map(requirement),
         sharedId: sharedId(raw, row.sourceId, grant)};
