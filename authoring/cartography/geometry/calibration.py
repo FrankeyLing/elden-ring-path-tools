@@ -107,9 +107,30 @@ def _affine(map_id: str, anchors: list[Anchor], *, formal: bool) -> Calibration 
     return result
 
 
-def grid_pixel(i: int, j: int, x: float, z: float, *, level: int = 0) -> tuple[float, float]:
+def project_pixel(calibration: Calibration | None, position: dict | None) -> dict[str, float] | None:
+    """Keep the same precision as the published affine label.
+    换算结果与已发布的变换说明都保留六位小数。
+    """
+    if not calibration or not position:
+        return None
+    try:
+        x = float(calibration.get("signX", 1)) * float(position["x"]) + float(calibration["offsetX"])
+        y = float(calibration.get("signZ", -1)) * float(position["z"]) + float(calibration["offsetY"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not math.isfinite(x) or not math.isfinite(y):
+        return None
+    return {"x": round(x, 6), "y": round(y, 6)}
+
+
+def grid_world(i: int, j: int, x: float, z: float, *, level: int = 0) -> tuple[float, float]:
     width = 256 * (2**level)
-    return i * width + width // 2 + x - 7168, 16640 - (j * width + width // 2 + z)
+    return i * width + width // 2 + x, j * width + width // 2 + z
+
+
+def grid_pixel(i: int, j: int, x: float, z: float, *, level: int = 0) -> tuple[float, float]:
+    u, v = grid_world(i, j, x, z, level=level)
+    return u - 7168, 16640 - v
 
 
 def area_grid_calibration(map_id: str, anchors: Iterable[Anchor] | None = None) -> Calibration | None:

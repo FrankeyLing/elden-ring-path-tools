@@ -1373,12 +1373,8 @@ def main() -> int:
         for key, value in acquisition_stats.items()
         if key.startswith("topologyMap")
     }
-    # A same-name grace is not a physical boss occurrence. Exact placements
-    # remain available through native instance assertions and explicit relations.
-
-    # Boss <-> Remembrance bidirectional pairs (contract 4.4): the boss
-    # entity carries the remembrance as its kill reward; the remembrance
-    # entity carries the boss source relation.
+    # Both directions refer to the same kill event, independently of arena placement.
+    # 首领与追忆双向引用同一场战斗，场地坐标另行核验。
     pairs_path = DATA / "entities" / "boss-remembrance-pairs.json"
     if pairs_path.is_file():
         for row in json.loads(pairs_path.read_text(encoding="utf-8")).get("records", []):
@@ -1400,34 +1396,13 @@ def main() -> int:
                     "reason": "boss kill reward; arena map binding unresolved at entity level",
                 },
                 "evidence": row.get("evidence", []),
-                "verification": "official_fmg_caption_bidirectional",
+                "verification": row.get("verification", "official_fmg_caption_bidirectional"),
             }
-            existing = [
-                relation for relation in boss_record.get("acquisitions", [])
-                if relation.get("id") == relation_id
-            ]
-            if not existing:
-                boss_record.setdefault("acquisitions", []).append(boss_rel)
-                boss_record.setdefault("counts", {})["acquisitions"] = len(boss_record["acquisitions"])
-            if remembrance_record is not None and not any(
-                rel.get("id") == relation_id for rel in remembrance_record.get("acquisitions", [])
-            ):
-                remembrance_record.setdefault("acquisitions", []).append({
-                    "id": relation_id,
-                    "from": row.get("boss"),
-                    "method": "boss_reward",
-                    "items": [{"item": row.get("remembrance"), "name": remembrance_record.get("name"), "num": 1}],
-                    "endpointInstances": [],
-                    "topologyBinding": {
-                        "status": "coordinate_endpoint",
-                        "routeNodeIds": [],
-                        "semanticNodeIds": [],
-                        "reason": "dropped by the final DLC boss",
-                    },
-                    "evidence": row.get("evidence", []),
-                    "verification": "official_fmg_caption_bidirectional",
-                })
-                remembrance_record.setdefault("counts", {})["acquisitions"] = len(remembrance_record["acquisitions"])
+            for record in (boss_record, remembrance_record):
+                relations = record.setdefault("acquisitions", [])
+                if not any(rel.get("id") == relation_id for rel in relations):
+                    relations.append(boss_rel.copy())
+                    record.setdefault("counts", {})["acquisitions"] = len(relations)
 
     # Weapon family search aliases so family words (盾牌, ...) surface the
     # whole family like the user expects (ch11 盾牌 word check).

@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 
 from scripts.artifact_snapshot import build_lock
-from scripts.stage_candidate import VERSION
+from scripts.editions import PROGRAM_VERSION, TOOL_VERSION
 from scripts.snapshot_reader import within
 
 
@@ -33,7 +33,7 @@ def main():
     with chdir(root), build_lock(root):
         from cartography.projection import build
 
-        result = build(VERSION, VERSION)
+        result = build(PROGRAM_VERSION, TOOL_VERSION)
     print(json.dumps(result, ensure_ascii=False))
 
 

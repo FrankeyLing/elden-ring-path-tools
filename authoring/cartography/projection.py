@@ -15,7 +15,6 @@ import inspect
 import json
 import os
 import re
-import statistics
 import subprocess
 import sys
 import time
@@ -32,6 +31,7 @@ from cartography.geometry.shared import (  # noqa: E402
 from scripts.artifact_snapshot import ArtifactSnapshotPublisher
 from cartography.evidence import review as validator
 from cartography.geometry import display
+from cartography.geometry.calibration import display_calibrations, project_pixel
 from cartography.inputs import failpoint
 from scripts.snapshot_reader import CANDIDATE_NAME, canonical_relative, sha256_file, snapshot_content_id
 from cartography.inputs import game_snapshot_root
@@ -743,6 +743,7 @@ _RULE_MODULES = (
     "cartography.projection", "cartography.inputs",
     "cartography.evidence.native", "cartography.evidence.review",
     "cartography.geometry.shared", "cartography.geometry.packages", "cartography.geometry.display",
+    "cartography.geometry.calibration",
     "cartography.acquisition.access", "cartography.acquisition.catalog", "cartography.acquisition.database",
     "cartography.acquisition.identity", "cartography.acquisition.maps",
     "scripts.artifact_snapshot", "scripts.snapshot_reader", "scripts.acquisition_execution",
@@ -2245,24 +2246,8 @@ def derive_anchor_master(
 
 
 def tile_calibrations() -> dict[str, dict[str, Any]]:
-    """Authoritative per-tile map calibrations (map instance -> master).
-
-    The batch formulas in the V5 declarations are bare pixel helpers such as
-    ``pixelX=x+0;pixelY=16640-z`` that carry no map assignment.  The
-    player-entity map projection builder publishes a validated calibration
-    (exact-affine from named grace/endpoint anchors, or the cross-checked
-    area-grid formula) for each map instance; that is the trusted per-tile
-    source for a missing formula.  A calibration from a *different* map
-    instance must never be used, which is what keeps single-tile M00 defaults
-    out of the underground/legacy tiles.
-
-    When the published candidate artifact is stale and omits a tile, the
-    calibration is recomputed from the TRACKED authoritative anchor index
-    (``formal-map-anchor-index.json``) with the same acceptance rule the map
-    projection builder uses: exactly one master on the tile, exact x/z and
-    pixel present, median offsets, and a residual within the same bound.  A
-    tile whose anchors disagree or whose residual is too large is left
-    uncalibrated rather than guessed.
+    """Keep approved transforms, deriving missing tiles only from exact local anchors.
+    已核验的变换优先，缺失时只用该场景的精确地标重新拟合。
     """
     path = ENTITIES / "player-entity-map-projection-candidates.json"
     calibrations: dict[str, dict[str, Any]] = {}
@@ -2276,52 +2261,8 @@ def tile_calibrations() -> dict[str, dict[str, Any]]:
     anchors_path = ENTITIES / "formal-map-anchor-index.json"
     if not anchors_path.is_file():
         return calibrations
-    grouped: dict[str, list[tuple[float, float, float, float, str]]] = {}
-    for row in read(anchors_path).get("records", []):
-        if not isinstance(row, dict) or row.get("bindingStatus") != "exact":
-            continue
-        game_world = row.get("gameWorld") or {}
-        marker = row.get("marker") or row.get("anchor") or {}
-        map_id = normal_map_id(game_world.get("mapId"))
-        master = marker.get("master")
-        position = game_world.get("position") or {}
-        pixel = marker.get("pixel") or {}
-        if not map_id or master not in {"M00", "M01", "M10"}:
-            continue
-        if not all(isinstance(position.get(axis), (int, float)) for axis in ("x", "z")):
-            continue
-        if not all(isinstance(pixel.get(axis), (int, float)) for axis in ("x", "y")):
-            continue
-        grouped.setdefault(map_id, []).append((
-            float(position["x"]), float(position["z"]),
-            float(pixel["x"]), float(pixel["y"]), str(master)))
-    for map_id, rows in sorted(grouped.items()):
-        if map_id in calibrations:
-            continue
-        if len({row[4] for row in rows}) != 1:
-            continue                      # conflicting masters: isolate the tile
-        offset_x = statistics.median(row[2] - row[0] for row in rows)
-        offset_y = statistics.median(row[3] + row[1] for row in rows)
-        residual = max(
-            abs((row[0] + offset_x) - row[2]) + abs((-row[1] + offset_y) - row[3])
-            for row in rows)
-        if residual > 8.0:
-            continue                      # imprecise anchors: never guess
-        calibrations[map_id] = {
-            "mapId": map_id,
-            "master": rows[0][4],
-            "signX": 1,
-            "signZ": -1,
-            "offsetX": round(offset_x, 6),
-            "offsetY": round(offset_y, 6),
-            "anchorCount": len(rows),
-            "maxResidualPixels": round(residual, 6),
-            "confidence": "anchor_derived_exact_affine",
-            "sourceEvidence": [
-                "data/v1/entities/formal-map-anchor-index.json:exact anchors",
-                "map-projection:pixelX=x+offsetX;pixelY=offsetY-z",
-            ],
-        }
+    for map_id, row in display_calibrations(read(anchors_path)).items():
+        calibrations.setdefault(map_id, row)
     return calibrations
 
 
@@ -2352,18 +2293,7 @@ def calibrated_projection(
     keeps the declared pixel.  Nothing is ever borrowed across map instances.
     """
     calibration = calibrations.get(str(game_world.get("mapId")))
-    position = game_world.get("position") or {}
-    tile_pixel: dict[str, Any] | None = None
-    if calibration is not None:
-        try:
-            tile_pixel = {
-                "x": round(float(calibration.get("signX", 1)) * float(position["x"])
-                           + float(calibration.get("offsetX", 0)), 6),
-                "y": round(float(calibration.get("signZ", -1)) * float(position["z"])
-                           + float(calibration.get("offsetY", 0)), 6),
-            }
-        except (KeyError, TypeError, ValueError):
-            tile_pixel = None
+    tile_pixel = project_pixel(calibration, game_world.get("position"))
     match = _MASTER_RE.match(str(projection_id))
     if match:
         if tile_pixel is None or not isinstance(pixel, dict):
@@ -2388,24 +2318,7 @@ def calibrated_projection(
         )
     if calibration is None or tile_pixel is None:
         return projection_id, pixel
-    # Record the affine that was ACTUALLY used.  The batch formula reaching this branch has
-    # no map prefix (a pseudo-projection such as ``pixelX=x+0;pixelY=16640-z``) and is not
-    # the derivation at all, so embedding it here produced labels that described a formula
-    # nobody applied while the stored pixel came from the tile calibration.
-    sign_x = calibration.get("signX", 1)
-    sign_z = calibration.get("signZ", -1)
-    offset_x = float(calibration.get("offsetX", 0))
-    offset_y = float(calibration.get("offsetY", 0))
-    # Six decimals, matching the artifact's canonical spelling.  A coarser format (``%g``)
-    # rounded the offsets to ~2 decimals, which made the published label disagree with its
-    # own stored pixel by ~0.004 px - more than the 0.001 px the anchor guard allows.
-    x_term = "x" if sign_x == 1 else ("-x" if sign_x == -1 else f"{sign_x}x")
-    y_term = (f"{offset_y:.6f}-z" if sign_z == -1 else f"{offset_y:.6f}+z")
-    return (
-        f"{game_world['mapId']}-to-{calibration['master']}:"
-        f"pixelX={x_term}{'+' if offset_x >= 0 else '-'}{abs(offset_x):.6f};pixelY={y_term}",
-        tile_pixel,
-    )
+    return affine_label(game_world["mapId"], calibration["master"], calibration), tile_pixel
 
 
 def reviewed_route_status() -> dict[str, str]:
@@ -2742,21 +2655,7 @@ def project_shared_anchors(
                 # source alongside it.
                 anchor["authoritativeBindingSource"] = str(binding.get("source"))
                 calibration = calibrations.get(str(game_world.get("mapId")))
-                # NOTE: must NOT be named `position` - that is a module-level helper used
-                # later in this same function, and assigning the name here would shadow it
-                # for the whole scope (UnboundLocalError at the later call).
-                anchor_position = game_world.get("position") or {}
-                derived_pixel = None
-                if calibration is not None and anchor_position:
-                    try:
-                        derived_pixel = {
-                            "x": round(float(calibration.get("signX", 1)) * float(anchor_position["x"])
-                                       + float(calibration.get("offsetX", 0)), 6),
-                            "y": round(float(calibration.get("signZ", -1)) * float(anchor_position["z"])
-                                       + float(calibration.get("offsetY", 0)), 6),
-                        }
-                    except (KeyError, TypeError, ValueError):
-                        derived_pixel = None
+                derived_pixel = project_pixel(calibration, game_world.get("position"))
                 if derived_pixel is not None:
                     anchor["pixel"] = derived_pixel
                     anchor["projectionId"] = affine_label(

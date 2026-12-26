@@ -9,6 +9,7 @@
 | 路径 | 预期内容 |
 | --- | --- |
 | `working/data/v1/entities` | 路线声明、来源、正式语义复核、物品目录、位置与领取端点 |
+| `working/data/v1/entities/boss-remembrance-pairs.json` | [事件读取器](../events/)生成的首领与追忆关系，目录会沿两个方向保留同一份证据。 |
 | `working/data/v1/central-integration` | 原生资料的登记摘要、位置关系和人工撤回记录 |
 | `working/data/v1/packages/manifest.json` | 分包清单和带时区的固定发布时间 |
 | `working/data/maintenance/impact-rules.json` | 当前规则版本 |
@@ -27,3 +28,5 @@ $python = (Resolve-Path .venv/Scripts/python.exe).Path
 ```
 
 命令最后一行的 `candidateManifest` 指向候选清单。测试人员可以把这份清单交给[试装命令](../README.md)，再用与候选版本相符的案例验收。若输入被撤回，请查阅[来源核对、地图校准与物品目录](cartography/)的记录。
+
+完成目录编译后，可以用[地图核验命令](cartography/geometry/)定位每个物品的原始场景、图钉与步行终点。
