@@ -96,6 +96,16 @@ $candidate = Join-Path $root $path
 
 [命令目录](scripts/)列出了旧版迁移、离线调查、目录接入和故障排查入口。需要从游戏资料和来源证据重新制作路线时，请按[离线制作说明](authoring/)安装制作组件。
 
+## 旧版资料的托管
+
+如果几个版本共用一份底图，托管目录可以按文件内容保留一份副本。[旧版整理工具](stage_history.py)会核对每版公开清单、验收报告中的文件名集合和每个文件的内容摘要。旧版清单保留在原地址。Cloudflare Pages 会按[站内改写规则](https://developers.cloudflare.com/pages/configuration/redirects/#proxying)直接返回同一份文件，玩家程序可以继续使用原来的路径和摘要。
+
+每个已发布版本都要提供原始公开包和对应的验收报告。输出目录必须是新目录。命令成功后，发布人员可以把当前版和回退版按原目录放入 `v`，并沿用站点原有的跨域访问设置。发布前应在预览站用旧版地址核对清单和文件内容，确认浏览器可以直接读取资源。
+
+```sh
+python -I -B stage_history.py --edition pack-a audit-a.json --edition pack-b audit-b.json --out site-data
+```
+
 ## 代码许可
 
 路线制作和维护工具采用 [MIT(麻省理工学院许可证, Massachusetts Institute of Technology License, 保留版权及许可声明即可修改和分发代码)](LICENSE)。第三方依赖保留各自的许可条款。地图底图、游戏素材和在线提供的资料另有使用范围。
