@@ -7,7 +7,7 @@ name = "elden-ring-path-tools"
 version = "1.0.0a23"
 description = "Assemble and maintain verified local route generations"
 requires-python = ">=3.12"
-license = "Apache-2.0"
+license = "MIT"
 license-files = ["LICENSE"]
 dependencies = ["elden-ring-path-runtime==1.0.0a7"]
 

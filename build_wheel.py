@@ -32,11 +32,13 @@ def build(root: Path, output: Path):
     if not standalone.issubset(paths):
         raise ValueError("Missing top-level modules")
     modules = standalone | {p for p in paths if p.endswith(".py") and Path(p).parent.as_posix() in packages}
-    files = sorted(modules | {"pyproject.toml"} | (set(paths) & {"LICENSE"}))
+    files = sorted(modules | {"pyproject.toml", "LICENSE"})
     if not modules or git("status", "--porcelain", "--", *files):
         raise ValueError("Commit the package sources before building")
     tag = git("rev-parse", "HEAD").decode().strip()
-    epoch = git("log", "-1", "--format=%ct", tag).decode().strip()
+    # Use the earliest archive date so a new commit to the lockfile cannot change the wheel.
+    # 统一使用归档格式允许的最早日期，避免提交锁定文件时改变安装包摘要。
+    epoch = "315532800"
     with tempfile.TemporaryDirectory() as temporary:
         folder = Path(temporary)
         for name in files:
@@ -48,6 +50,9 @@ def build(root: Path, output: Path):
         wheel, = (folder / "dist").glob("*.whl")
         with ZipFile(wheel) as archive:
             names = archive.namelist()
+            notice, = (p for p in names if p.endswith(".dist-info/licenses/LICENSE"))
+            if archive.read(notice) != (folder / "LICENSE").read_bytes():
+                raise ValueError("Package license differs from source")
             actual = {p for p in names if ".dist-info/" not in p}
             if len(set(names)) != len(names) or actual != modules:
                 raise ValueError(f"Unexpected wheel contents: {actual ^ modules}")

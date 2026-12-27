@@ -7,7 +7,8 @@ name = "elden-ring-path-authoring"
 version = "1.0.0a17"
 description = "Build a route generation from a working copy of the registered evidence"
 requires-python = ">=3.12"
-license = "Apache-2.0"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = ["elden-ring-path-tools==1.0.0a23"]
 
 [tool.setuptools]

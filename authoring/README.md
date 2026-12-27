@@ -36,3 +36,7 @@ $python = (Resolve-Path .venv/Scripts/python.exe).Path
 命令最后一行的 `candidateManifest` 指向候选清单。测试人员可以把这份清单交给[试装命令](../README.md)，再用与候选版本相符的案例验收。若输入被撤回，请查阅[来源核对、地图校准与物品目录](cartography/)的记录。
 
 完成目录编译后，可以用[地图核验命令](cartography/geometry/)定位每个物品的原始场景、图钉与步行终点。
+
+## 代码许可
+
+路线制作组件采用 [MIT(麻省理工学院许可证, Massachusetts Institute of Technology License, 保留版权及许可声明即可修改和分发代码)](LICENSE)。第三方依赖保留各自的许可条款。地图底图、游戏素材和在线提供的资料另有使用范围。
