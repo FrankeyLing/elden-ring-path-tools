@@ -117,6 +117,14 @@ if (options.evidence !== undefined) {
   }
   if (options.consequences !== undefined) applyConsequences(document, await review('consequences'));
   if (options['shared-grants'] !== undefined) applySharedGrants(document, await review('shared-grants'));
+  // Preserve the source's reviewed scene groups without deriving them from map pixels.
+  // 沿用原始表核定的场景分组，地图像素重合时也不能自行合并。
+  for (const source of document.sources) {
+    for (const site of source.sites) {
+      const group = raw.sites[site.siteId].sameSpot;
+      if (group !== undefined) site.sameSpot = group;
+    }
+  }
   if (options['reward-names'] !== undefined) correctRewards(document, raw, await review('reward-names'));
   if (options.categories !== undefined) {
     const verified = await readCategories(options.categories, options['categories-hash'], raw, inputs['player-sources']);
