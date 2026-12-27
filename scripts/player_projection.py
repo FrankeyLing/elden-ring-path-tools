@@ -64,10 +64,14 @@ def player_registries(registries, catalog, featured):
     requirements = {}
     for key, source in accepted.items():
         old = original["sources"][key]
-        # Preserve the old cardinality so a retired site cannot turn a guess into a unique claim.
-        # 保留旧地点编号，避免撤回地点后把含糊的旧记录误判为唯一领取。
-        sources[key] = {"sites": old["sites"],
+        # Retain ambiguity without exporting identifiers that are absent from the catalog.
+        # 只登记旧记录是否有歧义，不对外发送已经排除的地点编号。
+        approved = {site["siteId"] for site in source["sites"]}
+        kept = [name for name in old["sites"] if name in approved]
+        sources[key] = {"sites": kept,
                         "rewards": [{"item": row["item"]} for row in old["rewards"] if row["item"] in source["items"]]}
+        if len(kept) != len(old["sites"]):
+            sources[key]["incomplete"] = True
         for site in source["sites"]:
             name = site["siteId"]
             place = original["sites"][name]

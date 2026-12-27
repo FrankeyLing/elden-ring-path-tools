@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from scripts.build_route_packs import attach_catalog, digest
+from scripts.build_route_packs import attach_catalog, digest, publication_inputs
 from scripts.grace_policy import map_audit
 
 
@@ -22,14 +22,37 @@ class CatalogBinding(unittest.TestCase):
             inputs[name] = digest(path.read_bytes())
         catalog = root / "catalog.json"
         catalog.write_bytes(json.dumps(dict(pointer, inputs=inputs, format=1, audience="internal")).encode())
-        resource, document = attach_catalog(root, root, catalog, pointer)
-        self.assertEqual(resource["contentSha256"], digest(catalog.read_bytes()))
+        raw, document = attach_catalog(root, catalog, pointer)
+        self.assertEqual(raw, catalog.read_bytes())
         self.assertEqual(document["inputs"], inputs)
         path.write_bytes(b"{ }")
         with self.assertRaisesRegex(ValueError, "input changed"):
-            attach_catalog(root, root, catalog, pointer)
+            attach_catalog(root, catalog, pointer)
         with self.assertRaisesRegex(ValueError, "Incompatible"):
-            attach_catalog(root, root, catalog, dict(pointer, rulesVersion="new"))
+            attach_catalog(root, catalog, dict(pointer, rulesVersion="new"))
+
+    def test_publication_covers_items_including_tasks(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        image = b"RIFF0000WEBP"
+        (root / "layer.webp").write_bytes(image)
+        layer = dict(file="layer.webp", origin="original", sha256=digest(image))
+        guide = dict(snapshotId="edition", assets={"layer": ["map"]})
+        plan = dict(schema="player-publication@1", snapshotId="edition", audience="public",
+                    items=["sword", "key"], catalog="approved", maps={"layer": layer})
+        catalog = dict(items=[dict(id=key) for key in plan["items"]], sources=[
+            dict(items=["sword", "key"], sites=[dict(eligibleItems=["sword"])]),
+            dict(items=["key"], sites=[], taskClaimId="quest", action="Ask", finish="Receive")])
+        decision = root / "plan.json"
+        decision.write_text(json.dumps(plan))
+        self.assertEqual(publication_inputs(decision, guide, catalog, "approved"), {"map": image})
+        with self.assertRaisesRegex(ValueError, "reviewed catalog"):
+            publication_inputs(decision, guide, catalog, "another")
+        (root / "layer.webp").write_bytes(b"damaged")
+        with self.assertRaisesRegex(ValueError, "Unverified map"):
+            publication_inputs(decision, guide, catalog, "approved")
+        catalog["sources"].pop()
+        with self.assertRaisesRegex(ValueError, "acquisition"):
+            publication_inputs(decision, guide, catalog, "approved")
 
     def test_filtered_directory_binds_original_geometry(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()

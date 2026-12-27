@@ -122,7 +122,7 @@ def iter_walks(root: Path, starts: dict, guides: dict, snapshot: str, expected=N
             yield Walk(origin, key, raw)
 
 
-def attach_catalog(source: Path, output: Path, catalog: Path, pointer: dict) -> tuple[dict, dict]:
+def attach_catalog(source: Path, catalog: Path, pointer: dict) -> tuple[bytes, dict]:
     """Bind the search projection to the exact registers used for staging.
     目录必须来自本次装配所用的同一组登记表。
     """
@@ -136,7 +136,7 @@ def attach_catalog(source: Path, output: Path, catalog: Path, pointer: dict) -> 
                 for stem in ("player-guide", "player-sources", "walk-index")}
     if doc.get("inputs") != expected:
         raise ValueError("Catalog input changed")
-    return compressed_registry(output, raw), doc
+    return raw, doc
 
 
 def compressed_registry(output: Path, raw: bytes) -> dict:
@@ -144,13 +144,45 @@ def compressed_registry(output: Path, raw: bytes) -> dict:
             "unpacked": len(raw), "contentSha256": digest(raw)}
 
 
+def publication_inputs(path: Path, guide: dict, catalog: dict, content: str):
+    """Approve only a reviewed player catalog and its independently drawn map layers.
+    只接受登记过的玩家目录及其单独绘制的地图图层。
+    """
+    plan = json.loads(path.read_bytes())
+    if (plan.get("schema") != "player-publication@1" or plan.get("snapshotId") != guide["snapshotId"]
+            or plan.get("catalog") != content or plan.get("audience") != "public"):
+        raise ValueError("Publication does not match the reviewed catalog")
+    inventory = plan["items"]
+    available = set()
+    for source in catalog["sources"]:
+        if not source["sites"] and source["taskClaimId"] and source["action"] and source["finish"]:
+            available.update(source["items"])
+        for site in source["sites"]:
+            available.update(site.get("eligibleItems", source["items"]))
+    if (not available or sorted(available) != sorted(inventory)
+            or sorted(inventory) != sorted(row["id"] for row in catalog["items"])):
+        raise ValueError("Every launch item needs an acquisition")
+    if plan["maps"].keys() != guide["assets"].keys():
+        raise ValueError("Incomplete public map set")
+    layers = {}
+    for layer, entry in plan["maps"].items():
+        image = within(path.parent, entry["file"]).read_bytes()
+        if (entry["origin"] != "original" or digest(image) != entry["sha256"]
+                or image[:4] != b"RIFF" or image[8:12] != b"WEBP"):
+            raise ValueError(f"Unverified map: {layer}")
+        layers[guide["assets"][layer][0]] = image
+    return layers
+
+
 def assemble(source: Path, output: Path, target: int, program_version: str, *,
              catalog: Path | None = None, audit: Path | None = None, itineraries: Path | None = None,
-             connections: Path | None = None, player_only: bool = False):
+             connections: Path | None = None, player_only: bool = False, publication: Path | None = None):
     source = source.resolve(strict=True)
     output = output.resolve()
     if output == source or output.is_relative_to(source) or target < 1 or not program_version.strip():
         raise ValueError("Use a separate empty destination, a positive target and a program version")
+    if publication and not player_only:
+        raise ValueError("Only player resources can be published")
     if player_only and (itineraries is None or connections is None):
         raise ValueError("Player builds require itineraries and junction proofs")
     if itineraries is not None and audit is None:
@@ -173,17 +205,14 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
         raise FileExistsError(output)
     (output / "objects").mkdir()
     resources = {}
-    for url in sorted(map_urls(source)):
-        name = url.removeprefix(MAP_PREFIX)
-        resources["maps/" + name] = store(output, within(map_root(source), name).read_bytes())
     guide = registries["player-guide"]
     expected = None
     if catalog is not None:
-        resources["catalog"], directory = attach_catalog(source, output, catalog, pointer)
+        raw, directory = attach_catalog(source, catalog, pointer)
     evidence = {}
     if audit is not None:
         guide["travelPolicy"] = travel_policy(source, pointer, guide)
-        evidence["mapAudit"] = map_audit(audit, pointer["snapshotId"], resources["catalog"]["contentSha256"],
+        evidence["mapAudit"] = map_audit(audit, pointer["snapshotId"], digest(raw),
                                          catalog=catalog)
     if itineraries is not None:
         def read_route(key, origin):
@@ -203,6 +232,21 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
         starts = player_starts(registries, directory, starts, proofs)
         registries = player_registries(registries, directory, featured)
         evidence["projection"] = "player"
+    # Do not write the original maps or internal catalog into a public object directory.
+    # 公开目录从写入第一份文件起就排除原图和内部目录，避免留下未被清单引用的资料。
+    if publication:
+        layers = publication_inputs(publication.resolve(strict=True), guide, directory, digest(raw))
+        visible = {k: v for k, v in directory.items() if k not in ("inputs", "evidence")}
+        raw = canonical_bytes({**visible, "audience": "public"})
+    if catalog is not None:
+        resources["catalog"] = compressed_registry(output, raw)
+    for url in sorted(map_urls(source)):
+        name = url.removeprefix(MAP_PREFIX)
+        local_map = within(map_root(source), name)
+        image = layers[url] if publication else local_map.read_bytes()
+        if publication and image == local_map.read_bytes():
+            raise ValueError(f"Local map cannot be released: {name}")
+        resources["maps/" + name] = store(output, image)
     encode = compressed_registry if player_only else store
     for stem, registry in registries.items():
         registry.pop("activationSequence", None)
@@ -211,10 +255,8 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     stats = write_routes(output, walks, target, resources, connections=proofs)
     if pointer != load_active_artifact_manifest(source):
         raise RuntimeError("Input generation changed during assembly")
-    # Local evidence and maps have no redistribution clearance.
-    # 内部证据与底图尚未获准分发，试装清单只能在内部环境使用。
     manifest = canonical_bytes({
-        "formatVersion": FORMAT, "minReaderVersion": FORMAT, "audience": "internal",
+        "formatVersion": FORMAT, "minReaderVersion": FORMAT, "audience": "public" if publication else "internal",
         "snapshotId": pointer["snapshotId"], "rulesVersion": pointer["rulesVersion"],
         "programVersion": program_version, "toolVersion": TOOL_VERSION,
         "resources": resources, "statistics": stats, **evidence,
@@ -234,11 +276,13 @@ def main():
     parser.add_argument("--audit", type=Path)
     parser.add_argument("--itineraries", type=Path)
     parser.add_argument("--connections", type=Path)
-    parser.add_argument("--player-only", action="store_true", help="Exclude audit data from the internal player trial")
+    parser.add_argument("--player-only", action="store_true", help="Exclude audit data from player resources")
+    parser.add_argument("--publication", type=Path, help="Reviewed public item list and original map bindings")
     args = parser.parse_args()
     print(json.dumps(assemble(args.root, args.output, args.target, args.program_version,
                               catalog=args.catalog, audit=args.audit, itineraries=args.itineraries,
-                              connections=args.connections, player_only=args.player_only), sort_keys=True))
+                              connections=args.connections, player_only=args.player_only,
+                              publication=args.publication), sort_keys=True))
 
 
 if __name__ == "__main__":
