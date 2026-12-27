@@ -39,7 +39,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "c81765e7664459c98eecc6c6841c2910e7517f2623c80a78415a1677774238c9"
+REVIEW_DIGEST = "951c5c632eb728d318bb538faf4cce0c626333e946d3b1af9bd4217180876b29"
 
 
 def _vector(values):
@@ -56,6 +56,7 @@ class WalkReview(NamedTuple):
     return_floors: dict[str, str]
     digest: str
     pickups: dict
+    stationary: dict
 
     @classmethod
     def read(cls, path: Path, snapshot: str):
@@ -79,7 +80,10 @@ class WalkReview(NamedTuple):
         prefixes = {mid.rpartition("_")[0] for mid, _ in impact.values()}
         if len(prefixes) != 1 or "" in prefixes:
             raise ValueError("Impact variants must share a map")
-        return cls(seals, impact, prefixes.pop() + "_", floors, returns["digest"], data.get("pickups", {}))
+        pickups, stationary = data.get("pickups", {}), data.get("stationary", {})
+        if not isinstance(pickups, dict) or not isinstance(stationary, dict):
+            raise ValueError("Invalid pickup reviews")
+        return cls(seals, impact, prefixes.pop() + "_", floors, returns["digest"], pickups, stationary)
 
 
 def _collect_conditions(route, restrictions, review, required=()):

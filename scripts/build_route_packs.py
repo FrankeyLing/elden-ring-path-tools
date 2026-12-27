@@ -22,7 +22,7 @@ from scripts.player_projection import player_registries, player_starts, player_t
 from scripts.snapshot_reader import (
     active_artifact_path_from_manifest, canonical_bytes, load_active_artifact_manifest, within,
 )
-from scripts.surveyed_pickups import apply_pickup, register_pickups
+from scripts.surveyed_pickups import apply_pickup, project_stops, register_pickups
 from scripts.walk_restrictions import WalkRestrictions, WalkReview
 from scripts.waypoints import check_waypoint_conflicts, register_crossings
 
@@ -128,7 +128,10 @@ def iter_walks(root: Path, starts: dict, guides: dict, snapshot: str, expected=N
                     apply_pickup(route, digest(raw), restrictions.proofs, restrictions.review.pickups[key])
                     raw = canonical_bytes(route)
                 restrictions.collect(route)
-            yield Walk(origin, key, canonical_bytes(player_trace(route, frames)), raw)
+            projected = player_trace(route, frames)
+            if restrictions is not None and key in restrictions.review.stationary:
+                project_stops(projected, digest(raw), restrictions.review.stationary[key])
+            yield Walk(origin, key, canonical_bytes(projected), raw)
         else:
             yield Walk(origin, key, raw)
 
@@ -275,7 +278,7 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
             project_placements(registries, directory, placements, layers, reviewed)
         frames = route_frames(registries["player-sources"]["sites"].values())
         crossings = register_crossings(reviewed, registries, proofs, frames)
-        register_pickups(review.pickups, directory, featured)
+        register_pickups(review.pickups, directory, featured, stationary=review.stationary)
         starts.update({key: trace["origin"] for key, trace in crossings.items()})
         starts = player_starts(registries, directory, starts, proofs)
         registries = player_registries(registries, directory, featured)
@@ -283,7 +286,7 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     if publication:
         visible = {k: v for k, v in directory.items() if k not in ("inputs", "evidence")}
         raw = canonical_bytes({**visible, "audience": "public"})
-    elif placements is not None:
+    elif placements is not None or (review and (review.pickups or review.stationary)):
         raw = canonical_bytes(directory)
     if catalog is not None:
         resources["catalog"] = compressed_registry(output, raw)

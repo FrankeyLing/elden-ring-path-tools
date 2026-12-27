@@ -5,7 +5,7 @@
 from collections import defaultdict
 from math import dist
 
-from scripts.connection_proofs import check_connection
+from scripts.connection_proofs import check_connection, walk_meters
 from scripts.snapshot_reader import content_digest
 
 
@@ -41,23 +41,26 @@ def _rebuild(route, row, original):
     return proof
 
 
-def register_pickups(records, catalog, featured):
+def register_pickups(records, catalog, featured, *, stationary=None):
     """Reconcile every reviewed route with all rewards sharing the same stance.
     一条路线可能通往同一站位上的多种奖励，登记时逐个核对。
     """
+    stationary = {} if stationary is None else stationary
+    if records.keys() & stationary.keys():
+        raise ValueError("Conflicting pickup reviews")
     selected = defaultdict(dict)
     for source in catalog["sources"]:
         for site in source["sites"]:
             access = site["access"]
             key = access["routeId"]
-            if key not in records:
+            if key not in records and key not in stationary:
                 continue
             if site["siteId"] in selected[key] or access["level"] != "recorded":
                 raise ValueError(f"Ambiguous pickup: {key}")
             selected[key][site["siteId"]] = (source["sourceId"], access)
 
     fixed = {entry["routeId"] for entry in featured["guides"].values()}
-    for key, row in records.items():
+    for key, row in (records | stationary).items():
         sites = selected[key]
         bindings = {site: source for site, (source, _) in sites.items()}
         if key in fixed or not sites or bindings != row["sites"] or not key.startswith("walk-"):
@@ -65,7 +68,45 @@ def register_pickups(records, catalog, featured):
         for _, access in sites.values():
             if access["origin"] != row["origin"]:
                 raise ValueError(f"Pickup origin changed: {key}")
-            access.update(level="walk", meters=row["guide"]["length"])
+            if key in stationary:
+                # Correct the displayed cost without authorizing a walking connection.
+                # 仅更正目录里程，保留原来的地点登记等级。
+                if access["meters"] != row["meters"] + len(row["stops"]):
+                    raise ValueError(f"Pickup distance changed: {key}")
+                access["meters"] = row["meters"]
+            else:
+                access.update(level="walk", meters=row["guide"]["length"])
+
+
+def project_stops(route, stamp, row):
+    """Replace only the landing cue. Its second anchor starts the next action.
+    只修订落脚提示，保留第二个标记上的下一步动作。
+    """
+    key, parts, guide = route["id"], route["parts"], route["guide"]
+    if (set(row) != {"original", "origin", "sites", "meters", "stops"}
+            or row["original"] != stamp or row["origin"] != route["origin"]):
+        raise ValueError(f"Stationary pickup source changed: {key}")
+    # Even a short step can round to zero. Compare the exact unrounded points.
+    # 走出一小步的里程取整后也可能是零，因此必须核对原始坐标。
+    stops = row["stops"]
+    fixed = {str(i) for i, part in enumerate(parts)
+             if len(part["points"]) == 2 and part["points"][0] == part["points"][1]}
+    if (not fixed or not isinstance(stops, dict) or stops.keys() != fixed
+            or type(row["meters"]) is not int or row["meters"] != walk_meters(parts)
+            or guide["length"] != row["meters"] + len(fixed)):
+        raise ValueError(f"Stationary pickup distance changed: {key}")
+    steps = guide["steps"].copy()
+    for span, words in stops.items():
+        indices = [i for i, step in enumerate(steps) if step[0] == int(span)]
+        if (len(indices) != 2 or indices[1] != indices[0] + 1
+                or [steps[i][1] for i in indices] != [0, 1] or len(steps[indices[0]]) != 7):
+            raise ValueError(f"Stationary pickup anchors changed: {key}")
+        if words is not None:
+            if (not isinstance(words, list) or len(words) != 4
+                    or not all(isinstance(s, str) and s.strip() for s in words)):
+                raise ValueError(f"Invalid landing cue: {key}")
+            steps[indices[0]] = steps[indices[0]][:3] + words
+    route["guide"] = {**guide, "length": row["meters"], "steps": steps}
 
 
 def apply_pickup(route, stamp, proofs, row):

@@ -5,14 +5,14 @@
 from math import dist, isfinite
 from pathlib import Path
 
-from scripts.connection_proofs import crossing_floor, transfer
+from scripts.connection_proofs import crossing_floor, transfer, walk_meters
 from scripts.map_calibration import route_frame
 from scripts.snapshot_reader import content_digest, read_manifest, within
 
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "be122a7feee56b920a9974be0f15703a8c2d78836048938d5d0b12cb9b4bc195"
+REVIEW_DIGEST = "351a1edce2803695c0d621aebd6ed244ab33f60f17d2c6553d21416a20fac0fa"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -141,12 +141,7 @@ def register_crossings(records, registries, proofs, frames):
             raise ValueError(f"Missing guidance or landing: {key}")
         # Preserve both anchors of a landing between actions, even when the player stands still.
         # 连续动作之间要保留落脚与出发两个标记，原地站稳的距离按零计算。
-        meters = 0
-        for part in parts:
-            points = part["points"]
-            length = sum(dist(a, b) for a, b in zip(points, points[1:]))
-            meters += int(length + 0.5)
-        if guide["length"] != meters:
+        if guide["length"] != walk_meters(parts):
             raise ValueError(f"Crossing distance differs from measured spans: {key}")
         proofs[key] = {"routeId": key, "digest": content_digest(trace), "canDepart": False, "links": links,
                        "parts": [{"floor": crossing_floor(trace, i), "reverse": False,

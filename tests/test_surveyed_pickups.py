@@ -3,7 +3,7 @@ import unittest
 
 from scripts.connection_proofs import check_connection, transfer
 from scripts.snapshot_reader import content_digest
-from scripts.surveyed_pickups import apply_pickup, register_pickups
+from scripts.surveyed_pickups import apply_pickup, project_stops, register_pickups
 
 
 KEY = "walk-fern"
@@ -43,6 +43,37 @@ class SurveyedPickups(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "binding"):
             register_pickups({KEY: row}, catalog, {"guides": {"flower": {"routeId": KEY}}})
         self.assertEqual(access["level"], "recorded")
+
+    def test_registered_stops_keep_their_level(self):
+        row = {"sites": {"fern": "field"}, "origin": "pasture", "meters": 2, "stops": {"1": None}}
+        access = {"routeId": KEY, "origin": "pasture", "level": "recorded", "meters": 3}
+        catalog = {"sources": [{"sourceId": "field", "sites": [{"siteId": "fern", "access": access}]}]}
+        with self.assertRaisesRegex(ValueError, "Conflicting"):
+            register_pickups({KEY: row}, catalog, {"guides": {}}, stationary={KEY: row})
+        register_pickups({}, catalog, {"guides": {}}, stationary={KEY: row})
+        self.assertEqual((access["level"], access["meters"]), ("recorded", 2))
+        with self.assertRaisesRegex(ValueError, "distance"):
+            register_pickups({}, catalog, {"guides": {}}, stationary={KEY: row})
+
+    def test_only_a_coincident_landing_can_change(self):
+        steps = [[0, 0, 0, "Wait", "Face south", "Drop", "Return"], [0, 1, 0, "Drop"]]
+        route = {"id": KEY, "origin": "pasture", "parts": [
+            {"points": [[0, 0, 0], [0, 0, 0]]}, {"points": [[0, 0, 0], [0, 0, .2]]},
+            {"points": [[0, 0, 0], [0, 0, 1.5]]}], "guide": {"length": 3, "steps": steps}}
+        cue = ["Stand", "Turn", "Look", "Resume"]
+        row = {"sites": {"fern": "field"}, "origin": "pasture", "original": "old",
+               "meters": 2, "stops": {"0": cue}}
+        for change in ({"stops": {"1": cue}}, {"meters": 3}, {"original": "stale"},
+                       {"stops": {"0": cue[:3]}}, {"landing": {}}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                project_stops(route, "old", row | change)
+        malformed = deepcopy(route)
+        malformed["guide"]["steps"][1][1] = 0
+        with self.assertRaisesRegex(ValueError, "anchors"):
+            project_stops(malformed, "old", row)
+        project_stops(route, "old", row)
+        self.assertEqual(route["guide"], {"length": 2, "steps": [[0, 0, 0, *cue], steps[1]]})
+        self.assertEqual(steps[0][3], "Wait")
 
     def test_ground_seam(self):
         route, proofs, row = example()

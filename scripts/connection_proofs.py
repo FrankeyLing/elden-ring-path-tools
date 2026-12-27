@@ -3,6 +3,8 @@
 """
 
 from hashlib import sha256
+from itertools import pairwise
+from math import dist
 import json
 from pathlib import Path
 import re
@@ -39,6 +41,13 @@ def crossing_floor(trace, index):
     _require(isinstance(tiles, list) and len(tiles) == len(trace["parts"]), "missing crossing tile")
     _require(tiles[0] == receipt["map"] and tiles[-1] == receipt["endMap"], "wrong crossing tiles")
     return object_floor(file, tiles[index])
+
+
+def walk_meters(parts):
+    """Round each continuous span separately, excluding the actions between floors.
+    各段按实际折线长度分别取整，换层动作不计入步行距离。
+    """
+    return sum(int(sum(dist(a, b) for a, b in pairwise(part["points"])) + 0.5) for part in parts)
 
 
 def transfer(gap, left, right, *, reversible_seam=False):
