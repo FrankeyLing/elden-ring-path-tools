@@ -30,7 +30,12 @@ def transfer(gap, left, right, *, reversible_seam=False):
     reverse = False
     if kind == "native_transfer":
         link = gap["transition"]
-        reverse = link["flags"] == [20, 20] and abs(link["arrival"][1] - link["depart"][1]) < 4.8
+        # A safe drop can end below the player's reach even if both navigation edges are enabled.
+        # 两端的导航边都启用时，玩家从下方也可能跳不回原站位。
+        forward_only = gap.get("forwardOnly", False)
+        _require(type(forward_only) is bool, "invalid transfer direction")
+        reverse = (not forward_only and link["flags"] == [20, 20]
+                   and abs(link["arrival"][1] - link["depart"][1]) < 4.8)
     elif kind == "map_edge":
         reverse = reversible_seam
     else:
