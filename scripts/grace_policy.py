@@ -46,8 +46,10 @@ def bind_grace_policies(root: Path, pointer: dict, registries: dict, review_fold
     guide = registries["player-guide"]
     guide["travelPolicy"] = travel_policy(pointer, guide, graph, read("route-profiles"))
     if review_folder is not None:
-        waypoints = reviewed_waypoints(review_folder, pointer, graph, registries)
+        waypoints, crossings = reviewed_waypoints(review_folder, pointer, graph, registries)
         registries["grace-walks"]["waypoints"] = waypoints
+        return crossings
+    return []
 
 
 def travel_policy(pointer: dict, guide: dict, graph: dict, profiles: dict) -> dict:

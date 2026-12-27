@@ -16,7 +16,8 @@ class GracePolicies(unittest.TestCase):
         self.root = Path(folder.name)
         self.pointer = {"snapshotId": "sample", "rulesVersion": "rules",
                         "files": {"data/v1/graph-v1.json": {"sha256": "digest"}}}
-        self.review = {"schema": "waypoint-review@1", "snapshotId": "sample", "rulesVersion": "rules",
+        self.review = {"schema": "waypoint-review@2", "directions": [], "landmarks": {}, "traces": [],
+                       "snapshotId": "sample", "rulesVersion": "rules",
                        "graph": "digest", "nodes": {"mouth": "洞口"}, "edges": ["approach", "enter"]}
         self.profiles = {
             "version": "trial", "profiles": [{"dynamicFastTravel": True, "requires": ["map_fast_travel_available"]}],
@@ -52,7 +53,7 @@ class GracePolicies(unittest.TestCase):
         self.assertEqual([call.args[2] for call in checked.call_args_list],
                          ["data/v1/graph-v1.json", "data/v1/route-profiles.json"])
         self.assertEqual(self.registries["grace-walks"]["waypoints"],
-                         {"nodes": {"mouth": "洞口"}, "edges": [("bank", "mouth"), ("mouth", "cave")]})
+                         {"directions": [], "nodes": {"mouth": "洞口"}, "edges": [("bank", "mouth"), ("mouth", "cave")]})
         self.assertEqual(self.guide["travelPolicy"]["scope"], "mapped-graces")
         self.assertEqual(self.guide["travelPolicy"]["noDeparture"], [])
         self.assertEqual(self.guide["travelPolicy"]["noArrival"], [])
@@ -94,8 +95,21 @@ class GracePolicies(unittest.TestCase):
                 with self.subTest(change=change), patch.dict(target, change), self.assertRaises(ValueError):
                     self.project()
 
+    def test_directions_retain_requirements_without_exposing_sources(self):
+        row = {"from": "bank", "to": "well", "sources": ["map", "guide"],
+               "directions": "Take the lift.", "requires": ["Unlock the shaft"]}
+        self.review["directions"].append(row)
+        with patch("scripts.waypoints.REVIEW_DIGEST", content_digest(self.review)):
+            book, traces = self.project()
+        self.assertEqual(book["directions"], [["bank", "well", row["directions"], row["requires"]]])
+        self.assertEqual(traces, [])
+        for invalid in ({"sources": ["map"]}, {"to": "bank"}, {"requires": [None]}):
+            with patch.dict(row, invalid), patch("scripts.waypoints.REVIEW_DIGEST", content_digest(self.review)):
+                with self.assertRaisesRegex(ValueError, "Invalid directions"):
+                    self.project()
+
     def test_cannot_bypass_registered_walk(self):
-        book = {"waypoints": {"edges": [("bank", "cave")]}, "crater": {},
+        book = {"waypoints": {"directions": [], "edges": [("bank", "cave")]}, "crater": {},
                 "restrictions": {"gates": {}, "returns": {}}, "routes": {"p": ["bank", "cave", 10, 0]}}
         with self.assertRaisesRegex(ValueError, "overlaps"):
             check_waypoint_conflicts(book)

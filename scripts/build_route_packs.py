@@ -23,7 +23,7 @@ from scripts.snapshot_reader import (
     active_artifact_path_from_manifest, canonical_bytes, load_active_artifact_manifest, within,
 )
 from scripts.walk_restrictions import WalkRestrictions, WalkReview
-from scripts.waypoints import check_waypoint_conflicts
+from scripts.waypoints import check_waypoint_conflicts, register_crossings
 
 DEFAULT_TARGET = 1_048_576
 FORMAT = 1
@@ -113,10 +113,11 @@ def write_routes(root: Path, walks: Iterable[Walk], target: int, resources: dict
 
 
 def iter_walks(root: Path, starts: dict, guides: dict, snapshot: str, expected=None, *,
-               frames=None, restrictions=None):
+               frames=None, restrictions=None, crossings=None):
     for key in sorted(starts, key=lambda k: (starts[k], k)):
         origin = starts[key]
-        raw = read_walk(root, key, origin, snapshot, guides)
+        raw = canonical_bytes(crossings[key]) if crossings and key in crossings else read_walk(
+            root, key, origin, snapshot, guides)
         if expected is not None and key in expected and digest(raw) != expected[key]:
             raise ValueError(f"Audited walk changed: {key}")
         if frames is not None:
@@ -224,8 +225,9 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     found = {p.stem.removeprefix("route-") for p in (source / "data").glob("route-*.json")}
     if starts.keys() != found:
         raise ValueError(f"Unmatched walk files: {sorted(starts.keys() ^ found)[:10]}")
+    reviewed = []
     if audit is not None:
-        bind_grace_policies(source, pointer, registries, walk_review.resolve().parent if walk_review else None)
+        reviewed = bind_grace_policies(source, pointer, registries, walk_review.resolve().parent if walk_review else None)
     output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
         raise FileExistsError(output)
@@ -252,8 +254,11 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     if connections is not None:
         proofs, evidence["connectionAudit"] = load_connections(connections, source, registries, evidence["mapAudit"])
     frames = None
+    crossings = {}
     if player_only:
         frames = route_frames(registries["player-sources"]["sites"].values())
+        crossings = register_crossings(reviewed, registries, proofs, frames)
+        starts.update({key: trace["origin"] for key, trace in crossings.items()})
         starts = player_starts(registries, directory, starts, proofs)
         registries = player_registries(registries, directory, featured)
         evidence["projection"] = "player"
@@ -277,7 +282,7 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     # 装包时逐条提取入选路线的条件，写完路线后再保存登记表。
     restrictions = WalkRestrictions(registries, proofs, review) if review else None
     walks = iter_walks(source, starts, guide["guides"], pointer["snapshotId"], expected,
-                       frames=frames, restrictions=restrictions)
+                       frames=frames, restrictions=restrictions, crossings=crossings)
     stats = write_routes(output, walks, target, resources, connections=proofs)
     if restrictions is not None:
         book = registries["grace-walks"]

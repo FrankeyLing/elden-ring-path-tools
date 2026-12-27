@@ -1,15 +1,18 @@
-"""Project reviewed waypoint references without granting step-by-step navigation.
-从核验过的地点连接中提取途经点，保留逐步导航的独立证据要求。
+"""Bind directions and surveyed crossings to the published map.
+把沿途指引和实测换段路线绑定到发布地图。
 """
 
+from math import dist, isfinite
 from pathlib import Path
 
+from scripts.connection_proofs import space, transfer
+from scripts.map_calibration import route_frame
 from scripts.snapshot_reader import content_digest, read_manifest, within
 
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "c47e4fb1913e31a05f966264b7d9160d937fe79efc178290d4943edb555f6d4d"
+REVIEW_DIGEST = "9513d73350116dbf91bec691fa9fcf876a69a061c7eba5fa24856c3863aae715"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -17,9 +20,9 @@ WALK_TAGS = {
 }
 
 
-def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dict) -> dict:
+def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dict) -> tuple[dict, list]:
     review = read_manifest(within(folder, "waypoint-review.json"))
-    if (review.get("schema") != "waypoint-review@1" or review.get("snapshotId") != pointer["snapshotId"]
+    if (review.get("schema") != "waypoint-review@2" or review.get("snapshotId") != pointer["snapshotId"]
             or review.get("rulesVersion") != pointer["rulesVersion"]
             or review.get("graph") != pointer["files"]["data/v1/graph-v1.json"]["sha256"]
             or content_digest(review) != REVIEW_DIGEST):
@@ -48,8 +51,8 @@ def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dic
             if not position or position[0] not in {"M00", "M01", "M10"} or key in names:
                 raise ValueError(f"Missing or shadowed grace: {key}")
             return position[0]
-        # This edition uses surface landmarks only. No lift, portal or dialogue can bridge two maps.
-        # 本版只采用地表地标，升降机、传送门和对话都不能用来连接两张地图。
+        # Unannotated landmarks are limited to a single surface.
+        # 只有地名的参考段限于同一地表。
         if (node["kind"] not in {"entrance", "landmark"} or node["layer"] != "surface"
                 or key not in names or key not in search["labels"] or key in graces):
             raise ValueError(f"Unknown waypoint landmark: {key}")
@@ -68,7 +71,65 @@ def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dic
     if (not pairs or len(pairs) != len(review["edges"])
             or {key for pair in pairs for key in pair if key not in graces} != names.keys()):
         raise ValueError("Inconsistent waypoint inventory")
-    return {"nodes": names, "edges": sorted(pairs)}
+    # Directions without measured geometry belong in the itinerary, never in the distance table.
+    # 没有实测轨迹的指引可以进入行程，但不计入距离表。
+    directions = []
+    seen = set()
+    extra = review["landmarks"]
+    if names.keys() & extra.keys() or extra.keys() & graces.keys():
+        raise ValueError("Duplicate landmark")
+    for row in review["directions"]:
+        a, b = row["from"], row["to"]
+        if (a == b or (a, b) in seen or not isinstance(row["directions"], str) or not row["directions"].strip()
+                or not isinstance(row["sources"], list) or len(set(row["sources"])) < 2
+                or not isinstance(row["requires"], list) or not all(isinstance(s, str) and s.strip() for s in row["requires"])
+                or any(k not in names and k not in extra and (k not in graces or not graces[k][3]) for k in (a, b))):
+            raise ValueError(f"Invalid directions: {a} to {b}")
+        seen.add((a, b))
+        directions.append([a, b, row["directions"], row["requires"]])
+    return {"nodes": {**names, **extra}, "edges": sorted(pairs), "directions": directions}, review["traces"]
+
+
+def register_crossings(records, registries, proofs, frames):
+    """Feed measured paths back through the ordinary trace and proof writers.
+    把跨场景路线送回现有的轨迹和接续证据写入流程。
+    """
+    book = registries["grace-walks"]
+    graces = registries["player-guide"]["graces"]
+    routes = {}
+    for record in records:
+        trace = record["trace"]
+        key, start, end = trace["id"], trace["origin"], record["destination"]
+        parts, guide, receipt = trace["parts"], trace["guide"], trace["receipt"]
+        gaps = receipt["gaps"]
+        if (key in proofs or key in book["routes"] or not key.startswith("grace-")
+                or start == end or end in book["pairs"].get(start, {})
+                or trace["version"] != book["snapshotId"] or receipt.get("approachOnly")
+                or len(parts) != len(gaps) + 1 or not record["sources"]):
+            raise ValueError(f"Invalid or duplicate crossing: {key}")
+        first, last = parts[0]["points"][0], parts[-1]["points"][-1]
+        for pos, tile, grace in [(first, receipt["map"], start), (last, receipt["endMap"], end)]:
+            frame = route_frame(frames, tile)
+            x, y = frame["point"]
+            panel, u, v = graces[grace][3]
+            if panel != frame["layer"] or dist((u, v), (x + pos[0], y - pos[2])) > .3:
+                raise ValueError(f"Incorrect landing at {grace}")
+        steps = guide["steps"]
+        links = [transfer(gap, parts[i]["points"][-1], parts[i + 1]["points"][0])
+                 for i, gap in enumerate(gaps)]
+        if (len(steps) != len(guide["labels"]) or steps[0][:2] != [0, 0]
+                or steps[-1][:2] != [len(parts) - 1, len(parts[-1]["points"]) - 1]
+                or [s[0] for s in steps if s[-1] == "衔接"] != list(range(len(gaps)))
+                or not all(link["forward"] for link in links)
+                or not all(len(p) == 3 and all(map(isfinite, p)) for part in parts for p in part["points"])):
+            raise ValueError(f"Missing guidance or landing: {key}")
+        proofs[key] = {"routeId": key, "digest": content_digest(trace), "canDepart": False, "links": links,
+                       "parts": [{"floor": space(part["faces"][0][0]), "reverse": False,
+                                  "anchors": [None] * len(part["points"])} for part in parts]}
+        book["routes"][key] = [start, end, guide["length"], guide["relief"]]
+        book["pairs"].setdefault(start, {})[end] = key
+        routes[key] = trace
+    return routes
 
 
 def check_waypoint_conflicts(book: dict):
@@ -76,6 +137,7 @@ def check_waypoint_conflicts(book: dict):
     # 地点提示不能替代未开放的通路，反向经过封印或地形变化处也须检查。
     restrictions = book["restrictions"]
     pairs = {(a, b) for a, b in book["waypoints"]["edges"]}
+    pairs.update((a, b) for a, b, *_ in book["waypoints"]["directions"])
     for key, (a, b, *_) in book["routes"].items():
         constrained = key in book["crater"] or key in restrictions["gates"] or key in restrictions["returns"]
         if (a, b) in pairs or (constrained and (b, a) in pairs):
