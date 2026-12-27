@@ -16,13 +16,14 @@ from player_delivery import MAP_PREFIX, map_root, map_urls, read_registries, rea
 from scripts.connection_proofs import check_connection, load_connections
 from scripts.editions import TOOL_VERSION
 from scripts.featured import load_featured
-from scripts.grace_policy import map_audit, travel_policy
+from scripts.grace_policy import bind_grace_policies, map_audit
 from scripts.map_calibration import route_frames
 from scripts.player_projection import player_registries, player_starts, player_trace
 from scripts.snapshot_reader import (
     active_artifact_path_from_manifest, canonical_bytes, load_active_artifact_manifest, within,
 )
 from scripts.walk_restrictions import WalkRestrictions, WalkReview
+from scripts.waypoints import check_waypoint_conflicts
 
 DEFAULT_TARGET = 1_048_576
 FORMAT = 1
@@ -223,6 +224,8 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     found = {p.stem.removeprefix("route-") for p in (source / "data").glob("route-*.json")}
     if starts.keys() != found:
         raise ValueError(f"Unmatched walk files: {sorted(starts.keys() ^ found)[:10]}")
+    if audit is not None:
+        bind_grace_policies(source, pointer, registries, walk_review.resolve().parent if walk_review else None)
     output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
         raise FileExistsError(output)
@@ -234,7 +237,6 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
         raw, directory = attach_catalog(source, catalog, pointer)
     evidence = {}
     if audit is not None:
-        guide["travelPolicy"] = travel_policy(source, pointer, guide)
         evidence["mapAudit"] = map_audit(audit, pointer["snapshotId"], digest(raw),
                                          catalog=catalog)
     if itineraries is not None:
@@ -278,7 +280,9 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
                        frames=frames, restrictions=restrictions)
     stats = write_routes(output, walks, target, resources, connections=proofs)
     if restrictions is not None:
-        registries["grace-walks"] = {**registries["grace-walks"], "restrictions": restrictions.export()}
+        book = registries["grace-walks"]
+        book["restrictions"] = restrictions.export()
+        check_waypoint_conflicts(book)
     encode = compressed_registry if player_only else store
     for stem, registry in registries.items():
         registry.pop("activationSequence", None)

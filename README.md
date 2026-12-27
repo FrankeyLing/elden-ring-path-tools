@@ -12,7 +12,7 @@
 
 ## 离线安装
 
-安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a23` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
+安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a24` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
 
 ```powershell
 python -m venv .venv
@@ -53,16 +53,18 @@ $candidate = Join-Path $root $path
 已有完整地图和步行资料的安装目录可以用来制作静态分包。打包器按赐福起点分组，并把超过目标大小的单条路线独立装包。制作网页试装版时，先按[目录制作说明](catalog/)生成 `catalog.json`。打包器会核对三个输入文件的内容摘要，把目录压缩后写入清单，并登记解压后的准确字节数。
 
 ```powershell
-& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.24 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
+& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.25 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
 ```
 
 要提供折返与岔口预览，制作人员须按[路线核验说明](itineraries/)准备精选路线和连接证据。制作岔口时须输入同版的实测过点表及已核准的文件摘要，工具会核对玩家绕开障碍时经过的位置。打包器会逐条比对原路摘要、地形锚点和换层方向。
 
-网站与离线版沿用同一条装配命令。制作网站资料时，须把私有资料仓同一版的 `publication.json` 和 `walk-review.json` 放在同一个目录，并指定 `--player-only --publication ./publication.json`。工具会按交接版本核对目录摘要和完整物品清单。每件物品至少有一条可取得的路线或任务记录才能发布。装配时会核对清单中每层底图的来源、路径和内容摘要。网站和本机包都使用玩家指引登记的三张游戏底图。详见[发布输入](catalog/发布.md)。
+网站与离线版沿用同一条装配命令。制作网站资料时，须把私有资料仓同一版的 `publication.json`、`walk-review.json` 和 `waypoint-review.json` 放在同一个目录，并指定 `--player-only --publication ./publication.json`。工具会按交接版本核对目录摘要和完整物品清单。每件物品至少有一条可取得的路线或任务记录才能发布。装配时会核对清单中每层底图的来源、路径和内容摘要。网站和本机包都使用玩家指引登记的三张游戏底图。详见[发布输入](catalog/发布.md)。
 
 内部试装使用空的输出目录，在上面的命令中加上 `--player-only --walk-review ./walk-review.json`。如果缺少路线复核文件，或文件与玩家快照不匹配，工具会在创建输出目录前停止。工具会保留已核验的目录、赐福间步行和旧书签映射。工具会按赐福登记表保留陨石坑出现后的改道。玩家只能沿登记方向走这些改道，因为地形变化后原路的岔口证据就失效了。工具会核对其余路线的换层证据，再用交付内容的摘要绑定对应的岔口记录。核查用的原表、地形面编号、旧搜索索引和目录以外的路线都留在制作环境。
 
 工具会按沿途经过的导航面核对[瑟利亚的封印和返程](scripts/README.md#瑟利亚的封印和返程)及[海德要塞西方的地形](scripts/README.md#海德要塞西方的地形)。玩家包会沿用原路线编号，登记通行条件和经核实的返程距离。
+
+内部试装也要把 `waypoint-review.json` 放在 `walk-review.json` 旁边。[赐福规则](scripts/grace_policy.py)从同一份路网读取传送资格与[途经地点](scripts/README.md#途经地点)。玩家从远处出发时，如果缺少逐步指引，地图可以列出核对过的途经地点。玩家必须确认本周目已点亮两端赐福且当前允许传送，规划器才会使用快速旅行。
 
 玩家攻略中的[威达姆地下墓地](scripts/README.md#威达姆地下墓地的封印)缺少开门标记。工具核实雕像和雾门的事件后，会在两个步骤中写入同一标记，供玩家登记本周目的开门状态。
 

@@ -1,9 +1,9 @@
 # 试装目录制作
 
-制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.24` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
+制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.25` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
 
 ```sh
-npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.24.tgz
+npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.25.tgz
 node --test compile.test.mjs
 node compile.mjs ./input/data ./all.json
 ```
@@ -16,7 +16,7 @@ node compile.mjs ./input/data ./all.json
 
 ```sh
 node compile.mjs ./input/data ./catalog.json --evidence ./review --geometry ./geometry --categories ./categories.json --categories-hash "$CATEGORY_DIGEST" --consequences ./consequences.json --consequences-hash "$CONSEQUENCE_DIGEST" --shared-grants ./shared-grants.json --shared-grants-hash "$SHARED_DIGEST" --grace-notes ./grace-notes.v2.json --grace-notes-hash "$GRACE_DIGEST" --reward-names ./reward-names.json --reward-names-hash "$REWARD_DIGEST"
-python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --audit ./geometry --program-version 1.0.0-alpha.24
+python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --audit ./geometry --program-version 1.0.0-alpha.25
 ```
 
 [类别证据](类别证据.md)列出了类别表的制作方法。命令中的 `CATEGORY_DIGEST` 取自复核过的类别表。制作器会在核对原始目录和取法之后检查类别表中的全部物品编号，再把类别写入对应条目。若要重放早期的试装，可以同时省略这两个类别参数。
@@ -43,7 +43,9 @@ python -I -m scripts.build_route_packs --root ./input --output ./candidate --cat
 
 ## 地图核验与赐福
 
-带地图复核记录的候选须指定 `--audit`，参数指向[地图核验](../authoring/)输出的目录。装包器核对版本、未压缩目录摘要、拒绝数以及地点、路线、坐标变换三份报告的摘要，再把汇总报告摘要写入候选清单。在本机试装中，当前规则只覆盖经过交叉核对并有地图位置的室外赐福。其余赐福的传送资格保留为未核实。程序必须核对本周目的两端点亮记录与玩家对本次传送条件的确认。
+带地图复核记录的候选须指定 `--audit`，参数指向[地图核验](../authoring/)输出的目录。装包器核对版本、未压缩目录摘要、拒绝数以及地点、路线、坐标变换三份报告的摘要，再把汇总报告摘要写入候选清单。
+
+[快速旅行规则](../scripts/grace_policy.py)采用 `mapped-graces`。只有经过交叉核对、有来源依据和地图位置的正式赐福可以参与传送，包括地牢和地下赐福。规则中禁止出发或禁止到达的地点会进入对应方向的限制清单。程序必须核对本周目的两端点亮记录与玩家对本次传送条件的确认。例如玩家身处暂时禁止传送的地牢时，即使已经点亮两端，也要等到游戏恢复传送才能使用这条路线。
 
 目录从逐个来源的核查记录读取前置物品，并与原货单逐项核对物品、数量和来源。例如，孪生老妪出售崩裂辉石时接受两种矿工铃珠中的任意一种。核查和目录共用同一份条件。
 

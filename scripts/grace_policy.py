@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from scripts.snapshot_reader import active_artifact_path_from_manifest, within
+from scripts.waypoints import reviewed_waypoints
 
 
 def map_audit(folder: Path, snapshot: str, content: str, *, catalog: Path | None = None) -> str:
@@ -36,29 +37,47 @@ def map_audit(folder: Path, snapshot: str, content: str, *, catalog: Path | None
     return geometry
 
 
-def travel_policy(root: Path, pointer: dict, guide: dict) -> dict:
+def bind_grace_policies(root: Path, pointer: dict, registries: dict, review_folder: Path | None):
     def read(name: str):
         path = active_artifact_path_from_manifest(root, pointer, f"data/v1/{name}.json")
         return json.loads(path.read_bytes())
 
-    profiles = read("route-profiles")
+    graph = read("graph-v1")
+    guide = registries["player-guide"]
+    guide["travelPolicy"] = travel_policy(pointer, guide, graph, read("route-profiles"))
+    if review_folder is not None:
+        waypoints = reviewed_waypoints(review_folder, pointer, graph, registries)
+        registries["grace-walks"]["waypoints"] = waypoints
+
+
+def travel_policy(pointer: dict, guide: dict, graph: dict, profiles: dict) -> dict:
     rule = profiles["fastTravelRule"]
     active = [p for p in profiles["profiles"] if p["dynamicFastTravel"]]
     if (len(active) != 1 or active[0]["requires"] != [rule["id"]] or not rule["sourceEvidence"]
             or rule["id"] != "map_fast_travel_available" or not profiles["version"]):
         raise ValueError("Missing or incompatible travel declaration")
-    graces = {n["id"]: n for n in read("graph-v1")["nodes"] if n["kind"] == "grace"}
+    graces = {n["id"]: n for n in graph["nodes"] if n["kind"] == "grace"}
     if graces.keys() != guide["graces"].keys():
         raise ValueError("Grace inventory does not match the versioned graph")
 
-    # A trial can model the player's travel declaration only on verified outdoor anchors.
-    # 试装版只在已核实的室外赐福之间使用玩家本次的传送声明。
-    supported = {key for key, node in graces.items() if node["layer"] == "surface"
-                 and node["verificationState"] == "online_cross_checked" and node["sourceEvidence"]
+    # The player confirms the current travel state separately, even at a mapped dungeon grace.
+    # 即使地下城赐福有准确位置，玩家也要单独确认当前能否传送。
+    supported = {key for key, node in graces.items()
+                 if node["verificationState"] == "online_cross_checked" and node["sourceEvidence"]
                  and not node.get("isCatalog") and guide["graces"][key][3]}
-    restricted = sorted(graces.keys() - supported)
     if not supported:
-        raise ValueError("Missing outdoor grace bindings")
+        raise ValueError("Missing mapped grace bindings")
+
+    def restricted(field):
+        blocked = graces.keys() - supported
+        for source in (profiles, active[0], rule):
+            ids = source.get(field, [])
+            if not isinstance(ids, list) or not all(isinstance(key, str) and key in graces for key in ids):
+                raise ValueError(f"Invalid travel restriction: {field}")
+            blocked.update(ids)
+        return sorted(blocked)
+
     return {"snapshotId": pointer["snapshotId"], "rulesVersion": pointer["rulesVersion"],
             "profileVersion": profiles["version"], "rule": rule["id"], "graces": sorted(graces),
-            "noDeparture": restricted, "noArrival": restricted, "scope": "outdoor-trial"}
+            "noDeparture": restricted("forbiddenSourceIds"), "noArrival": restricted("forbiddenTargetIds"),
+            "scope": "mapped-graces"}
