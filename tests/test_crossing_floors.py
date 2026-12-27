@@ -33,6 +33,15 @@ def publish(trace, notices=None, **extras):
 
 
 class CrossingFloors(unittest.TestCase):
+    def test_stationary_landing_keeps_both_anchors_without_adding_a_meter(self):
+        trace = crossing()
+        trace["parts"][0]["points"][1] = [0, 4, 0]
+        trace["receipt"]["gaps"][0]["end"] = [0, 4, 0]
+        with self.assertRaisesRegex(ValueError, "Crossing distance"):
+            publish(trace)
+        trace["guide"]["length"] = 1
+        self.assertEqual(publish(trace)["parts"][0]["anchors"], [None, None])
+
     def test_notice_stays_with_the_reviewed_direction(self):
         notices = {}
         trace = crossing()

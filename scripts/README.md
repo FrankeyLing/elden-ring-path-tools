@@ -38,7 +38,7 @@
 
 ## 瑟利亚的封印和返程
 
-[分包程序](build_route_packs.py)会先读取私有资料仓的 `walk-review.json`。公开发布时，程序从 `--publication` 指定的清单所在目录读取这个文件。内部试装可以用 `--player-only --walk-review ./walk-review.json` 直接指定复核文件。
+[分包程序](build_route_packs.py)会先读取私有资料仓的 `walk-review.json`。赐福间路线的各段步行距离会分别按米取整后相加。连续动作之间的原地落脚点保留两个步骤，步行距离为零。制包程序会逐条复算并拒绝里程不符的记录。公开发布时，程序从 `--publication` 指定的清单所在目录读取这个文件。内部试装可以用 `--player-only --walk-review ./walk-review.json` 直接指定复核文件。
 
 复核文件的 `schema` 为 `walk-review@2`。程序会将 `snapshotId` 与玩家快照核对，再用 `content_digest` 计算整份文件规范化后的摘要。摘要必须与[工具登记值](walk_restrictions.py) `REVIEW_DIGEST` 一致，程序才会创建输出目录。更换资料时须先重新复核，再更新登记值。
 

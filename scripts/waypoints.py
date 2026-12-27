@@ -12,7 +12,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "539f9849b6b3bee882d3418f2f2b00ace3b95582bfc24b2f585faa0c0135b85a"
+REVIEW_DIGEST = "be122a7feee56b920a9974be0f15703a8c2d78836048938d5d0b12cb9b4bc195"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -139,6 +139,15 @@ def register_crossings(records, registries, proofs, frames):
                 or not all(link["forward"] for link in links)
                 or not all(len(p) == 3 and all(map(isfinite, p)) for part in parts for p in part["points"])):
             raise ValueError(f"Missing guidance or landing: {key}")
+        # Preserve both anchors of a landing between actions, even when the player stands still.
+        # 连续动作之间要保留落脚与出发两个标记，原地站稳的距离按零计算。
+        meters = 0
+        for part in parts:
+            points = part["points"]
+            length = sum(dist(a, b) for a, b in zip(points, points[1:]))
+            meters += int(length + 0.5)
+        if guide["length"] != meters:
+            raise ValueError(f"Crossing distance differs from measured spans: {key}")
         proofs[key] = {"routeId": key, "digest": content_digest(trace), "canDepart": False, "links": links,
                        "parts": [{"floor": crossing_floor(trace, i), "reverse": False,
                                   "anchors": [None] * len(part["points"])} for i, part in enumerate(parts)]}
