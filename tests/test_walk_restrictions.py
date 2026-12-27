@@ -94,6 +94,28 @@ class ConditionalCrossings(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unknown portcullis"):
                 self.bind().collect(branch)
 
+    def test_exit_between_traces_needs_a_matching_battle_and_mesh(self):
+        action = {"control": {"call": 9005811, "args": [1, 21, 3, 0]},
+                  "gate": {"entity": 21, "point": [0, 0, 0]}}
+        gap = {"reason": "encounter_gate", "mechanism": action}
+        route = {"id": "walk-exit", "receipt": {"gaps": [gap]},
+                 "parts": [part(COURT, [0, 1, -2], [0, 1, -1]), part(COURT, [0, 1, 1], [0, 1, 2])]}
+
+        def gates():
+            review = self.bind()
+            review.collect(route)
+            return review.export()["gates"]
+
+        self.assertEqual(gates(), {"walk-exit": ["flag:1"]})
+        gap["reason"] = "paired_lift"
+        self.assertEqual(gates(), {})
+        gap["reason"] = "encounter_gate"
+        action["control"]["args"][0] = 2
+        with self.assertRaisesRegex(ValueError, "Conflicting arena exit"):
+            gates()
+        route["parts"][1]["faces"][0][0] = HALL
+        self.assertEqual(gates(), {})
+
     def test_one_route_retains_its_arena_and_physical_seal(self):
         review = self.bind(self.crossing)
         with self.assertRaisesRegex(ValueError, "Missing conditional crossing"):

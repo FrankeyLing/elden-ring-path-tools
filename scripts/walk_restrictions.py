@@ -39,7 +39,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "951c5c632eb728d318bb538faf4cce0c626333e946d3b1af9bd4217180876b29"
+REVIEW_DIGEST = "5db06888ab8d884cb550c561ae03dc4fce8d804e4d3b5b9b9552d8b785d13f18"
 
 
 def _vector(values):
@@ -105,6 +105,25 @@ def _collect_conditions(route, restrictions, review, required=()):
                 if seal.crosses(part["points"]):
                     flags.add(f"flag:{seal.flag}")
         terrain.update(meshes & review.impact.keys())
+    # An arena exit can sit between two traces. Only check the recorded threshold on the same mesh.
+    # 战场出口可能正好处于两段轨迹之间。只核对同一地面上有过门记录的门槛。
+    for i, gap in enumerate(route.get("receipt", {}).get("gaps", ())):
+        if gap.get("reason") != "encounter_gate":
+            continue
+        before, after = route["parts"][i:i + 2]
+        mesh = before["faces"][-1][0]
+        if mesh != after["faces"][0][0]:
+            continue
+        for seal in review.seals.get(mesh, ()):
+            if not seal.crosses((before["points"][-1], after["points"][0])):
+                continue
+            action = gap.get("mechanism") or {}
+            gate, control = action.get("gate", {}), action.get("control", {})
+            if (control.get("call") != 9005811 or not gate.get("entity")
+                    or control.get("args", [])[:2] != [seal.flag, gate["entity"]]
+                    or _vector(gate.get("point")) != seal.center):
+                raise ValueError(f"Conflicting arena exit: {key}")
+            flags.add(f"flag:{seal.flag}")
     if flags:
         restrictions["gates"][key] = sorted(flags)
 
