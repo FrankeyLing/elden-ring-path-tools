@@ -22,6 +22,7 @@ from scripts.player_projection import player_registries, player_starts, player_t
 from scripts.snapshot_reader import (
     active_artifact_path_from_manifest, canonical_bytes, load_active_artifact_manifest, within,
 )
+from scripts.walk_restrictions import WalkRestrictions, WalkReview
 
 DEFAULT_TARGET = 1_048_576
 FORMAT = 1
@@ -110,14 +111,18 @@ def write_routes(root: Path, walks: Iterable[Walk], target: int, resources: dict
                 largestPack=largest, oversizedWalks=oversize, target=target)
 
 
-def iter_walks(root: Path, starts: dict, guides: dict, snapshot: str, expected=None, *, frames=None):
+def iter_walks(root: Path, starts: dict, guides: dict, snapshot: str, expected=None, *,
+               frames=None, restrictions=None):
     for key in sorted(starts, key=lambda k: (starts[k], k)):
         origin = starts[key]
         raw = read_walk(root, key, origin, snapshot, guides)
         if expected is not None and key in expected and digest(raw) != expected[key]:
             raise ValueError(f"Audited walk changed: {key}")
         if frames is not None:
-            yield Walk(origin, key, canonical_bytes(player_trace(json.loads(raw), frames)), raw)
+            route = json.loads(raw)
+            if restrictions is not None:
+                restrictions.collect(route)
+            yield Walk(origin, key, canonical_bytes(player_trace(route, frames)), raw)
         else:
             yield Walk(origin, key, raw)
 
@@ -185,13 +190,21 @@ def publication_inputs(path: Path, guide: dict, catalog: dict, content: str, *, 
 
 def assemble(source: Path, output: Path, target: int, program_version: str, *,
              catalog: Path | None = None, audit: Path | None = None, itineraries: Path | None = None,
-             connections: Path | None = None, player_only: bool = False, publication: Path | None = None):
+             connections: Path | None = None, player_only: bool = False, publication: Path | None = None,
+             walk_review: Path | None = None):
     source = source.resolve(strict=True)
     output = output.resolve()
     if output == source or output.is_relative_to(source) or target < 1 or not program_version.strip():
         raise ValueError("Use a separate empty destination, a positive target and a program version")
     if publication and not player_only:
         raise ValueError("Only player resources can be published")
+    if walk_review and (publication or not player_only):
+        raise ValueError("--walk-review is only for player builds without --publication")
+    if publication:
+        publication = publication.resolve(strict=True)
+        walk_review = within(publication.parent, "walk-review.json")
+    if player_only and not walk_review:
+        raise ValueError("Player builds require --walk-review or --publication")
     if player_only and (itineraries is None or connections is None):
         raise ValueError("Player builds require itineraries and junction proofs")
     if itineraries is not None and audit is None:
@@ -203,6 +216,7 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     pointer = load_active_artifact_manifest(source)
     if not pointer:
         raise FileNotFoundError("Missing input generation")
+    review = WalkReview.read(walk_review, pointer["snapshotId"]) if walk_review else None
     for name in pointer["files"]:
         active_artifact_path_from_manifest(source, pointer, name)
     registries, starts = read_registries(source, pointer)
@@ -246,8 +260,7 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     urls = map_urls(source)
     images = map_root(source)
     if publication:
-        layers = publication_inputs(publication.resolve(strict=True), guide, directory, digest(raw),
-                                    source_maps=images)
+        layers = publication_inputs(publication, guide, directory, digest(raw), source_maps=images)
         if layers.keys() != urls:
             raise ValueError("Published map paths do not match the active guide")
         visible = {k: v for k, v in directory.items() if k not in ("inputs", "evidence")}
@@ -258,12 +271,18 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
         name = url.removeprefix(MAP_PREFIX)
         image = layers[url] if publication else within(images, name).read_bytes()
         resources["maps/" + name] = store(output, image)
+    # Collect conditions from the same stream that writes the selected player routes.
+    # 装包时逐条提取入选路线的条件，写完路线后再保存登记表。
+    restrictions = WalkRestrictions(registries, proofs, review) if review else None
+    walks = iter_walks(source, starts, guide["guides"], pointer["snapshotId"], expected,
+                       frames=frames, restrictions=restrictions)
+    stats = write_routes(output, walks, target, resources, connections=proofs)
+    if restrictions is not None:
+        registries["grace-walks"] = {**registries["grace-walks"], "restrictions": restrictions.export()}
     encode = compressed_registry if player_only else store
     for stem, registry in registries.items():
         registry.pop("activationSequence", None)
         resources[stem] = encode(output, canonical_bytes(registry))
-    walks = iter_walks(source, starts, guide["guides"], pointer["snapshotId"], expected, frames=frames)
-    stats = write_routes(output, walks, target, resources, connections=proofs)
     if pointer != load_active_artifact_manifest(source):
         raise RuntimeError("Input generation changed during assembly")
     manifest = canonical_bytes({
@@ -289,11 +308,12 @@ def main():
     parser.add_argument("--connections", type=Path)
     parser.add_argument("--player-only", action="store_true", help="Exclude audit data from player resources")
     parser.add_argument("--publication", type=Path, help="Reviewed public item list and map bindings")
+    parser.add_argument("--walk-review", type=Path, help="Private walk review for internal player builds")
     args = parser.parse_args()
     print(json.dumps(assemble(args.root, args.output, args.target, args.program_version,
                               catalog=args.catalog, audit=args.audit, itineraries=args.itineraries,
                               connections=args.connections, player_only=args.player_only,
-                              publication=args.publication), sort_keys=True))
+                              publication=args.publication, walk_review=args.walk_review), sort_keys=True))
 
 
 if __name__ == "__main__":

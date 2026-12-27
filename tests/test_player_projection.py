@@ -26,11 +26,14 @@ class Projection(unittest.TestCase):
             },
         }
 
-    def test_legacy_cardinality(self):
+    def test_legacy_ambiguity_survives_without_retired_site_keys(self):
         public = player_registries(self.registers, self.catalog, {"guides": {}})
         self.assertEqual(public["player-sources"]["sources"]["box"],
-                         {"sites": ["pool", "retired"], "rewards": [{"item": "star"}]})
+                         {"sites": ["pool"], "rewards": [{"item": "star"}], "incomplete": True})
         self.assertEqual(public["player-sources"]["sites"], {"pool": {"panel": "paper"}})
+        self.registers["player-sources"]["sources"]["box"]["sites"] = ["pool"]
+        complete = player_registries(self.registers, self.catalog, {"guides": {}})
+        self.assertNotIn("incomplete", complete["player-sources"]["sources"]["box"])
 
     def test_departure_notices(self):
         def project():
