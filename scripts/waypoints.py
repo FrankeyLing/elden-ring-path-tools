@@ -12,7 +12,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "3f75dc5a160d7bb61e1c3c5abf77d1a73da9b709e0d7b449be1d91deff26c587"
+REVIEW_DIGEST = "e289142afcb1de11691b8c0d1766e14f81c326df528b640a0cb2017501e592ae"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -142,6 +142,13 @@ def register_crossings(records, registries, proofs, frames):
         proofs[key] = {"routeId": key, "digest": content_digest(trace), "canDepart": False, "links": links,
                        "parts": [{"floor": crossing_floor(trace, i), "reverse": False,
                                   "anchors": [None] * len(part["points"])} for i, part in enumerate(parts)]}
+        # A multiplayer warning belongs to this direction only. It never opens a passage.
+        # 联机提示只随登记方向显示，不会改变通行条件。
+        if "notice" in record:
+            notice = record["notice"]
+            if not isinstance(notice, str) or not notice.strip() or notice.strip() != notice or key in book["notices"]:
+                raise ValueError(f"Invalid crossing notice: {key}")
+            book["notices"][key] = notice
         book["routes"][key] = [start, end, guide["length"], guide["relief"]]
         book["pairs"].setdefault(start, {})[end] = key
         routes[key] = trace

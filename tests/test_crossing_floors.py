@@ -22,17 +22,28 @@ def crossing():
             "receipt": receipt, "guide": guide}
 
 
-def publish(trace):
-    book = {"snapshotId": "test", "routes": {}, "pairs": {}}
+def publish(trace, notices=None, **extras):
+    book = {"snapshotId": "test", "routes": {}, "pairs": {}, "notices": {} if notices is None else notices}
     graces = {"tower": [None] * 3 + [["M00", 0, 0]], "field": [None] * 3 + [["M00", 2, 0]]}
     frames = {tile: {"layer": "M00", "point": [0, 0]} for tile in (INTERIOR, OUTDOORS)}
     proofs = {}
-    register_crossings([{"trace": trace, "sources": ["survey"], "destination": "field"}],
+    register_crossings([{"trace": trace, "sources": ["survey"], "destination": "field", **extras}],
                        {"grace-walks": book, "player-guide": {"graces": graces}}, proofs, frames)
     return proofs[trace["id"]]
 
 
 class CrossingFloors(unittest.TestCase):
+    def test_notice_stays_with_the_reviewed_direction(self):
+        notices = {}
+        trace = crossing()
+        publish(trace, notices, notice="Enter alone.")
+        self.assertEqual(notices, {"grace-stairs": "Enter alone."})
+        with self.assertRaisesRegex(ValueError, "crossing notice"):
+            publish(crossing(), notices, notice="Exit alone.")
+        for invalid in (None, "", " ", " enter", ["enter"]):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "crossing notice"):
+                publish(crossing(), notice=invalid)
+
     def test_outdoor_stairs_preserve_the_collision_tile(self):
         trace = crossing()
         proof = publish(trace)
