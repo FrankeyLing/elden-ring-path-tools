@@ -1,8 +1,8 @@
 {
   "maxCandidateEdges": 32,
   "acceptanceRevisions": {
-    "program": "93459a598c053d31e4968d7f16ded04bd818297586ac9ef014d5179a534658e1",
-    "tools": "9ef8cbe2baa18f4970bc4e7127cb35738df95fcf4f1141a6271bdef31cbe46c1",
+    "program": "66aca33763add6265c30877189f7824fd1ae0bfd5677a05c594a419981970217",
+    "tools": "01a3d9b1ce148aea10456b0fa55c15c94d2b5d14a519e2437200933239ca76e9",
     "tests": "0368ceb9377debb565f5eaddd0fb84b6399924c4e5cb0cc78768fe7de2a62bb0"
   },
   "listenHost": "127.0.0.1",
