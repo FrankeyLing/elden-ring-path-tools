@@ -2,7 +2,7 @@
   "schema": "route-candidate-recipe@1",
   "label": "forsaken-ruins",
   "programVersion": "1.0.0-alpha.7",
-  "toolVersion": "1.0.0-alpha.40",
+  "toolVersion": "1.0.0-alpha.41",
   "rulesVersion": "fixture-ruins-v1",
   "policySha256": "4c09c5fa0be2662fbc647816ea91c8958975c9540d3bf49856458267c2d56420",
   "files": {

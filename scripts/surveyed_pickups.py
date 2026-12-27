@@ -4,6 +4,7 @@
 
 from collections import defaultdict
 from math import dist
+import re
 
 from scripts.connection_proofs import check_connection, walk_meters
 from scripts.snapshot_reader import content_digest
@@ -30,6 +31,22 @@ def _check_stance(old, new, retained, key, *, landing):
     return delta
 
 
+def _ladder_event(gap, key):
+    action = gap.get("ladder", {})
+    registration = action.get("registration")
+    # Composite scenes prefix the original tile name to a ladder part.
+    # 合并场景中的梯子部件名可能带有原始地块前缀。
+    part = re.sub(r"^m[0-9]{2}(?:_[0-9]{2}){3}-", "", action.get("part", ""))
+    rise = gap["start"][1] - gap["end"][1]
+    if (gap["reason"] != "ladder" or not isinstance(registration, list) or len(registration) != 4
+            or not all(type(n) is int and n >= 0 for n in registration)
+            or not action.get("entity") or not action.get("scene") or not action.get("model")
+            or not part.startswith(action["model"] + "_")
+            or not rise or action.get("up") is not (rise > 0)):
+        raise ValueError(f"Invalid ladder event: {key}")
+    return {field: action[field] for field in ("entity", "registration", "scene", "up")}
+
+
 def _ladder_descent(route, patch):
     """Replace a single native drop with the surveyed ladder on the same floor pair.
     用同一对楼层之间实测的下行梯子替换原来的单向落差。
@@ -42,11 +59,8 @@ def _ladder_descent(route, patch):
     upper, lower = patch["parts"]
     updated = patch["receipt"]
     gap, = updated["gaps"]
-    action = gap["ladder"]
-    scene = receipt["gaps"][0]["transition"]["map"]
-    if (gap["reason"] != "ladder" or action["up"] is not False or action["scene"] != scene
-            or len(action["registration"]) != 4 or gap["start"][1] >= gap["end"][1]
-            or not action["entity"] or not action["part"].startswith(action["model"] + "_")):
+    event = _ladder_event(gap, key)
+    if event["up"] or event["scene"] != receipt["gaps"][0]["transition"]["map"]:
         raise ValueError(f"Invalid ladder event: {key}")
 
     # Count retained faces from the ends furthest from the ladder.
@@ -75,9 +89,17 @@ def _rebuild(route, row, original):
     if (route.get("returnParts") or route.get("retrace") or route["receipt"].get("approachOnly")
             or not gaps or len(gaps) + 1 != len(parts)):
         raise ValueError(f"Unexpected pickup structure: {key}")
+    if sum(name in row for name in ("landing", "ladder", "ladderEvents")) > 1:
+        raise ValueError(f"Conflicting pickup surveys: {key}")
+    if "ladderEvents" in row:
+        # Native ladders keep both their original geometry and the signed direction of each climb.
+        # 原有梯子沿用原始轨迹，逐段核对登记事件和攀爬方向。
+        events = [_ladder_event(gap, key) for gap in gaps]
+        if (events != row["ladderEvents"] or row["guide"] != route["guide"]
+                or not original["canDepart"]):
+            raise ValueError(f"Inconsistent ladder survey: {key}")
+        return original
     if "ladder" in row:
-        if "landing" in row:
-            raise ValueError(f"Conflicting pickup surveys: {key}")
         return _ladder_descent(route, row["ladder"])
     proof = original
     if revision := row.get("landing"):
@@ -193,7 +215,8 @@ def apply_pickup(route, stamp, proofs, row):
     for gap, link in zip(route["receipt"]["gaps"], proof["links"], strict=True):
         kind = gap["reason"]
         if kind == "ladder":
-            allowed = "ladder" in row and not link["reverse"] and guide["length"] == walk_meters(route["parts"])
+            allowed = (("ladder" in row or "ladderEvents" in row) and not link["reverse"]
+                       and guide["length"] == walk_meters(route["parts"]))
         elif kind == "map_edge":
             allowed = link["reverse"] and dist(gap["end"], gap["start"]) < .10
         else:

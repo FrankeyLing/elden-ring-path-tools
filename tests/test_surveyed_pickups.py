@@ -99,6 +99,26 @@ class SurveyedPickups(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "endpoints"):
             apply_pickup(route, row["original"], proofs, row)
 
+    def test_registered_ladder_preserves_original_route(self):
+        route, proofs, row = example()
+        for field in ("trace", "points"):
+            route["parts"][1][field] = [[1, 5, 0], [3, 5, 0]]
+        a, b = [1, 0, 0], [1, 5, 0]
+        event = {"scene": "m60", "registration": [8, 0, 2, 3], "entity": 12, "up": True}
+        gap = {"reason": "ladder", "end": a, "start": b,
+               "ladder": dict(event, model="steps", part="m60_39_54_00-steps_01")}
+        route["receipt"]["gaps"] = [gap]
+        route["guide"] = deepcopy(row["guide"])
+        row.update(ladderEvents=[event], original=content_digest(route))
+        proofs[KEY].update(digest=row["original"], links=[transfer(gap, a, b)])
+        for wrong in ([], [dict(event, up=False)], [dict(event, entity=13)], [event, event]):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "survey"):
+                apply_pickup(route, row["original"], proofs, dict(row, ladderEvents=wrong))
+        original = deepcopy(proofs)
+        apply_pickup(route, row["original"], proofs, row)
+        self.assertEqual(proofs, original)
+        self.assertEqual(content_digest(route), row["original"])
+
     def test_ladder_keeps_the_ground_and_ambush(self):
         route, proofs, row = example()
         upper, lower = route["parts"]
