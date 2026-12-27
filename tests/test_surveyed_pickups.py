@@ -99,6 +99,55 @@ class SurveyedPickups(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "endpoints"):
             apply_pickup(route, row["original"], proofs, row)
 
+    def test_ladder_keeps_the_ground_and_ambush(self):
+        route, proofs, row = example()
+        upper, lower = route["parts"]
+        upper["joins"] = []
+        lower["joins"] = [1]
+        lower["faces"].append(["m60_00_00_00", 2])
+        lower["trace"].insert(1, [2, 0, 0])
+        upper["points"][-1] = upper["trace"][-1] = [1, 3, 0]
+        a, b = upper["points"][-1], lower["points"][0]
+        native = {"reason": "native_transfer", "end": a, "start": b,
+                  "transition": {"map": "m60", "flags": [20, 52]}}
+        route["receipt"].update(gaps=[native], count=3, trigger={"actor": 7, "wakeEdge": 1})
+        row["original"] = content_digest(route)
+        proofs[KEY].update(digest=row["original"], links=[transfer(native, a, b)])
+        parts = deepcopy(route["parts"])
+        foot = [1, 0, 0]
+        parts[1]["faces"].insert(0, ["m60_00_00_00", 0])
+        parts[1]["trace"].insert(0, foot)
+        parts[1]["points"][0] = foot
+        parts[1]["joins"] = [2]
+        ladder = {"scene": "m60", "registration": [1, 2, 3, 4], "model": "steps",
+                  "part": "steps_01", "entity": 8, "up": False}
+        gap = {"reason": "ladder", "end": a, "start": foot, "ladder": ladder}
+        receipt = dict(route["receipt"], gaps=[gap], count=4, trigger={"actor": 7, "wakeEdge": 2})
+        proof = dict(proofs[KEY], links=[transfer(gap, a, foot)])
+        row["ladder"] = {"retained": [1, 2], "receipt": receipt, "parts": parts, "proof": proof}
+        row["guide"]["length"] = 5
+        changes = [
+            (["receipt", "trigger", "wakeEdge"], 1),
+            (["receipt", "trigger", "actor"], 8),
+            (["receipt", "gaps", 0, "ladder", "up"], True),
+            (["receipt", "gaps", 0, "ladder", "scene"], "m61"),
+            (["parts", 1, "faces", 1, 1], 23),
+            (["retained", 0], 0),
+            (["parts", 1, "points", 0], [2, 0, 0]),
+            (["proof", "links", 0, "reverse"], True),
+        ]
+        for path, value in changes:
+            changed = deepcopy(row)
+            obj = changed["ladder"]
+            for name in path[:-1]:
+                obj = obj[name]
+            obj[path[-1]] = value
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                apply_pickup(deepcopy(route), row["original"], deepcopy(proofs), changed)
+        apply_pickup(route, row["original"], proofs, row)
+        self.assertEqual(route["receipt"]["trigger"], {"actor": 7, "wakeEdge": 2})
+        self.assertFalse(proofs[KEY]["links"][0]["reverse"])
+
     def test_drop_can_only_narrow_permission(self):
         left, right = [1, 3, 0], [3, 0, 0]
         gap = {"reason": "native_transfer", "end": left, "start": right,

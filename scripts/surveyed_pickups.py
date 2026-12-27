@@ -9,6 +9,65 @@ from scripts.connection_proofs import check_connection, walk_meters
 from scripts.snapshot_reader import content_digest
 
 
+def _check_stance(old, new, retained, key, *, landing):
+    """Check the ground up to the ladder and return the change in face count.
+    核对梯子旁的地面，返回地形面数量的变化。
+    """
+    trace, points = new["trace"], new["points"]
+    cursor = iter(trace)
+    if (len(points) < 2 or len(trace) != len(new["faces"]) + 1
+            or trace[0] != points[0] or trace[-1] != points[-1]
+            or not all(point in cursor for point in points)):
+        raise ValueError(f"Inconsistent ladder trace: {key}")
+
+    before, after = len(old["faces"]), len(new["faces"])
+    delta = after - before
+    span = slice(-retained, None) if landing else slice(retained)
+    if (retained < 1 or retained > min(before, after) or max(before, after) - retained > 3
+            or old["faces"][span] != new["faces"][span] or old["trace"][span] != trace[span]
+            or new["joins"] != [j + (delta if landing else 0) for j in old["joins"]]):
+        raise ValueError(f"Changed ground beyond ladder: {key}")
+    return delta
+
+
+def _ladder_descent(route, patch):
+    """Replace a single native drop with the surveyed ladder on the same floor pair.
+    用同一对楼层之间实测的下行梯子替换原来的单向落差。
+    """
+    key = route["id"]
+    receipt = route["receipt"]
+    if len(receipt["gaps"]) != 1 or receipt["gaps"][0]["reason"] != "native_transfer":
+        raise ValueError(f"Expected one native transfer: {key}")
+    first, last = route["parts"]
+    upper, lower = patch["parts"]
+    updated = patch["receipt"]
+    gap, = updated["gaps"]
+    action = gap["ladder"]
+    scene = receipt["gaps"][0]["transition"]["map"]
+    if (gap["reason"] != "ladder" or action["up"] is not False or action["scene"] != scene
+            or len(action["registration"]) != 4 or gap["start"][1] >= gap["end"][1]
+            or not action["entity"] or not action["part"].startswith(action["model"] + "_")):
+        raise ValueError(f"Invalid ladder event: {key}")
+
+    # Count retained faces from the ends furthest from the ladder.
+    # 两段路线都从远离梯子的一端开始核对保留的地形面。
+    top, foot = patch["retained"]
+    before = _check_stance(first, upper, top, key, landing=False)
+    after = _check_stance(last, lower, foot, key, landing=True)
+    expected = dict(receipt, gaps=[gap], count=receipt["count"] + before + after)
+    trigger = receipt.get("trigger") or {}
+    if "wakeEdge" in trigger:
+        index = trigger["wakeEdge"]
+        if not len(last["trace"]) - foot <= index < len(last["trace"]) - 1:
+            raise ValueError(f"Invalid ambush edge: {key}")
+        expected["trigger"] = dict(trigger, wakeEdge=index + after)
+    if updated != expected:
+        raise ValueError(f"Changed pickup receipt: {key}")
+    route.update(parts=[upper, lower], receipt=expected)
+    route.pop("terrain", None)
+    return patch["proof"]
+
+
 def _rebuild(route, row, original):
     key = route["id"]
     parts = route["parts"]
@@ -16,6 +75,10 @@ def _rebuild(route, row, original):
     if (route.get("returnParts") or route.get("retrace") or route["receipt"].get("approachOnly")
             or not gaps or len(gaps) + 1 != len(parts)):
         raise ValueError(f"Unexpected pickup structure: {key}")
+    if "ladder" in row:
+        if "landing" in row:
+            raise ValueError(f"Conflicting pickup surveys: {key}")
+        return _ladder_descent(route, row["ladder"])
     proof = original
     if revision := row.get("landing"):
         points, updated = revision["points"], revision["gaps"]
@@ -129,10 +192,14 @@ def apply_pickup(route, stamp, proofs, row):
     # 原有和重建的接续凭据都交给分包程序复验。步行只接入已经核实的地面衔接。
     for gap, link in zip(route["receipt"]["gaps"], proof["links"], strict=True):
         kind = gap["reason"]
-        if kind == "map_edge":
+        if kind == "ladder":
+            allowed = "ladder" in row and not link["reverse"] and guide["length"] == walk_meters(route["parts"])
+        elif kind == "map_edge":
             allowed = link["reverse"] and dist(gap["end"], gap["start"]) < .10
         else:
             allowed = kind == "native_transfer" and gap.get("forwardOnly") is True and not link["reverse"]
         if not allowed or not link["forward"]:
             raise ValueError(f"Invalid pickup transfer: {key}")
-    proofs[key] = {**proof, "digest": content_digest(route)}
+    reviewed = {**proof, "digest": content_digest(route)}
+    check_connection(reviewed, reviewed["digest"], route)
+    proofs[key] = reviewed
