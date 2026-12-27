@@ -82,6 +82,18 @@ class ConditionalCrossings(unittest.TestCase):
     def bind(self, *records):
         return WalkRestrictions(self.registries, {}, self.review, crossings=records)
 
+    def test_gate_receipt_applies_to_pickups_and_graces_in_either_direction(self):
+        entry = {"entity": 10001500, "lever": 10001501}
+        for key, entering in (("grace-back", False), ("walk-loot", True)):
+            branch = {"id": key, "receipt": {"portcullis": [dict(entry, entering=entering)]},
+                      "parts": [north()]}
+            review = self.bind()
+            review.collect(branch)
+            self.assertEqual(review.export()["gates"][key], ["flag:1", "stormveil:portcullis-open"])
+            branch["receipt"]["portcullis"][0]["lever"] = 0
+            with self.assertRaisesRegex(ValueError, "Unknown portcullis"):
+                self.bind().collect(branch)
+
     def test_one_route_retains_its_arena_and_physical_seal(self):
         review = self.bind(self.crossing)
         with self.assertRaisesRegex(ValueError, "Missing conditional crossing"):

@@ -86,6 +86,12 @@ def _collect_conditions(route, restrictions, review, required=()):
     # 多个世界会复用坐标，所以每个门洞都必须绑定到对应的导航面。
     key = route["id"]
     flags = set(required)
+    # Old pickup and grace walks carry the same gate receipt as newly surveyed crossings.
+    # 原有取物路线、赐福路线和新增通道共用同一份铁闸凭据。
+    for gate in route.get("receipt", {}).get("portcullis", ()):
+        if (gate.get("entity"), gate.get("lever")) != (10001500, 10001501):
+            raise ValueError(f"Unknown portcullis: {key}")
+        flags.add("stormveil:portcullis-open")
     terrain = set()
     for part in route["parts"]:
         meshes = {face[0] for face in part["faces"]}
