@@ -1,8 +1,74 @@
 from copy import deepcopy
+from hashlib import sha256
 import unittest
+from unittest.mock import patch
 
 from scripts.map_calibration import route_frames
-from scripts.player_projection import _WYNDHAM_INPUTS, player_registries, player_starts, player_trace
+from scripts.player_projection import (
+    _WYNDHAM_INPUTS, player_registries, player_starts, player_trace, project_placements,
+)
+
+
+class Placements(unittest.TestCase):
+    def setUp(self):
+        before = ["paper", 200, 300, -5, -20]
+        after = ["paper", 200, 300, -5, -10]
+        version = {"snapshotId": "fold", "rulesVersion": "one"}
+        self.plan = {**version, "schema": "grace-placements@1", "aliases": {"old": "wall"},
+                     "assets": {"M00": {"original": before, "adjusted": after,
+                                        "imageDigest": sha256(b"map").hexdigest()}},
+                     "placements": {"wall": {"entity": 8, "point": ["M00", 55, 44],
+                                             "epoch": "royal", "requiresFlag": None}},
+                     "corrections": {"gate": {"entity": 9, "prior": ["M00", 55, 45],
+                                              "point": ["M00", 55, 44]}}}
+        self.images = {"paper": b"map"}
+        self.guide = {**version, "assets": {"M00": before.copy()},
+                      "graces": {"gate": ["门", "", "", ["M00", 55, 45]],
+                                 "old": ["墙", "", "", None], "wall": ["墙", "", "", None]},
+                      "travelPolicy": {"noArrival": ["old", "wall"], "noDeparture": ["wall", "old"]}}
+        self.registers = {"player-guide": self.guide, "player-sources": {"sites": {
+            "cart": {"pixel": [40, 45], "caravanPixel": [40, 50], "panel": "M00"}}}}
+        self.wall = {"id": "wall", "name": "墙", "area": "城内", "position": None,
+                     "note": {"kind": "declared", "layer": "M00", "landmark": "城墙"}}
+        self.old = {"id": "old", "name": "墙", "area": "王城", "position": None,
+                    "note": {"kind": "catalog", "layer": "M00"}}
+        self.gate = {"id": "gate", "position": {"layer": "M00", "point": [50, 25]}}
+        self.cart = {"siteId": "cart", "position": {"layer": "M00", "point": [35, 40]}}
+        self.catalog = {"graces": [self.wall, self.old, self.gate], "sources": [{"sites": [self.cart]}]}
+
+    def test_single_pin_per_identity_without_unlocking_travel(self):
+        policy = deepcopy(self.guide["travelPolicy"])
+        project_placements(self.registers, self.catalog, self.plan, self.images, [])
+        self.assertEqual(self.guide["travelPolicy"], policy)
+        self.assertEqual(self.guide["assets"]["M00"][-1], -10)
+        self.assertEqual(self.cart["position"]["point"], [35, 40])
+        self.assertEqual(self.gate["position"], self.wall["position"])
+        self.assertEqual(self.wall["position"]["point"], [50, 34])
+        self.assertEqual(self.wall["note"], {"kind": "mapped", "layer": "M00", "landmark": "城墙"})
+        self.assertIsNone(self.old["position"])
+        self.assertEqual(self.old["note"], {"kind": "catalog", "layer": "M00",
+                                            "seeAlso": "wall", "seeAlsoArea": "城内"})
+
+    def test_reject_inconsistent_evidence(self):
+        for target, change, reason in (
+            (self.images, {"paper": b"changed"}, "image"),
+            (self.plan, {"rulesVersion": "two"}, "review"),
+            (self.plan["placements"]["wall"], {"entity": 9}, "identity"),
+            (self.plan["aliases"], {"old": "gate"}, "alias"),
+            (self.plan["corrections"]["gate"], {"prior": ["M00", 56, 45]}, "correction"),
+            (self.guide["travelPolicy"], {"noArrival": ["old"]}, "permission"),
+            (self.cart["position"], {"point": [35, 39]}, "position"),
+            (self.plan["placements"]["wall"], {"point": ["M00", 205, 40]}, "outside"),
+        ):
+            with self.subTest(reason=reason), patch.dict(target, change):
+                with self.assertRaisesRegex(ValueError, reason):
+                    project_placements(deepcopy(self.registers), deepcopy(self.catalog), self.plan, self.images, [])
+
+    def test_conditional_pin_cannot_add_an_ordinary_crossing(self):
+        for start, end in (("gate", "wall"), ("wall", "gate"), ("gate", "old")):
+            trial = [{"trace": {"origin": start}, "destination": end}]
+            with self.subTest(start=start, end=end), self.assertRaisesRegex(ValueError, "conditional|alias"):
+                project_placements(deepcopy(self.registers), deepcopy(self.catalog), self.plan, self.images, trial)
 
 
 class Projection(unittest.TestCase):

@@ -18,7 +18,7 @@ from scripts.editions import TOOL_VERSION
 from scripts.featured import load_featured
 from scripts.grace_policy import bind_grace_policies, map_audit
 from scripts.map_calibration import route_frames
-from scripts.player_projection import player_registries, player_starts, player_trace
+from scripts.player_projection import player_registries, player_starts, player_trace, project_placements
 from scripts.snapshot_reader import (
     active_artifact_path_from_manifest, canonical_bytes, load_active_artifact_manifest, within,
 )
@@ -225,9 +225,10 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     found = {p.stem.removeprefix("route-") for p in (source / "data").glob("route-*.json")}
     if starts.keys() != found:
         raise ValueError(f"Unmatched walk files: {sorted(starts.keys() ^ found)[:10]}")
-    reviewed = []
+    reviewed, placements = [], None
     if audit is not None:
-        reviewed = bind_grace_policies(source, pointer, registries, walk_review.resolve().parent if walk_review else None)
+        folder = walk_review.resolve().parent if walk_review else None
+        reviewed, placements = bind_grace_policies(source, pointer, registries, folder)
     output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
         raise FileExistsError(output)
@@ -253,31 +254,37 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     proofs = None
     if connections is not None:
         proofs, evidence["connectionAudit"] = load_connections(connections, source, registries, evidence["mapAudit"])
-    frames = None
-    crossings = {}
-    if player_only:
-        frames = route_frames(registries["player-sources"]["sites"].values())
-        crossings = register_crossings(reviewed, registries, proofs, frames)
-        starts.update({key: trace["origin"] for key, trace in crossings.items()})
-        starts = player_starts(registries, directory, starts, proofs)
-        registries = player_registries(registries, directory, featured)
-        evidence["projection"] = "player"
-    # Verify the entire selection before writing any map into the public directory.
-    # 先核对全部选定的图层，再向公开目录写入底图。
+    # Authenticate the frozen directory and images before projecting any player coordinates.
+    # 先核对冻结目录与底图原件，再换算玩家看到的位置。
     urls = map_urls(source)
     images = map_root(source)
     if publication:
         layers = publication_inputs(publication, guide, directory, digest(raw), source_maps=images)
         if layers.keys() != urls:
             raise ValueError("Published map paths do not match the active guide")
+    else:
+        layers = {url: within(images, url.removeprefix(MAP_PREFIX)).read_bytes() for url in urls}
+    frames = None
+    crossings = {}
+    if player_only:
+        if placements is not None:
+            project_placements(registries, directory, placements, layers, reviewed)
+        frames = route_frames(registries["player-sources"]["sites"].values())
+        crossings = register_crossings(reviewed, registries, proofs, frames)
+        starts.update({key: trace["origin"] for key, trace in crossings.items()})
+        starts = player_starts(registries, directory, starts, proofs)
+        registries = player_registries(registries, directory, featured)
+        evidence["projection"] = "player"
+    if publication:
         visible = {k: v for k, v in directory.items() if k not in ("inputs", "evidence")}
         raw = canonical_bytes({**visible, "audience": "public"})
+    elif placements is not None:
+        raw = canonical_bytes(directory)
     if catalog is not None:
         resources["catalog"] = compressed_registry(output, raw)
     for url in sorted(urls):
         name = url.removeprefix(MAP_PREFIX)
-        image = layers[url] if publication else within(images, name).read_bytes()
-        resources["maps/" + name] = store(output, image)
+        resources["maps/" + name] = store(output, layers[url])
     # Collect conditions from the same stream that writes the selected player routes.
     # 装包时逐条提取入选路线的条件，写完路线后再保存登记表。
     restrictions = WalkRestrictions(registries, proofs, review) if review else None

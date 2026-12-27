@@ -82,6 +82,16 @@ class GracePolicies(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "approved"):
                 self.project()
 
+    def test_placements_are_signed_and_private(self):
+        self.review["placements"] = {"aliases": {"before": "bank"}}
+        with patch("scripts.waypoints.REVIEW_DIGEST", content_digest(self.review)):
+            book, _, placements = self.project()
+            self.assertEqual(placements, self.review["placements"])
+            self.assertNotIn("placements", book)
+            self.review["placements"]["aliases"]["before"] = "cave"
+            with self.assertRaisesRegex(ValueError, "approved"):
+                self.project()
+
     def test_rejects_unsupported_reference(self):
         edge = self.graph["edges"][0]
         graces = self.guide["graces"]
@@ -100,7 +110,8 @@ class GracePolicies(unittest.TestCase):
                "directions": "Take the lift.", "requires": ["Unlock the shaft"]}
         self.review["directions"].append(row)
         with patch("scripts.waypoints.REVIEW_DIGEST", content_digest(self.review)):
-            book, traces = self.project()
+            book, traces, placements = self.project()
+        self.assertIsNone(placements)
         self.assertEqual(book["directions"], [["bank", "well", row["directions"], row["requires"]]])
         self.assertEqual(traces, [])
         for invalid in ({"sources": ["map"]}, {"to": "bank"}, {"requires": [None]}):

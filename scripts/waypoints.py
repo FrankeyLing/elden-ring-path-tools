@@ -12,7 +12,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "e136171c443aac663e146299c26ee5dc999b4f67a8ee986c5e050b4f572aa943"
+REVIEW_DIGEST = "16957bc83f90f62dec86241e2e496a0d89ed8493e3f1647ef630c11ff351f1d8"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -20,7 +20,7 @@ WALK_TAGS = {
 }
 
 
-def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dict) -> tuple[dict, list]:
+def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dict) -> tuple[dict, list, dict | None]:
     review = read_manifest(within(folder, "waypoint-review.json"))
     if (review.get("schema") != "waypoint-review@2" or review.get("snapshotId") != pointer["snapshotId"]
             or review.get("rulesVersion") != pointer["rulesVersion"]
@@ -87,7 +87,8 @@ def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dic
             raise ValueError(f"Invalid directions: {a} to {b}")
         seen.add((a, b))
         directions.append([a, b, row["directions"], row["requires"]])
-    return {"nodes": {**names, **extra}, "edges": sorted(pairs), "directions": directions}, review["traces"]
+    book = {"nodes": {**names, **extra}, "edges": sorted(pairs), "directions": directions}
+    return book, review["traces"], review.get("placements")
 
 
 def register_crossings(records, registries, proofs, frames):

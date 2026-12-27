@@ -2,6 +2,7 @@
 从已核验的资料中选出玩家程序和旧书签实际读取的字段。
 """
 
+from hashlib import sha256
 from math import isfinite
 
 from player_delivery import registered_routes
@@ -11,6 +12,100 @@ from scripts.map_calibration import route_frame
 
 def _pick(row, *fields):
     return {name: row[name] for name in fields if name in row}
+
+
+def _display(sheet, point):
+    dx, dy = sheet[3:]
+    x, y = point
+    return [x + dx, y + dy]
+
+
+def _place(row, assets, layer, original, corrected):
+    # Reproject the original pixel once, including pins already aligned in the frozen catalog.
+    # 统一从原图像素换算位置，避免把冻结目录里已对齐的图钉再次平移。
+    before, after = assets[layer]["original"], assets[layer]["adjusted"]
+    previous = row["position"]
+    if original is None:
+        if previous is not None:
+            raise ValueError("Grace already positioned")
+    elif (not previous or previous["layer"] != layer
+            or previous["point"] not in (_display(before, original), _display(after, original))):
+        raise ValueError("Unrecognized catalog position")
+    x, y = _display(after, corrected)
+    if not (0 <= x < after[1] and 0 <= y < after[2]):
+        raise ValueError("Placement outside the approved sheet")
+    row["position"] = {"layer": layer, "point": [x, y]}
+
+
+def _place_graces(guide, entries, plan, crossings):
+    rows = {g["id"]: g for g in entries}
+    graces = guide["graces"]
+    new, corrections, aliases = plan["placements"], plan["corrections"], plan["aliases"]
+    updates = new | corrections
+    if (len(rows) != len(entries) or rows.keys() != graces.keys()
+            or new.keys() & corrections.keys() or aliases.keys() & updates.keys()
+            or not (updates.keys() | aliases.keys()) <= rows.keys()
+            or len({item["entity"] for item in updates.values()}) != len(updates)):
+        raise ValueError("Ambiguous grace identity")
+    travel = guide["travelPolicy"]
+    unavailable = set(travel["noArrival"]) & set(travel["noDeparture"])
+    if not (new.keys() | aliases.keys()) <= unavailable:
+        raise ValueError("Unexpected fast travel permission")
+    endpoints = {k for row in crossings for k in (row["trace"]["origin"], row["destination"])}
+    for key, values in graces.items():
+        row, original = rows[key], values[3]
+        if key in new:
+            item, note = new[key], row["note"]
+            if (original is not None or note["layer"] != item["point"][0] or not note.get("landmark")
+                    or (key in endpoints and (item["epoch"] or item["requiresFlag"]))):
+                raise ValueError(f"Unverified grace or conditional endpoint: {key}")
+            row["note"] = {"kind": "mapped", "layer": note["layer"], "landmark": note["landmark"]}
+        if key in corrections:
+            item = corrections[key]
+            if not original or original != item["prior"] or original[0] != item["point"][0]:
+                raise ValueError(f"Incorrect grace correction: {key}")
+        if key in updates:
+            values[3] = updates[key]["point"].copy()
+        if values[3]:
+            layer, x, y = values[3]
+            _place(row, plan["assets"], layer, original[1:] if original else None, [x, y])
+
+    # A legacy link points to the registered grace without acquiring a pin or a walking edge.
+    # 旧链接指向已定位的赐福，旧编号不会增加图钉或步行路线。
+    for key, target in aliases.items():
+        row = rows[key]
+        if (target not in new or key in endpoints or graces[key][3] or row["position"]
+                or row["note"]["kind"] != "catalog" or row["name"] != rows[target]["name"]
+                or row["note"]["layer"] != rows[target]["position"]["layer"]):
+            raise ValueError(f"Invalid grace alias: {key}")
+        note = {"kind": "catalog", "layer": row["note"]["layer"], "seeAlso": target}
+        if row["area"] != rows[target]["area"]:
+            note["seeAlsoArea"] = rows[target]["area"]
+        row["note"] = note
+
+
+def project_placements(registries, catalog, plan, images, crossings):
+    """Apply reviewed map registrations to the in-memory player edition.
+    将已核准的底图与地点位置写入内存中的玩家版本。
+    """
+    guide = registries["player-guide"]
+    assets = plan["assets"]
+    if (plan["schema"] != "grace-placements@1" or assets.keys() != guide["assets"].keys()
+            or plan["snapshotId"] != guide["snapshotId"] or plan["rulesVersion"] != guide["rulesVersion"]):
+        raise ValueError("Mismatched grace placement review")
+    for layer, receipt in assets.items():
+        before, after = receipt["original"], receipt["adjusted"]
+        if (guide["assets"][layer] not in (before, after) or before[:3] != after[:3]
+                or sha256(images[before[0]]).hexdigest() != receipt["imageDigest"]):
+            raise ValueError(f"Unrecognized map image or crop: {layer}")
+        guide["assets"][layer] = after.copy()
+    _place_graces(guide, catalog["graces"], plan, crossings)
+    sites = registries["player-sources"]["sites"]
+    for source in catalog["sources"]:
+        for site in source["sites"]:
+            original = sites[site["siteId"]]
+            pixel = original.get("caravanPixel", original.get("patrolPixel", original["pixel"]))
+            _place(site, assets, original["panel"], pixel, pixel)
 
 
 def player_starts(registries, catalog, starts, proofs):

@@ -15,18 +15,23 @@ from .placements import calibrations, locate
 
 
 def atlas_point(assets, layer, pixel):
-    # Check the stitched atlas independently of the catalog compiler.
-    # 按底图的拼合位置独立复核目录中的图钉。
+    # Check the crop of each entire sheet independently of the catalog compiler.
+    # 按整张底图的裁切原点独立复核目录中的图钉。
     file, width, height, dx, dy = assets[layer]
+    path = file.removeprefix("/assets/maps/")
     x, y = pixel
-    shifted = False
+    display_y = dy
     if layer == "M01":
-        require(file.endswith("underworld-readable-atlas/underground-native-runtime.webp")
-                and [width, height, dx, dy] == [6400, 6912, -512, -2048], "unknown underground atlas")
-        shifted = 1650 <= x <= 2850 and 4050 <= y <= 4990
-    point = [x + dx, y + dy + (512 if shifted else 0)]
+        require(path == "underworld-readable-atlas/underground-native-runtime.webp"
+                and (width, height, dx) == (6400, 6912, -512)
+                and dy in (-2048, -1536), "unknown underground atlas")
+        display_y = -1536
+    if (layer == "M10" and path == "elden-ring-game-snapshot-review/tiles/M10/map-runtime.webp"
+            and (width, height, dx, dy) == (5120, 6144, -2816, -2560)):
+        display_y = -1792
+    point = [x + dx, y + display_y]
     require(0 <= point[0] < width and 0 <= point[1] < height, "outside atlas")
-    return point, shifted
+    return point, display_y != dy
 
 
 def verify_site(row, site, objects, transforms, assets, landings, published):

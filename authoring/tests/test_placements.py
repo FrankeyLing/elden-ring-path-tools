@@ -1,5 +1,5 @@
-"""Exercise source identity, underground stitching and independent landing checks.
-验证来源身份、地下底图拼合及末站位置的相互约束。
+"""Exercise source identity, map crops and independent landing checks.
+验证来源身份、底图裁切及末站位置的相互约束。
 """
 
 from hashlib import sha256
@@ -11,15 +11,36 @@ from cartography.geometry.placements import locate
 
 
 class Locations(unittest.TestCase):
-    def test_underground_cut(self):
+    def test_underground_sheet(self):
         assets = {"M01": ["underworld-readable-atlas/underground-native-runtime.webp", 6400, 6912, -512, -2048]}
         for point, expected in (
             ((1650, 4050), [1138, 2514]), ((2850, 4990), [2338, 3454]),
-            ((1649, 4050), [1137, 2002]), ((2850, 4991), [2338, 2943]),
+            ((1649, 4050), [1137, 2514]), ((2850, 4991), [2338, 3455]),
         ):
-            self.assertEqual(atlas_point(assets, "M01", point)[0], expected)
+            self.assertEqual(atlas_point(assets, "M01", point), (expected, True))
         with self.assertRaisesRegex(ValueError, "outside atlas"):
             atlas_point(assets, "M01", (6912, 4050))
+        with self.assertRaisesRegex(ValueError, "outside atlas"):
+            atlas_point(assets, "M01", (512, 8448))
+
+    def test_sheet_identity_and_corrected_offsets(self):
+        underground = "/assets/maps/underworld-readable-atlas/underground-native-runtime.webp"
+        shadow = "/assets/maps/elden-ring-game-snapshot-review/tiles/M10/map-runtime.webp"
+        point = (5100, 5900)
+        for layer, sheet, expected, shifted in (
+            ("M01", [underground, 6400, 6912, -512, -1536], [4588, 4364], False),
+            ("M10", [shadow, 5120, 6144, -2816, -2560], [2284, 4108], True),
+            ("M10", [shadow, 5120, 6144, -2816, -1792], [2284, 4108], False),
+            ("M10", ["copy" + shadow, 5120, 6144, -2816, -2560], [2284, 3340], False),
+            ("M10", [shadow, 5120, 6145, -2816, -2560], [2284, 3340], False),
+            ("M00", [shadow, 5120, 6144, -2816, -2560], [2284, 3340], False),
+        ):
+            with self.subTest(layer=layer, sheet=sheet):
+                self.assertEqual(atlas_point({layer: sheet}, layer, point), (expected, shifted))
+        for sheet in (["copy" + underground, 6400, 6912, -512, -2048],
+                      [underground, 6400, 6912, -512, -2047]):
+            with self.assertRaisesRegex(ValueError, "unknown underground atlas"):
+                atlas_point({"M01": sheet}, "M01", point)
 
     def test_variant_and_scale(self):
         self.assertEqual(
