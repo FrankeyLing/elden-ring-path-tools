@@ -50,6 +50,8 @@ $candidate = Join-Path $root $path
 
 ## 从赐福到领取地点
 
+在 Windows 上逐字节复刻第 35 版时，两次打包都请用 Python 3.12.16。Python 3.14.10 会改写压缩文件头的系统标记，连带改变路线索引里的文件摘要和整包清单。可用[发行检查](https://github.com/FrankeyLing/elden-ring-path-checks/blob/main/试装/发布同步.md)复核本机版和网站实际使用的清单。
+
 已有完整地图和步行资料的安装目录可以用来制作静态分包。打包器按赐福起点分组，并把超过目标大小的单条路线独立装包。制作网页试装版时，先按[目录制作说明](catalog/)生成 `catalog.json`。打包器会核对三个输入文件的内容摘要，把目录压缩后写入清单，并登记解压后的准确字节数。
 
 ```powershell
