@@ -1,6 +1,6 @@
 # 从原始资料制作路线
 
-如果只需要试装[荒废废墟的地窖](../examples/forsaken-ruins/)，可用现成配方直接制作候选。从原始资料重建整个目录时，需要另外安装这里的制作组件。制作组件 `1.0.0a22` 与工具包 `1.0.0a28` 配套使用，可从工具仓运行 `python -I build_wheel.py --project authoring --out ./dist` 生成。两个入口都通过 `scripts.artifact_snapshot` 封存候选，只有维护命令可以切换玩家正在使用的版本。
+如果只需要试装[荒废废墟的地窖](../examples/forsaken-ruins/)，可用现成配方直接制作候选。从原始资料重建整个目录时，需要另外安装这里的制作组件。制作组件 `1.0.0a23` 与工具包 `1.0.0a29` 配套使用，可从工具仓运行 `python -I build_wheel.py --project authoring --out ./dist` 生成。两个入口都通过 `scripts.artifact_snapshot` 封存候选，只有维护命令可以切换玩家正在使用的版本。
 
 ## 输入与记录身份
 

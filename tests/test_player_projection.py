@@ -36,6 +36,17 @@ class Placements(unittest.TestCase):
         self.cart = {"siteId": "cart", "position": {"layer": "M00", "point": [35, 40]}}
         self.catalog = {"graces": [self.wall, self.old, self.gate], "sources": [{"sites": [self.cart]}]}
 
+    def test_both_directions_require_the_arena_to_be_clear(self):
+        self.plan["placements"]["wall"].update(epoch=None, requiresFlag=42)
+        entry = {"trace": {"origin": "gate"}, "destination": "wall", "requires": ["flag:42"]}
+        back = {"trace": {"origin": "wall"}, "destination": "gate", "requires": ["door", "flag:42"]}
+        for bad in [[entry, {**back, "requires": ["door"]}], [{**entry, "requires": ["flag:4"]}, back]]:
+            with self.assertRaisesRegex(ValueError, "conditional endpoint"):
+                project_placements(deepcopy(self.registers), deepcopy(self.catalog), self.plan, self.images, bad)
+        project_placements(self.registers, self.catalog, self.plan, self.images, [entry, back])
+        self.assertEqual(self.wall["note"]["kind"], "mapped")
+        self.assertIn("wall", self.guide["travelPolicy"]["noArrival"])
+
     def test_single_pin_per_identity_without_unlocking_travel(self):
         policy = deepcopy(self.guide["travelPolicy"])
         project_placements(self.registers, self.catalog, self.plan, self.images, [])

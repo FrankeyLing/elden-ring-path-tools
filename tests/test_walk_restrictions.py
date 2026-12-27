@@ -69,6 +69,38 @@ def project(*parts, key="walk-test", start="court", variant=False, back=()):
     return restrictions.export()
 
 
+class ConditionalCrossings(unittest.TestCase):
+    def setUp(self):
+        self.trace = {"id": "grace-road", "origin": "town", "parts": [north()]}
+        self.crossing = {"trace": self.trace, "destination": SQUARE, "requires": ["arena", "flag:1"]}
+        self.registries = {"grace-walks": {"routes": {"grace-road": ["town", SQUARE, 3, 0]}},
+                           "player-guide": {"graces": {}}}
+        data = fixture()
+        data["returns"]["floors"] = {}
+        self.review = read_review(data)
+
+    def bind(self, *records):
+        return WalkRestrictions(self.registries, {}, self.review, crossings=records)
+
+    def test_one_route_retains_its_arena_and_physical_seal(self):
+        review = self.bind(self.crossing)
+        with self.assertRaisesRegex(ValueError, "Missing conditional crossing"):
+            review.export()
+        review.collect(self.trace)
+        review.collect({**self.trace, "id": "grace-back"})
+        self.assertEqual(review.export()["gates"],
+                         {"grace-road": ["arena", "flag:1"], "grace-back": ["flag:1"]})
+
+    def test_reject_ambiguous_conditions_and_misbound_destinations(self):
+        for flags in ([], None, "gate", [None], [" "], ["gate", "gate"]):
+            with self.subTest(flags=flags), self.assertRaises(ValueError):
+                self.bind({**self.crossing, "requires": flags})
+        with self.assertRaises(ValueError):
+            self.bind({**self.crossing, "destination": "town"})
+        with self.assertRaises(ValueError):
+            self.bind(self.crossing, self.crossing)
+
+
 class ReviewInput(unittest.TestCase):
     def test_missing_companion_fails_before_writing(self):
         with TemporaryDirectory() as folder:

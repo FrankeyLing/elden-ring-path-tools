@@ -51,13 +51,21 @@ def _place_graces(guide, entries, plan, crossings):
     unavailable = set(travel["noArrival"]) & set(travel["noDeparture"])
     if not (new.keys() | aliases.keys()) <= unavailable:
         raise ValueError("Unexpected fast travel permission")
-    endpoints = {k for row in crossings for k in (row["trace"]["origin"], row["destination"])}
+    # Every approach and departure must enforce the same unlock as the new grace.
+    # 新赐福的每条进出路线都必须保留这处赐福的解锁条件。
+    endpoints = set()
+    for crossing in crossings:
+        for key in (crossing["trace"]["origin"], crossing["destination"]):
+            endpoints.add(key)
+            if key in new:
+                flag = new[key]["requiresFlag"]
+                if new[key]["epoch"] or (flag and f"flag:{flag}" not in crossing.get("requires", ())):
+                    raise ValueError(f"Unverified grace or conditional endpoint: {key}")
     for key, values in graces.items():
         row, original = rows[key], values[3]
         if key in new:
             item, note = new[key], row["note"]
-            if (original is not None or note["layer"] != item["point"][0] or not note.get("landmark")
-                    or (key in endpoints and (item["epoch"] or item["requiresFlag"]))):
+            if original is not None or note["layer"] != item["point"][0] or not note.get("landmark"):
                 raise ValueError(f"Unverified grace or conditional endpoint: {key}")
             row["note"] = {"kind": "mapped", "layer": note["layer"], "landmark": note["landmark"]}
         if key in corrections:

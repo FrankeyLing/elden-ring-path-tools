@@ -81,11 +81,11 @@ class WalkReview(NamedTuple):
         return cls(seals, impact, prefixes.pop() + "_", floors, returns["digest"])
 
 
-def _collect_conditions(route, restrictions, review):
+def _collect_conditions(route, restrictions, review, required=()):
     # Several maps share coordinates. A seal only applies to a matching navigation mesh.
     # 多个世界会复用坐标，所以每个门洞都必须绑定到对应的导航面。
     key = route["id"]
-    flags = set()
+    flags = set(required)
     terrain = set()
     for part in route["parts"]:
         meshes = {face[0] for face in part["faces"]}
@@ -145,17 +145,32 @@ def _return_length(route, proof, names, edge, floor):
 
 
 class WalkRestrictions:
-    def __init__(self, registries, proofs, review: WalkReview):
+    def __init__(self, registries, proofs, review: WalkReview, *, crossings=()):
         self.review = review
         self.book = registries["grace-walks"]
         self.names = registries["player-guide"]["graces"]
         self.proofs = proofs
         self.conditions = {"gates": {}, "terrain": {}, "returns": {}}
         self.records = []
+        # A cleared arena and a door on the same walk are independent requirements.
+        # 战场解封和开门分别核对，整段路要同时满足这两项条件。
+        self.pending = {}
+        for crossing in crossings:
+            if "requires" not in crossing:
+                continue
+            trace = crossing["trace"]
+            key, flags = trace["id"], crossing["requires"]
+            if (key in self.pending or key not in self.book["routes"]
+                    or self.book["routes"][key][:2] != [trace["origin"], crossing["destination"]]
+                    or not isinstance(flags, list) or not flags
+                    or not all(isinstance(f, str) and f.strip() == f and f for f in flags)
+                    or len(set(flags)) != len(flags)):
+                raise ValueError(f"Invalid crossing conditions: {key}")
+            self.pending[key] = flags
 
     def collect(self, route):
-        _collect_conditions(route, self.conditions, self.review)
         key = route["id"]
+        _collect_conditions(route, self.conditions, self.review, self.pending.pop(key, ()))
         # Approve each physical trace separately. A nearby return may cross a different gate.
         # 逐条复核实际轨迹，相邻返程可能经过不同的门。
         floor = self.review.return_floors.get(key)
@@ -173,6 +188,8 @@ class WalkRestrictions:
         self.conditions["returns"][key] = meters
 
     def export(self):
+        if self.pending:
+            raise ValueError(f"Missing conditional crossing: {min(self.pending)}")
         if (self.conditions["returns"].keys() != self.review.return_floors.keys()
                 or content_digest(sorted(self.records)) != self.review.digest):
             raise ValueError("Return walks have changed since review")

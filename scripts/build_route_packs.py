@@ -287,7 +287,7 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
         resources["maps/" + name] = store(output, layers[url])
     # Collect conditions from the same stream that writes the selected player routes.
     # 装包时逐条提取入选路线的条件，写完路线后再保存登记表。
-    restrictions = WalkRestrictions(registries, proofs, review) if review else None
+    restrictions = WalkRestrictions(registries, proofs, review, crossings=reviewed) if review else None
     walks = iter_walks(source, starts, guide["guides"], pointer["snapshotId"], expected,
                        frames=frames, restrictions=restrictions, crossings=crossings)
     stats = write_routes(output, walks, target, resources, connections=proofs)
