@@ -56,6 +56,16 @@ $python = (Resolve-Path .venv/Scripts/python.exe).Path
 | `interaction` | 5 | 核对交互站位和实际经过的地形面。 |
 | `transfers` | 3 | 楼梯、跳落和梯子会把路线分成多段。各段之间的垂直空隙不计入地面步行长度。 |
 
+## 折线与原始轨迹
+
+制作精选和登记岔口时，工具都用 [verify_corridor](terrain.py) 核对地面。每段指引的首尾必须与原轨迹一致。中间路点要按原顺序出现在轨迹里。比如把双头剑的第一个转弯抬高一千米，折线与原轨迹就会不符。即使连原轨迹一起改动，复验也会发现过路点偏离了相邻地面的共边。
+
+同一对地形面可能共用多条边。程序会核对所有可以通过的边。同一地形文件的两个面分别保存共边坐标，建图时只保留其中一侧的中点，所以复验接受两侧各自的中点。跨文件的接缝采用两侧中点的平均位置。各轴坐标保留四位小数，合并后的空间误差上限按 0.1 毫米检查。
+
+部分过路点须避开障碍。例如弃置恶兆的大教堂后方有一只宝箱挡住共边中点。一旦换回中点，攻略就会把玩家引到箱子上。制作人员须从数据仓取得同版的 `measured-crossings.json` 和已核准的文件摘要。工具会按登记的地形文件、边号和过路比例核实名单中的每一处转弯。偏离中点的绕行位置不会新增可供转向的岔口。
+
+旧路线有些只保留了地形面序列。复验旧路及单独求出的回程时，工具核对相邻地面能否通行。新路线的正向指引必须提供原始轨迹。
+
 ## 跳跃、石门与回程的反例
 
 `actions.describe` 用动作类别、所在图层、方向、起落点和原始证据生成稳定编号。指甲石路线在五个落点之间有四次跳跃。把提示中的“朝东北助跑”改成“向东北助跑”后，四次跳跃应沿用原编号。若调换起落点或移动一处落点，复验就会失败。
@@ -70,9 +80,12 @@ $python = (Resolve-Path .venv/Scripts/python.exe).Path
 
 制作这类连接时，工具会读取完整路线引用的全部地形。当前版本有 517 个地形文件，覆盖 44,587 条取物路线和 2,488 条赐福间路线。命令从 `./edition` 读取这些路线，在独立目录 `./junctions` 写入逐条证据及摘要。如果任何一条核验失败，命令就会把对应的路线编号和原因写入 `rejected.json`，并中止生成装包所需的清单。
 
+请先把过点表放在当前目录并按数据仓的测量记录设置 `$crossingsDigest`。制作和复验共用同一份出发地点清单。如果领取站位偏离指引终点，玩家就不能从终点直接续走。
+
 ```powershell
-& $python -B -X utf8 -m itineraries.build_connections --root ./edition --audit ./review --terrain ./terrain --out ./junctions
-& $python -B -X utf8 -m itineraries.verify_connections --root ./edition --audit ./review --terrain ./terrain --connections ./junctions
+$pins = @('--crossings', './measured-crossings.json', '--crossings-digest', $crossingsDigest)
+& $python -B -X utf8 -m itineraries.build_connections --root ./edition --audit ./review --terrain ./terrain @pins --out ./junctions
+& $python -B -X utf8 -m itineraries.verify_connections --root ./edition --audit ./review --terrain ./terrain @pins --connections ./junctions
 & $python -B -X utf8 -m scripts.build_route_packs --root ./edition --output ./connected --program-version $programVersion --catalog ./catalog.json --audit ./review --itineraries ./result --connections ./junctions
 ```
 

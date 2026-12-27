@@ -146,9 +146,9 @@ def compile_picks(data, audit, terrain, registry):
         require(route["origin"] in guide["graces"], "unknown starting grace")
         retired = []
         for part in old["parts"] + old["returnParts"]:
-            retired.extend(verify_corridor(faces, part, archived=True))
+            retired.extend(verify_corridor(faces, part, route=None, archived=True))
         for part in route["parts"]:
-            verify_corridor(faces, part)
+            verify_corridor(faces, part, route=route)
         proof = describe(route, site, location["layer"])
         card = _guide(entry, scene, route, proof)
         legacy = scene.get("original") or entry["guide"]
@@ -160,7 +160,7 @@ def compile_picks(data, audit, terrain, registry):
         if scene.get("return"):
             back = return_route(faces, route, old)
             for part in back["parts"]:
-                verify_corridor(faces, part)
+                verify_corridor(faces, part, route=None)
             journey["return"] = [part["points"] for part in back["parts"]]
         delta = _difference(old, route, entry)
         cohort = "custom" if "original" in scene else "indexed"

@@ -13,11 +13,11 @@ from player_delivery import read_walk
 from scripts.snapshot_reader import canonical_bytes
 
 from .catalog import _read, _route
-from .connections import connection
+from .connections import connection, read_crossings
 from .terrain import Terrain
 
 
-def _inventory(data, audit):
+def inventory(data, audit):
     raw = (audit / "summary.json").read_bytes()
     report = json.loads(raw)
     require(report["rejected"] == 0, "map audit rejected")
@@ -39,14 +39,18 @@ def _inventory(data, audit):
     starts.update((key, entry[0]) for key, entry in grace["routes"].items())
     evidence = {"snapshotId": snapshot, "mapAudit": sha256(raw).hexdigest(),
                 "graces": sha256(graces).hexdigest()}
-    return evidence, starts, digests, stops
+    # A pickup may end away from the player's actual position. Only exact landings allow a new leg.
+    # 领取站位可能偏离指引终点。只有所有站位都与终点重合，才能直接接续。
+    departures = {key for key, matches in stops.items() if matches == {True}}
+    return evidence, starts, digests, departures | grace["routes"].keys()
 
 
-def build(root: Path, audit: Path, terrain: Path, out: Path):
+def build(root: Path, audit: Path, terrain: Path, out: Path, crossings: Path, crossings_digest: str):
     root = root.resolve(strict=True)
     data = root / "data"
-    evidence, starts, digests, stops = _inventory(data, audit)
+    evidence, starts, digests, departures = inventory(data, audit)
     snapshot = evidence["snapshotId"]
+    measured = read_crossings(crossings, crossings_digest, snapshot, starts)
     tiles = Terrain(terrain)
     evidence["terrain"] = sha256(canonical_bytes(tiles.inventory)).hexdigest()
     counts = Counter()
@@ -59,14 +63,12 @@ def build(root: Path, audit: Path, terrain: Path, out: Path):
                 checksum = digests[key]
                 route = _route(data, key, checksum, snapshot)
                 require(route["origin"] == starts[key], "unexpected departure")
-                depart = stops.get(key) == {True}
             else:
                 body = read_walk(root, key, starts[key], snapshot, {})
                 checksum = sha256(body).hexdigest()
                 route = json.loads(body)
-                depart = True
             try:
-                proof = connection(tiles, route, checksum, depart)
+                proof = connection(tiles, route, checksum, key in departures, crossings=measured)
             except (ValueError, IndexError, KeyError) as exc:
                 errors.append((key, str(exc)))
                 continue
@@ -90,6 +92,7 @@ def build(root: Path, audit: Path, terrain: Path, out: Path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("root", "audit", "terrain", "out"):
+    parser.add_argument("--crossings-digest", required=True)
+    for name in ("root", "audit", "terrain", "crossings", "out"):
         parser.add_argument("--" + name, type=Path, required=True)
     build(**vars(parser.parse_args()))

@@ -3,6 +3,7 @@
 """
 
 from collections import defaultdict
+import json
 import math
 
 from cartography.geometry.objects import require
@@ -10,10 +11,30 @@ from evidence.routes import map_seam
 from scripts.connection_proofs import space, transfer
 
 from .actions import identity
+from .catalog import _read
 from .terrain import portal, read_faces, terrain_name, verify_corridor
 
 
-def _anchors(part, faces, sources):
+def read_crossings(path, digest, snapshot, routes):
+    """Bind measured edge fractions to the exact route and segment under review.
+    实测过点按路线和路段登记，同一处绕障可供多条路线复用。
+    """
+    data = json.loads(_read(path, digest))
+    require(data["snapshotId"] == snapshot and data["schema"] == 1, "different crossing edition")
+    crossings = {}
+    for group in data["groups"]:
+        require(group["routes"] and group["pins"], "empty crossing group")
+        for pin in group["pins"]:
+            require(all(type(pin[k]) is int and pin[k] >= 0 for k in ("part", "trace", "display", "edge"))
+                    and 0 < pin["fraction"] < 1 and pin["fraction"] != 0.5, "invalid measured crossing")
+        for key in group["routes"]:
+            require(key in routes and key not in crossings, f"unknown or repeated walk: {key}")
+            crossings[key] = group["pins"]
+    return crossings
+
+
+def _anchors(part, faces, route, pins):
+    sources = route["sources"]
     path = part["faces"]
     floor, = {space(name) for name, _ in path}
     points = part["points"]
@@ -24,7 +45,7 @@ def _anchors(part, faces, sources):
         key = tuple(round(x, 4) for x in middle)
         crossings[key].append(sorted((left, right)))
 
-    verify_corridor(faces, part, crossing=collect)
+    verify_corridor(faces, part, route=route, crossing=collect, pins=pins)
     anchors = []
     for i, xyz in enumerate(points):
         if i == 0 or i == len(points) - 1:
@@ -100,7 +121,7 @@ def _gate_floor(part, gap, trigger):
     return {"floor": trigger["map"], "anchors": [None] * len(part["points"]), "reverse": False}
 
 
-def connection(terrain, route, digest, can_depart):
+def connection(terrain, route, digest, can_depart, *, crossings):
     """Use registered floor data only. A final approach does not join two parts.
     只采用已登记的地面证据。接近目标的最后一步不构成两段路之间的连接。
     """
@@ -121,7 +142,13 @@ def connection(terrain, route, digest, can_depart):
     ground = [dict(p, faces=[]) if i in objects else p for i, p in enumerate(parts)]
     faces = read_faces(terrain, [dict(route, parts=ground)])
     sources = route["sources"]
-    floors = [objects[i] if i in objects else _anchors(part, faces, sources) for i, part in enumerate(parts)]
+    pins = defaultdict(list)
+    for pin in crossings.get(route["id"], ()):
+        index = pin["part"]
+        require(index < len(parts) and index not in objects, "measured crossing outside ground")
+        pins[index].append(pin)
+    floors = [objects[i] if i in objects else _anchors(part, faces, route, pins.get(i, ()))
+              for i, part in enumerate(parts)]
     links = [_link(gap, parts[i], parts[i + 1], faces, sources) for i, gap in enumerate(gaps)]
     can_depart = can_depart and floors[-1]["reverse"] and all(g["forward"] for g in links)
     return {"routeId": route["id"], "digest": digest, "canDepart": can_depart, "parts": floors, "links": links}

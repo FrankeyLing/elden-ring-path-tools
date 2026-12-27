@@ -56,7 +56,7 @@ $candidate = Join-Path $root $path
 & $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.24 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
 ```
 
-为玩家提供折返与岔口预览时，须先按[路线核验说明](itineraries/)准备精选路线和连接证据。打包器会逐条比对原路摘要、地形锚点和换层方向。
+要提供折返与岔口预览，制作人员须按[路线核验说明](itineraries/)准备精选路线和连接证据。制作岔口时须输入同版的实测过点表及已核准的文件摘要，工具会核对玩家绕开障碍时经过的位置。打包器会逐条比对原路摘要、地形锚点和换层方向。
 
 在上面的命令中加上 `--player-only` 并改用空的输出目录，就可以按玩家程序的实际读取范围试装。工具会保留已核验的目录、赐福间步行和旧书签映射。工具会按赐福登记表保留陨石坑出现后的改道。玩家只能沿登记方向走这些改道，因为地形变化后原路的岔口证据就失效了。工具会核对其余路线的换层证据，再用交付内容的摘要绑定对应的岔口记录。核查用的原表、地形面编号、旧搜索索引和目录以外的路线都留在制作环境。
 

@@ -80,6 +80,26 @@ def _ruins(route, site):
     return actual
 
 
+def _trace_failures(faces, twinblade, stone):
+    def check(route):
+        verify_corridor(faces, route["parts"][0], route=route)
+
+    moved = deepcopy(twinblade)
+    part = moved["parts"][0]
+    index = part["trace"].index(part["points"][1])
+    part["points"][1][1] += 1000
+    reject(lambda: check(moved), "point outside ordered trace")
+    part["trace"][index] = part["points"][1]
+    reject(lambda: check(moved), "trace missed crossing")
+
+    swapped = deepcopy(stone)
+    points = swapped["parts"][0]["points"]
+    points[1], points[2] = points[2], points[1]
+    reject(lambda: check(swapped), "point outside ordered trace")
+    reject(lambda: check(dict(stone, trace=stone["trace"][:-1])), "wrong trace size")
+    reject(lambda: check(dict(twinblade, trace=part["trace"])), "ambiguous route trace")
+
+
 def verify(data, audit, terrain, scenes, result):
     summary = json.loads((audit / "summary.json").read_bytes())
     routes = json.loads(_read(audit / "routes.json", summary["reports"]["routes.json"]))
@@ -107,13 +127,18 @@ def verify(data, audit, terrain, scenes, result):
     entry = json.loads(_read(data / "player-guide.json", summary["inputs"]["player-guide"]))["guides"]["exile"]
     reject(lambda: _check_source("exile", entry, source, changed, source, original, exile), "wrong reward")
     gelmir = read(registry["gelmir"]["routeId"])
-    faces = read_faces(terrain, [stone, sword, exile, original, gelmir])
-    for route in (stone, sword, exile, original, gelmir):
-        for part in route["parts"] + route["returnParts"]:
-            verify_corridor(faces, part)
+    twinblade = read(registry["twinblade"]["routeId"])
+    current = [stone, sword, exile, gelmir, twinblade]
+    faces = read_faces(terrain, [*current, original])
+    for route in current:
+        for part in route["parts"]:
+            verify_corridor(faces, part, route=route)
+    for part in original["parts"] + original["returnParts"]:
+        verify_corridor(faces, part, route=None)
+    _trace_failures(faces, twinblade, stone)
     wall = deepcopy(sword["parts"][0])
     del wall["faces"][1:4]
-    reject(lambda: verify_corridor(faces, wall), "disconnected faces")
+    reject(lambda: verify_corridor(faces, wall, route=None), "disconnected faces")
     back = return_route(faces, exile, original)
     require(back["parts"][-1]["points"][-1] == exile["parts"][0]["points"][0], "wrong return")
     reject(lambda: return_route(faces, gelmir, original), "one-way transfer")

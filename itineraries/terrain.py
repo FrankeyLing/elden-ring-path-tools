@@ -17,6 +17,11 @@ from scripts.map_calibration import grid_world
 from cartography.geometry.objects import require
 
 
+# Rounding a three-dimensional position to four decimals moves it by less than 0.1 mm.
+# 三维坐标逐轴保留四位小数后，空间距离的舍入误差小于 0.1 毫米。
+TRACE_PRECISION = 0.0001
+
+
 def world(mid, point):
     if mid[:3] not in ("m60", "m61"):
         return point
@@ -36,7 +41,10 @@ class Side:
     flag: int
 
     def midpoint(self):
-        return [(x + y) / 2 for x, y in zip(self.a, self.b)]
+        return self.at(0.5)
+
+    def at(self, fraction):
+        return [x * (1 - fraction) + y * fraction for x, y in zip(self.a, self.b)]
 
     def meets(self, other, tolerance):
         return math.dist(self.a, other.b) < tolerance and math.dist(self.b, other.a) < tolerance
@@ -160,7 +168,7 @@ def read_faces(terrain: Path | Terrain, routes):
     return faces
 
 
-def portal(faces, left, right):
+def _portals(faces, left, right):
     seam = left[0] != right[0]
     # A native edge must refer back to its paired edge. At a seam the two boundary
     # segments run in opposite directions and must coincide in three dimensions.
@@ -173,22 +181,77 @@ def portal(faces, left, right):
                 continue
             if seam:
                 if b.neighbour < 0 and a.meets(b, 0.1) and math.dist(a.midpoint(), b.midpoint()) <= 0.08:
-                    return [(x + y) / 2 for x, y in zip(a.midpoint(), b.midpoint())]
+                    yield [(x + y) / 2 for x, y in zip(a.midpoint(), b.midpoint())], a, b
             elif (b.neighbour == left[1] and a.reverse == b.edge and b.reverse == a.edge
                   and a.meets(b, 0.01)):
-                return a.midpoint()
-    return None
+                yield a.midpoint(), a, b
 
 
-def verify_corridor(faces, part, *, archived=False, crossing=None):
+def portal(faces, left, right, *, point=None, pin=None):
+    choices = _portals(faces, left, right)
+    first = next(choices, None)
+    if first is None:
+        return None
+
+    def matches(mid, source, target):
+        if pin is not None:
+            return (left[0] == right[0] == pin["mesh"] and source.edge == pin["edge"]
+                    and math.dist(point, source.at(pin["fraction"])) <= TRACE_PRECISION)
+        # The undirected mesh may store the opposite half-edge's midpoint.
+        # 无向地形图可能记录了反向边的中点。
+        return (math.dist(point, mid) <= TRACE_PRECISION or
+                (left[0] == right[0] and math.dist(point, target.midpoint()) <= TRACE_PRECISION))
+
+    if point is not None:
+        require(matches(*first) or any(matches(*choice) for choice in choices),
+                f"trace missed crossing: {left} -> {right}")
+    # Preserve the directional junction index. An off-centre crossing adds no new turn.
+    # 岔口索引沿用原有的定向中点，核实绕障位置时不增加岔口。
+    return first[0]
+
+
+def _recorded_trace(route, part):
+    """Bind the displayed line to a single ordered, unsimplified walk.
+    显示折线上的路点必须按原顺序出现在同一段完整轨迹中。
+    """
+    if "trace" in route:
+        require(len(route["parts"]) == 1 and "trace" not in part, "ambiguous route trace")
+        trace = route["trace"]
+    else:
+        trace = part.get("trace")
+    require(isinstance(trace, list) and len(trace) == len(part["faces"]) + 1, "wrong trace size")
+    points = part["points"]
+    for line in (trace, points):
+        for p in line:
+            require(isinstance(p, list) and len(p) == 3
+                    and all(type(x) in (int, float) and math.isfinite(x) for x in p), "invalid trace position")
+    require(len(points) >= 2 and points[0] == trace[0] and points[-1] == trace[-1], "wrong trace endpoints")
+    remaining = iter(trace[1:-1])
+    require(all(point in remaining for point in points[1:-1]), "point outside ordered trace")
+    return trace
+
+
+def verify_corridor(faces, part, *, route, archived=False, crossing=None, pins=()):
+    """Only archived geometry and freshly computed returns lack an original trace.
+    仅旧地形对照与现场求出的返程没有可供比对的原始轨迹。
+    """
+    trace = _recorded_trace(route, part) if route is not None else None
     path = [tuple(face) for face in part["faces"]]
     require(path and len(part["points"]) >= 2, "empty corridor")
+    measured = {}
+    for pin in pins:
+        index, display = pin["trace"], pin["display"]
+        require(trace is not None and 0 < index < len(path) and index not in measured
+                and 0 < display < len(part["points"]) - 1 and part["points"][display] == trace[index],
+                "missing measured turn")
+        measured[index] = pin
     joins, retired = [], []
     for index, (left, right) in enumerate(zip(path, path[1:])):
         seam = left[0] != right[0]
         if seam:
             joins.append(index)
-        middle = portal(faces, left, right)
+        point = trace[index + 1] if trace is not None else None
+        middle = portal(faces, left, right, point=point, pin=measured.get(index + 1))
         if middle is None:
             require(seam and archived, f"disconnected faces: {left} -> {right}")
             retired.append({"left": left, "right": right})
