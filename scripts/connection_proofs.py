@@ -19,6 +19,28 @@ def space(file):
     return "m" + file[1:3] if file[1:4] in ("60_", "61_") else "m" + file[1:12]
 
 
+def object_floor(file, tile):
+    """Bind collision geometry to its scene even on a continuous outdoor map.
+    户外地图即使连片，碰撞面也须绑定到所在场景。
+    """
+    _require(isinstance(tile, str) and re.fullmatch(r"m[0-9]{2}(?:_[0-9]{2}){3}", tile),
+             "missing object floor")
+    embedded = re.match(r"[hl]([0-9]{2}(?:_[0-9]{2}){3})(?=[_.])", file)
+    _require(not embedded or tile == "m" + embedded[1], "object belongs to another tile")
+    return tile
+
+
+def crossing_floor(trace, index):
+    file = trace["parts"][index]["faces"][0][0]
+    if not file.startswith(("aeg", "h", "l")):
+        return space(file)
+    receipt = trace["receipt"]
+    tiles = receipt.get("partMaps")
+    _require(isinstance(tiles, list) and len(tiles) == len(trace["parts"]), "missing crossing tile")
+    _require(tiles[0] == receipt["map"] and tiles[-1] == receipt["endMap"], "wrong crossing tiles")
+    return object_floor(file, tiles[index])
+
+
 def transfer(gap, left, right, *, reversible_seam=False):
     """Count the walk on each floor and keep the intervening action separate.
     距离按各层实际折线统计，跨层动作单独标记。
@@ -80,14 +102,17 @@ def check_connection(proof, digest, route):
              and proof["routeId"] == key and proof["digest"] == digest, f"wrong walk {key}")
     _require(type(proof["canDepart"]) is bool and len(proof["links"]) + 1 == len(proof["parts"]) == len(parts),
              f"invalid part count {key}")
-    for part, row in zip(parts, proof["parts"]):
+    for i, (part, row) in enumerate(zip(parts, proof["parts"])):
         file = part["faces"][0][0]
         floor = row["floor"]
         _require(row.keys() == {"floor", "anchors", "reverse"} and type(row["reverse"]) is bool
                  and len(row["anchors"]) == len(part["points"]), f"invalid anchors {key}")
         if file.startswith(("aeg", "h", "l")):
-            _require(not row["reverse"] and not any(row["anchors"])
-                     and re.fullmatch(r"m\d\d(?:_\d\d){3}", floor), f"unexpected object floor {key}")
+            if "partMaps" in route["receipt"]:
+                _require(floor == crossing_floor(route, i), f"wrong object floor {key}")
+            else:
+                object_floor(file, floor)
+            _require(not row["reverse"] and not any(row["anchors"]), f"unexpected object floor {key}")
         else:
             _require(floor == space(file), f"wrong floor {key}")
         _require(all(value is None or re.fullmatch("[0-9a-f]{24}", value) for value in row["anchors"]),

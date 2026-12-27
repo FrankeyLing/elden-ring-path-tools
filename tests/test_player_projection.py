@@ -47,6 +47,27 @@ class Placements(unittest.TestCase):
         self.assertEqual(self.wall["note"]["kind"], "mapped")
         self.assertIn("wall", self.guide["travelPolicy"]["noArrival"])
 
+    def test_royal_entrance_requires_the_right_scene_and_confirmation_in_both_directions(self):
+        royal, ash, gate = "m11_00_00_00", "m11_05_00_00", "m60_45_52_00"
+        place = self.plan["placements"]["wall"]
+        place.update(epoch="royal_capital_pre_maliketh", map=royal)
+
+        def crossing(start, end, tiles):
+            receipt = {"map": tiles[0], "endMap": tiles[-1], "partMaps": tiles}
+            return {"trace": {"origin": start, "receipt": receipt, "parts": [{} for _ in tiles]},
+                    "destination": end, "requires": ["flag:1045520500"]}
+
+        entry = crossing("gate", "wall", [gate, royal])
+        back = crossing("wall", "gate", [royal, gate])
+        for bad in [{**entry, "requires": []}, {**back, "requires": []}, crossing("gate", "wall", [gate, ash]),
+                    crossing("wall", "gate", [royal, ash, gate]), crossing("wall", "gate", [gate, royal])]:
+            with self.assertRaisesRegex(ValueError, "conditional endpoint"):
+                project_placements(deepcopy(self.registers), deepcopy(self.catalog), self.plan, self.images, [bad])
+        project_placements(deepcopy(self.registers), deepcopy(self.catalog), self.plan, self.images, [entry, back])
+        place.update(epoch="ashen_capital_post_maliketh", map=ash)
+        with self.assertRaisesRegex(ValueError, "conditional endpoint"):
+            project_placements(self.registers, self.catalog, self.plan, self.images, [crossing("wall", "gate", [ash, gate])])
+
     def test_single_pin_per_identity_without_unlocking_travel(self):
         policy = deepcopy(self.guide["travelPolicy"])
         project_placements(self.registers, self.catalog, self.plan, self.images, [])

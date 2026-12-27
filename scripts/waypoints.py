@@ -5,19 +5,31 @@
 from math import dist, isfinite
 from pathlib import Path
 
-from scripts.connection_proofs import space, transfer
+from scripts.connection_proofs import crossing_floor, transfer
 from scripts.map_calibration import route_frame
 from scripts.snapshot_reader import content_digest, read_manifest, within
 
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "6f2ba3adb4f2b6ded11fdeed8ce6d921a5dc8030fe7653e727de7d2e824ed2eb"
+REVIEW_DIGEST = "3f75dc5a160d7bb61e1c3c5abf77d1a73da9b709e0d7b449be1d91deff26c587"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
     "bridge", "junction", "landmark", "vertical_region", "boss_approach",
 }
+
+
+def direction_endpoint(key, graces, placements, measured, requirements):
+    if key not in graces:
+        return False
+    if graces[key][3]:
+        return True
+    # Registration runs before projection. A narrative alone cannot introduce a new map pin.
+    # 文字走法先于地点投影登记。新地点必须另有经过核验的实测路段。
+    place = placements.get(key)
+    return bool(place and place.get("point") and key in measured and requirements
+                and place.get("epoch") == "royal_capital_pre_maliketh" and not place.get("requiresFlag"))
 
 
 def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dict) -> tuple[dict, list, dict | None]:
@@ -76,6 +88,8 @@ def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dic
     directions = []
     seen = set()
     extra = review["landmarks"]
+    placements = review.get("placements", {}).get("placements", {})
+    measured = {k for row in review["traces"] for k in (row["trace"]["origin"], row["destination"])}
     if names.keys() & extra.keys() or extra.keys() & graces.keys():
         raise ValueError("Duplicate landmark")
     for row in review["directions"]:
@@ -83,7 +97,8 @@ def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dic
         if (a == b or (a, b) in seen or not isinstance(row["directions"], str) or not row["directions"].strip()
                 or not isinstance(row["sources"], list) or len(set(row["sources"])) < 2
                 or not isinstance(row["requires"], list) or not all(isinstance(s, str) and s.strip() for s in row["requires"])
-                or any(k not in names and k not in extra and (k not in graces or not graces[k][3]) for k in (a, b))):
+                or any(k not in names and k not in extra and not direction_endpoint(
+                    k, graces, placements, measured, row["requires"]) for k in (a, b))):
             raise ValueError(f"Invalid directions: {a} to {b}")
         seen.add((a, b))
         directions.append([a, b, row["directions"], row["requires"]])
@@ -125,8 +140,8 @@ def register_crossings(records, registries, proofs, frames):
                 or not all(len(p) == 3 and all(map(isfinite, p)) for part in parts for p in part["points"])):
             raise ValueError(f"Missing guidance or landing: {key}")
         proofs[key] = {"routeId": key, "digest": content_digest(trace), "canDepart": False, "links": links,
-                       "parts": [{"floor": space(part["faces"][0][0]), "reverse": False,
-                                  "anchors": [None] * len(part["points"])} for part in parts]}
+                       "parts": [{"floor": crossing_floor(trace, i), "reverse": False,
+                                  "anchors": [None] * len(part["points"])} for i, part in enumerate(parts)]}
         book["routes"][key] = [start, end, guide["length"], guide["relief"]]
         book["pairs"].setdefault(start, {})[end] = key
         routes[key] = trace

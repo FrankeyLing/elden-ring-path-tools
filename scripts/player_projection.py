@@ -37,6 +37,23 @@ def _place(row, assets, layer, original, corrected):
     row["position"] = {"layer": layer, "point": [x, y]}
 
 
+def _valid_endpoint(place, crossing, side):
+    flags = crossing.get("requires", ())
+    if place["requiresFlag"] and f"flag:{place['requiresFlag']}" not in flags:
+        return False
+    if place["epoch"] is None:
+        return True
+    # The royal and ashen ramparts share a pin. The entrance confirmation covers only the royal scene.
+    # 王城与灰城东墙共用一个图钉。入口确认只适用于化灰前的王城。
+    receipt = crossing["trace"].get("receipt", {})
+    tiles = receipt.get("partMaps")
+    return (place["epoch"] == "royal_capital_pre_maliketh" and "flag:1045520500" in flags
+            and place.get("map") == receipt.get(side) == "m11_00_00_00"
+            and isinstance(tiles, list) and len(tiles) == len(crossing["trace"].get("parts", ())) > 0
+            and tiles[0] == receipt.get("map") and tiles[-1] == receipt.get("endMap")
+            and "m11_05_00_00" not in tiles)
+
+
 def _place_graces(guide, entries, plan, crossings):
     rows = {g["id"]: g for g in entries}
     graces = guide["graces"]
@@ -55,12 +72,10 @@ def _place_graces(guide, entries, plan, crossings):
     # 新赐福的每条进出路线都必须保留这处赐福的解锁条件。
     endpoints = set()
     for crossing in crossings:
-        for key in (crossing["trace"]["origin"], crossing["destination"]):
+        for key, side in ((crossing["trace"]["origin"], "map"), (crossing["destination"], "endMap")):
             endpoints.add(key)
-            if key in new:
-                flag = new[key]["requiresFlag"]
-                if new[key]["epoch"] or (flag and f"flag:{flag}" not in crossing.get("requires", ())):
-                    raise ValueError(f"Unverified grace or conditional endpoint: {key}")
+            if key in new and not _valid_endpoint(new[key], crossing, side):
+                raise ValueError(f"Unverified grace or conditional endpoint: {key}")
     for key, values in graces.items():
         row, original = rows[key], values[3]
         if key in new:
