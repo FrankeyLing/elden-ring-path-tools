@@ -30,6 +30,55 @@ test('an award keeps both bookmarks but accepts just its reviewed historical cla
     assert.throws(() => run(change));
 });
 
+test('a fixed pickup owns every lot flag even if the item order runs backwards', () => {
+  const run = (mutate = () => {}) => {
+    const action = {kind: 'lot', rows: [601, 600], flags: [71, 72], items: ['tear', 'flask'],
+      claimId: 'north', aliases: ['south']};
+    const source = {sourceId: 'church', method: '固定拾取', items: [...action.items],
+      sites: ['north', 'south'].map(siteId => ({siteId, claimId: siteId})),
+      details: {mode: 'group', rewards: [{itemId: 'tear'}, {itemId: 'flask'}]}};
+    const peer = {kind: 'lot', rows: [700], flags: [73], items: ['ring'], claimId: 'hill', aliases: []};
+    const other = {sourceId: 'ruins', items: ['ring'], sites: [{siteId: 'hill', claimId: 'hill'}],
+      details: {mode: 'group', rewards: [{itemId: 'ring'}]}};
+    mutate(action, peer, source);
+    const document = {inputs: {'player-sources': 'known'}, sources: [source, other]};
+    applySharedGrants(document, {schema: 'shared-grants@1', sourceSha256: 'known', evidenceSha256: '7'.repeat(64),
+      entries: {church: {sites: ['north', 'south'], actions: [action]}, ruins: {sites: ['hill'], actions: [peer]}}, split: {}});
+    return source.details;
+  };
+  assert.deepEqual(run().rewards.map(r => r.sharedId), ['north', 'north']);
+  for (const mutate of [
+    a => a.flags = [71, 71],
+    a => a.flags.push(74),
+    a => a.rows = [602, 600],
+    a => a.rows = [600, 600],
+    a => a.items.reverse(),
+    (a, peer) => peer.flags = [72],
+    (a, peer) => peer.rows = [600],
+    (a, peer, s) => s.method = '对话奖励',
+    (a, peer, s) => s.details.rewards[0].rate = '10%',
+  ]) assert.throws(() => run(mutate), assert.AssertionError);
+});
+
+test('reviewing a second reward keeps the original collection number and the group', () => {
+  const run = sharedId => {
+    const details = {mode: 'group', rewards: [{itemId: 'chain', sharedId}, {itemId: 'mask'}]};
+    const doc = {inputs: {'player-sources': 'known'}, sources: [{sourceId: 'npc', items: ['chain', 'mask'],
+      sites: [{siteId: 'shack', claimId: 'drop'}], details}]};
+    const actions = [
+      {kind: 'lot', rows: [5], flags: [71], items: ['chain'], claimId: 'collection:71', aliases: []},
+      {kind: 'lot', rows: [6], flags: [72], items: ['mask'], claimId: 'drop', aliases: []},
+    ];
+    applySharedGrants(doc, {schema: 'shared-grants@1', sourceSha256: 'known', evidenceSha256: '7'.repeat(64),
+      entries: {npc: {sites: ['shack'], actions}}, split: {}});
+    return details;
+  };
+  const details = run('collection:71');
+  assert.equal(details.mode, 'group');
+  assert.deepEqual(details.rewards.map(r => r.sharedId), ['collection:71', 'drop']);
+  assert.throws(() => run('collection:72'), assert.AssertionError);
+});
+
 test('quest warnings refer only to checked fields and available choices', () => {
   const document = () => ({inputs: {'player-sources': 'known'}, sources: [
     {sourceId: 'event', items: ['blade'], requirements: ['先交谈'], action: '交出药水',
