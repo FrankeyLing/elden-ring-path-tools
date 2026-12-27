@@ -18,7 +18,7 @@ SQUARE = "square"
 
 def fixture():
     return {
-        "schema": "walk-review@1", "snapshotId": "sample",
+        "schema": "walk-review@2", "snapshotId": "sample",
         "seals": {
             COURT: [
                 {"flag": 1, "center": [0, 0, 0], "rotation": [0, 0, 0]},
@@ -32,7 +32,7 @@ def fixture():
         },
         "impact": {"intact": {"mesh": INTACT, "map": "field_00"},
                    "crater": {"mesh": CRATER, "map": "field_10"}},
-        "returns": {"origin": SQUARE, "floor": "field", "digest": content_digest([])},
+        "returns": {"floors": {"grace-base": "field"}, "digest": content_digest([])},
     }
 
 
@@ -49,6 +49,8 @@ def collector(book=None, proofs=None, records=()):
     data = fixture()
     data["returns"]["digest"] = content_digest(records)
     registries = {"grace-walks": book or {"routes": {}}, "player-guide": {"graces": names}}
+    if not book:
+        data["returns"]["floors"] = {}
     return WalkRestrictions(registries, proofs, read_review(data))
 
 
@@ -96,6 +98,9 @@ class ReviewInput(unittest.TestCase):
             read_review(data)
         with self.assertRaisesRegex(ValueError, "Incomplete"):
             read_review({**data, "seals": {}})
+        for floors in (None, {"walk-item": "field"}, {"grace-base": ""}, {"grace-base": 1}):
+            with self.subTest(floors=floors), self.assertRaisesRegex(ValueError, "Incomplete"):
+                read_review({**fixture(), "returns": {"floors": floors, "digest": "a" * 64}})
 
 
 class Restrictions(unittest.TestCase):
@@ -183,19 +188,23 @@ class ReturnProofs(unittest.TestCase):
             restrictions.export()
         restrictions.collect(self.walk)
         self.assertEqual(restrictions.export()["returns"], {"grace-base": 3})
+        with self.assertRaisesRegex(ValueError, "duplicate return"):
+            restrictions.collect(self.walk)
 
     def test_unreviewed_directions_and_detours(self):
         restrictions = collector(self.book, {"grace-base": self.proof})
         restrictions.collect(dict(self.walk, id="grace-detour"))
-        self.assertEqual(restrictions.export()["returns"], {})
+        self.book["routes"]["grace-other"] = self.book["routes"]["grace-base"]
+        restrictions.collect(dict(self.walk, id="grace-other"))
+        self.assertEqual(restrictions.conditions["returns"], {})
         restrictions.collect(self.walk)
         self.assertEqual(restrictions.conditions["returns"], {"grace-base": 3})
         with self.assertRaisesRegex(ValueError, "changed since review"):
             restrictions.export()
         self.book["pairs"][SQUARE] = {"town": "grace-registered"}
         known = collector(self.book)
-        known.collect(self.walk)
-        self.assertEqual(known.export()["returns"], {})
+        with self.assertRaisesRegex(ValueError, "return binding"):
+            known.collect(self.walk)
 
     def test_missing_direction_or_endpoint(self):
         for change in ({"canDepart": False}, {"links": [{}]}, {"parts": []}):

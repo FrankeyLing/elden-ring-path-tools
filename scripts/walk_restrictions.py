@@ -39,7 +39,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "0d8927cf4b3c4b2a2860223bff8547db1b30b6173de96d64101b8f269f218e5d"
+REVIEW_DIGEST = "044da7afa107a6b53495d3f6e92056efb8a94bef4d13a3cca215a5cfd4ed90a0"
 
 
 def _vector(values):
@@ -53,14 +53,13 @@ class WalkReview(NamedTuple):
     seals: dict[str, tuple[_Seal, ...]]
     impact: dict[str, tuple[str, str]]
     impact_prefix: str
-    origin: str
-    floor: str
+    return_floors: dict[str, str]
     digest: str
 
     @classmethod
     def read(cls, path: Path, snapshot: str):
         data = read_manifest(path)
-        if data.get("schema") != "walk-review@1" or data.get("snapshotId") != snapshot:
+        if data.get("schema") != "walk-review@2" or data.get("snapshotId") != snapshot:
             raise ValueError("Walk review does not match the snapshot")
         if content_digest(data) != REVIEW_DIGEST:
             raise ValueError("Walk review changed since approval")
@@ -70,13 +69,16 @@ class WalkReview(NamedTuple):
                                 for row in rows)
         impact = {row["mesh"]: (row["map"], state) for state, row in data["impact"].items()}
         returns = data["returns"]
+        floors = returns.get("floors")
         if (not seals or not all(seals.values()) or len(impact) != 2 or set(data["impact"]) != {"intact", "crater"}
-                or not returns["origin"] or not returns["floor"] or not DIGEST.fullmatch(returns["digest"])):
+                or not isinstance(floors, dict) or not DIGEST.fullmatch(returns["digest"])
+                or any(not key.startswith("grace-") or not isinstance(floor, str) or not floor.strip()
+                       for key, floor in floors.items())):
             raise ValueError("Incomplete walk review")
         prefixes = {mid.rpartition("_")[0] for mid, _ in impact.values()}
         if len(prefixes) != 1 or "" in prefixes:
             raise ValueError("Impact variants must share a map")
-        return cls(seals, impact, prefixes.pop() + "_", returns["origin"], returns["floor"], returns["digest"])
+        return cls(seals, impact, prefixes.pop() + "_", floors, returns["digest"])
 
 
 def _collect_conditions(route, restrictions, review):
@@ -154,11 +156,16 @@ class WalkRestrictions:
     def collect(self, route):
         _collect_conditions(route, self.conditions, self.review)
         key = route["id"]
-        edge = self.book["routes"].get(key)
-        if not edge or edge[1] != self.review.origin or edge[0] in self.book["pairs"].get(self.review.origin, {}):
+        # Approve each physical trace separately. A nearby return may cross a different gate.
+        # 逐条复核实际轨迹，相邻返程可能经过不同的门。
+        floor = self.review.return_floors.get(key)
+        if floor is None:
             return
+        edge = self.book["routes"].get(key)
+        if not edge or edge[0] in self.book["pairs"].get(edge[1], {}) or key in self.conditions["returns"]:
+            raise ValueError(f"Invalid or duplicate return binding: {key}")
         proof = self.proofs[key]
-        meters = _return_length(route, proof, self.names, edge, self.review.floor)
+        meters = _return_length(route, proof, self.names, edge, floor)
         anchors = proof["parts"][0]["anchors"]
         world = "intact" if key in self.book.get("crater", {}) else "both"
         self.records.append([key, edge[0], edge[1], world, proof["digest"], anchors[0], anchors[-1],
@@ -166,6 +173,7 @@ class WalkRestrictions:
         self.conditions["returns"][key] = meters
 
     def export(self):
-        if content_digest(sorted(self.records)) != self.review.digest:
+        if (self.conditions["returns"].keys() != self.review.return_floors.keys()
+                or content_digest(sorted(self.records)) != self.review.digest):
             raise ValueError("Return walks have changed since review")
         return self.conditions
