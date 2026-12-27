@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {parseArgs} from 'node:util';
-import {createCatalog} from '@elden-ring-path/program/catalog';
+import {atlasOffset, createCatalog} from '@elden-ring-path/program/catalog';
 import {digest} from '@elden-ring-path/program/release';
 import {applySharedGrants} from './grants.mjs';
 import {applyGraceNotes} from './grace-notes.mjs';
@@ -43,12 +43,8 @@ assert.equal(guide.rulesVersion, raw.rulesVersion);
 assert.equal(raw.sourceCount, Object.keys(raw.sources).length);
 
 function position(layer, x, y) {
-  const [file, width, height, dx, dy] = guide.assets[layer];
-  // This rectangle was shifted when the underground images were stitched.
-  // 地下底图拼合时，这块区域沿纵向移动了一个地块。
-  if (layer === 'M01' && width === 6400 && height === 6912 && dx === -512 && dy === -2048 &&
-      file.endsWith('underworld-readable-atlas/underground-native-runtime.webp') &&
-      x >= 1650 && x <= 2850 && y >= 4050 && y <= 4990) y += 512;
+  const [, width, height] = guide.assets[layer];
+  const [dx, dy] = atlasOffset(layer, guide.assets[layer], x, y);
   assert(x + dx >= 0 && y + dy >= 0 && x + dx <= width && y + dy <= height, layer + ': coordinate');
   return {layer, point: [x + dx, y + dy]};
 }
