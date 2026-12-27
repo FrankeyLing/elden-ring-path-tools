@@ -36,23 +36,40 @@ class CatalogBinding(unittest.TestCase):
         image = b"RIFF0000WEBP"
         (root / "layer.webp").write_bytes(image)
         layer = dict(file="layer.webp", origin="original", sha256=digest(image))
-        guide = dict(snapshotId="edition", assets={"layer": ["map"]})
+        source = b"RIFF9999WEBP"
+        (root / "world.webp").write_bytes(source)
+        guide = dict(snapshotId="edition", assets={"layer": ["/assets/maps/world.webp"]})
         plan = dict(schema="player-publication@1", snapshotId="edition", audience="public",
                     items=["sword", "key"], catalog="approved", maps={"layer": layer})
         catalog = dict(items=[dict(id=key) for key in plan["items"]], sources=[
             dict(items=["sword", "key"], sites=[dict(eligibleItems=["sword"])]),
             dict(items=["key"], sites=[], taskClaimId="quest", action="Ask", finish="Receive")])
         decision = root / "plan.json"
-        decision.write_text(json.dumps(plan))
-        self.assertEqual(publication_inputs(decision, guide, catalog, "approved"), {"map": image})
+
+        def load(content="approved"):
+            decision.write_text(json.dumps(plan))
+            return publication_inputs(decision, guide, catalog, content, source_maps=root)
+
+        self.assertEqual(load(), {"/assets/maps/world.webp": image})
         with self.assertRaisesRegex(ValueError, "reviewed catalog"):
-            publication_inputs(decision, guide, catalog, "another")
+            load("another")
         (root / "layer.webp").write_bytes(b"damaged")
         with self.assertRaisesRegex(ValueError, "Unverified map"):
-            publication_inputs(decision, guide, catalog, "approved")
+            load()
+        layer.update(file="world.webp", sha256=digest(source))
+        with self.assertRaisesRegex(ValueError, "declared as original"):
+            load()
+        layer.update(origin="game-map")
+        self.assertEqual(load(), {"/assets/maps/world.webp": source})
+        layer.update(file="layer.webp")
+        with self.assertRaisesRegex(ValueError, "Unexpected map source"):
+            load()
+        layer.update(file="world.webp", sha256=digest(image))
+        with self.assertRaisesRegex(ValueError, "Unverified map"):
+            load()
         catalog["sources"].pop()
         with self.assertRaisesRegex(ValueError, "acquisition"):
-            publication_inputs(decision, guide, catalog, "approved")
+            load()
 
     def test_filtered_directory_binds_original_geometry(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()

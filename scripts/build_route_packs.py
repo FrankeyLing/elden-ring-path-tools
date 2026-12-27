@@ -144,9 +144,9 @@ def compressed_registry(output: Path, raw: bytes) -> dict:
             "unpacked": len(raw), "contentSha256": digest(raw)}
 
 
-def publication_inputs(path: Path, guide: dict, catalog: dict, content: str):
-    """Approve only a reviewed player catalog and its independently drawn map layers.
-    只接受登记过的玩家目录及其单独绘制的地图图层。
+def publication_inputs(path: Path, guide: dict, catalog: dict, content: str, *, source_maps: Path):
+    """Bind every published layer to the reviewed catalog and the exact image bytes.
+    将发布图层逐一绑定到核准的目录和底图文件。
     """
     plan = json.loads(path.read_bytes())
     if (plan.get("schema") != "player-publication@1" or plan.get("snapshotId") != guide["snapshotId"]
@@ -166,11 +166,20 @@ def publication_inputs(path: Path, guide: dict, catalog: dict, content: str):
         raise ValueError("Incomplete public map set")
     layers = {}
     for layer, entry in plan["maps"].items():
-        image = within(path.parent, entry["file"]).read_bytes()
-        if (entry["origin"] != "original" or digest(image) != entry["sha256"]
-                or image[:4] != b"RIFF" or image[8:12] != b"WEBP"):
+        url = guide["assets"][layer][0]
+        name = url.removeprefix(MAP_PREFIX)
+        source = within(source_maps, name).read_bytes()
+        if entry["origin"] == "game-map" and entry["file"] == name:
+            image = source
+        elif entry["origin"] == "original":
+            image = within(path.parent, entry["file"]).read_bytes()
+            if image == source:
+                raise ValueError(f"Game map declared as original: {layer}")
+        else:
+            raise ValueError(f"Unexpected map source: {layer}")
+        if digest(image) != entry["sha256"] or image[:4] != b"RIFF" or image[8:12] != b"WEBP":
             raise ValueError(f"Unverified map: {layer}")
-        layers[guide["assets"][layer][0]] = image
+        layers[url] = image
     return layers
 
 
@@ -232,20 +241,22 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
         starts = player_starts(registries, directory, starts, proofs)
         registries = player_registries(registries, directory, featured)
         evidence["projection"] = "player"
-    # Do not write the original maps or internal catalog into a public object directory.
-    # 公开目录从写入第一份文件起就排除原图和内部目录，避免留下未被清单引用的资料。
+    # Verify the entire selection before writing any map into the public directory.
+    # 先核对全部选定的图层，再向公开目录写入底图。
+    urls = map_urls(source)
+    images = map_root(source)
     if publication:
-        layers = publication_inputs(publication.resolve(strict=True), guide, directory, digest(raw))
+        layers = publication_inputs(publication.resolve(strict=True), guide, directory, digest(raw),
+                                    source_maps=images)
+        if layers.keys() != urls:
+            raise ValueError("Published map paths do not match the active guide")
         visible = {k: v for k, v in directory.items() if k not in ("inputs", "evidence")}
         raw = canonical_bytes({**visible, "audience": "public"})
     if catalog is not None:
         resources["catalog"] = compressed_registry(output, raw)
-    for url in sorted(map_urls(source)):
+    for url in sorted(urls):
         name = url.removeprefix(MAP_PREFIX)
-        local_map = within(map_root(source), name)
-        image = layers[url] if publication else local_map.read_bytes()
-        if publication and image == local_map.read_bytes():
-            raise ValueError(f"Local map cannot be released: {name}")
+        image = layers[url] if publication else within(images, name).read_bytes()
         resources["maps/" + name] = store(output, image)
     encode = compressed_registry if player_only else store
     for stem, registry in registries.items():
@@ -277,7 +288,7 @@ def main():
     parser.add_argument("--itineraries", type=Path)
     parser.add_argument("--connections", type=Path)
     parser.add_argument("--player-only", action="store_true", help="Exclude audit data from player resources")
-    parser.add_argument("--publication", type=Path, help="Reviewed public item list and original map bindings")
+    parser.add_argument("--publication", type=Path, help="Reviewed public item list and map bindings")
     args = parser.parse_args()
     print(json.dumps(assemble(args.root, args.output, args.target, args.program_version,
                               catalog=args.catalog, audit=args.audit, itineraries=args.itineraries,
