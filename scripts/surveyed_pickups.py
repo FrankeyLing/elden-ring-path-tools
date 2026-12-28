@@ -3,6 +3,7 @@
 """
 
 from collections import defaultdict
+from itertools import pairwise
 from math import dist
 import re
 
@@ -157,15 +158,71 @@ def _native_descent(route, row, original):
     return proof
 
 
+def _boundary(gap):
+    # A new stance may move along the edge, never onto another face or across a different seam.
+    # 新站位可以沿共边移动，但必须保留两侧的地形面和原始接缝记录。
+    boundary = gap["boundary"]
+
+    def edge(side):
+        return {k: v for k, v in boundary[side].items() if k != "interval"}
+
+    return boundary["record"], edge("left"), edge("right")
+
+
+def _corridor(route, row, original):
+    """Reroute a reversible floor without moving the pickup or changing its trigger.
+    在同一层重走双向通道，保留取物站位和触发条件。
+    """
+    key, patch = route["id"], row["corridor"]
+    receipt = route["receipt"]
+    if (len(route["parts"]) != 1 or receipt.get("gaps") or route.get("returnParts")
+            or not route.get("retrace") or not original["canDepart"]
+            or row["priorMeters"] != route["guide"]["length"]):
+        raise ValueError(f"Unexpected corridor source: {key}")
+
+    old, = route["parts"]
+    before, = original["parts"]
+    part, trace, anchors = patch["part"], patch["trace"], patch["anchors"]
+    points, faces = part["points"], part["faces"]
+    cursor = iter(trace)
+    joins = [i for i, (a, b) in enumerate(pairwise(faces)) if a[0] != b[0]]
+    if (part.keys() != old.keys() or len(points) < 2 or len(trace) != len(faces) + 1
+            or len(anchors) != len(points) or part["joins"] != joins or not all(p in cursor for p in points)
+            or any(trace[i] != points[i] or points[i] != old["points"][i] or faces[i] != old["faces"][i]
+                   or anchors[i] != before["anchors"][i] for i in (0, -1))):
+        raise ValueError(f"Changed corridor endpoints or ground: {key}")
+
+    guide, back = row["guide"], patch["retrace"]
+    meters = walk_meters([part])
+    for direction in (guide, back):
+        steps = direction["steps"]
+        indices = [step[1] for step in steps]
+        if (direction["length"] != meters or not steps or len(steps) != len(direction["labels"])
+                or indices[0] != 0 or indices[-1] != len(points) - 1 or indices != sorted(set(indices))
+                or any(step[0] != 0 for step in steps)):
+            raise ValueError(f"Invalid corridor guidance: {key}")
+    updated = dict(receipt, count=len(faces), joins=len(joins), reverse=len(back["steps"]),
+                   locks=patch["locks"], walls=patch["walls"])
+    if content_digest([part, trace, updated, guide, back, anchors]) != patch["verified"]:
+        raise ValueError(f"Corridor replay mismatch: {key}")
+    route.update(parts=[part], trace=trace, receipt=updated, retrace=back)
+    route.pop("terrain", None)
+    route.pop("contours", None)
+    return dict(original, parts=[dict(before, anchors=anchors)])
+
+
 def _rebuild(route, row, original):
     key = route["id"]
+    surveys = ("landing", "ladder", "ladderEvents", "descent", "corridor")
+    if sum(name in row for name in surveys) > 1:
+        raise ValueError(f"Conflicting pickup surveys: {key}")
+    if "corridor" in row:
+        return _corridor(route, row, original)
     parts = route["parts"]
     gaps = route["receipt"]["gaps"]
     if (route.get("returnParts") or route.get("retrace") or route["receipt"].get("approachOnly")
             or not gaps or len(gaps) + 1 != len(parts)):
         raise ValueError(f"Unexpected pickup structure: {key}")
-    if sum(name in row for name in ("landing", "ladder", "ladderEvents", "descent")) > 1:
-        raise ValueError(f"Conflicting pickup surveys: {key}")
     if "descent" in row:
         return _native_descent(route, row, original)
     if "ladderEvents" in row:
@@ -184,9 +241,14 @@ def _rebuild(route, row, original):
         if (len(points) != len(parts) or len(updated) != len(gaps)
                 or points[0][0] != parts[0]["points"][0] or points[-1][-1] != parts[-1]["points"][-1]):
             raise ValueError(f"Pickup endpoints changed: {key}")
-        for old, fresh in zip(gaps, updated, strict=True):
+        for i, (old, fresh) in enumerate(zip(gaps, updated, strict=True)):
             if old["reason"] != fresh["reason"] or old.get("transition") != fresh.get("transition"):
                 raise ValueError(f"Transfer changed: {key}")
+            if old["reason"] == "map_edge" and (
+                _boundary(old) != _boundary(fresh)
+                or fresh["end"] != points[i][-1] or fresh["start"] != points[i + 1][0]
+            ):
+                raise ValueError(f"Pickup boundary changed: {key}")
         # Keep the same mesh faces. The survey only replaces the approach and landing coordinates.
         # 保留原来的地形面，只调整接近和离开衔接处时的站位。
         for part, line in zip(parts, points, strict=True):
@@ -217,16 +279,31 @@ def register_pickups(records, catalog, featured, *, stationary=None):
             key = access["routeId"]
             if key not in records and key not in stationary:
                 continue
-            if site["siteId"] in selected[key] or access["level"] != "recorded":
+            corridor = "corridor" in records.get(key, {})
+            if site["siteId"] in selected[key] or access["level"] != ("walk" if corridor else "recorded"):
                 raise ValueError(f"Ambiguous pickup: {key}")
+            if corridor and access["meters"] != records[key]["priorMeters"]:
+                raise ValueError(f"Pickup distance changed: {key}")
             selected[key][site["siteId"]] = (source["sourceId"], access)
 
-    fixed = {entry["routeId"] for entry in featured["guides"].values()}
+    bookmarks = defaultdict(dict)
+    for name, entry in featured["guides"].items():
+        bookmarks[entry["routeId"]][name] = entry
     for key, row in (records | stationary).items():
         sites = selected[key]
         bindings = {site: source for site, (source, _) in sites.items()}
-        if key in fixed or not sites or bindings != row["sites"] or not key.startswith("walk-"):
+        if not sites or bindings != row["sites"] or not key.startswith("walk-"):
             raise ValueError(f"Pickup binding changed: {key}")
+        # Only a corridor replacement may keep a bookmark, with its original site and return.
+        # 只有同层改道可保留旧书签，且取物地点和返程方式必须与原登记一致。
+        fixed = bookmarks.get(key, {})
+        if "corridor" in row:
+            if (content_digest(fixed) != row["corridor"]["bookmarks"]
+                    or any("return" in entry or entry["origin"] != row["origin"]
+                           or bindings.get(entry["siteId"]) != entry["sourceId"] for entry in fixed.values())):
+                raise ValueError(f"Featured pickup binding changed: {key}")
+        elif fixed:
+            raise ValueError(f"Featured pickup binding changed: {key}")
         for _, access in sites.values():
             if access["origin"] != row["origin"]:
                 raise ValueError(f"Pickup origin changed: {key}")
@@ -289,7 +366,7 @@ def apply_pickup(route, stamp, proofs, row):
     route["guide"] = guide
     # Both proofs travel through the ordinary writer. Only reviewed ground transitions may be used.
     # 原有和重建的接续凭据都交给分包程序复验。步行只接入已经核实的地面衔接。
-    for gap, link in zip(route["receipt"]["gaps"], proof["links"], strict=True):
+    for gap, link in zip(route["receipt"].get("gaps", ()), proof["links"], strict=True):
         kind = gap["reason"]
         if kind == "ladder":
             allowed = (("ladder" in row or "ladderEvents" in row) and not link["reverse"]

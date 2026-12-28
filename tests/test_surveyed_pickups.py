@@ -33,6 +33,55 @@ class SurveyedPickups(unittest.TestCase):
         for source in catalog["sources"]:
             self.assertEqual(source["sites"][0]["access"], {**access, "level": "walk", "meters": 3})
 
+    def test_corridor_preserves_reward_and_reverse(self):
+        start, mid, end = [0, 0, 0], [1, 0, 1], [2, 0, 0]
+        floor = "n60_00_00_00"
+        old = {"points": [start, end], "faces": [[floor, 3], [floor, 4]], "joins": []}
+        trigger = {"kind": "ambushArea", "actor": 17}
+        route = {"id": KEY, "origin": "pasture", "parts": [old], "trace": [start, [1, 0, 0], end],
+                 "receipt": {"count": 2, "trigger": trigger}, "guide": {"length": 2}, "retrace": {"length": 2}}
+        stamp = content_digest(route)
+        proofs = {KEY: {"routeId": KEY, "digest": stamp, "canDepart": True, "links": [],
+                        "parts": [{"floor": "m60", "anchors": [None, None], "reverse": True}]}}
+        guide = {"steps": [[0, 0], [0, 2]], "labels": ["start", "end"], "length": 3}
+        back = dict(guide, labels=["end", "start"])
+        trace = [start, mid, [1.5, 0, .5], end]
+        part = dict(old, points=[start, mid, end], faces=[[floor, 3], [floor, 7], [floor, 4]])
+        anchors = [None, "a" * 24, None]
+        receipt = dict(route["receipt"], count=3, reverse=2, joins=0, locks=[], walls=[])
+        corridor = {"part": part, "trace": trace, "retrace": back, "anchors": anchors, "locks": [], "walls": [],
+                    "verified": content_digest([part, trace, receipt, guide, back, anchors])}
+        row = {"origin": "pasture", "priorMeters": 2, "original": stamp, "corridor": corridor, "guide": guide}
+        for patch in ({"landing": {}}, {"priorMeters": 3},
+                      {"corridor": dict(corridor, anchors=["b" * 24, None, None])},
+                      {"corridor": dict(corridor, trace=[start, end, mid, [2, 0, 1]])},
+                      {"corridor": dict(corridor, retrace=dict(back, length=2))},
+                      {"corridor": dict(corridor, walls=[{"pin": 0}])}):
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                apply_pickup(deepcopy(route), stamp, deepcopy(proofs), dict(row, **patch))
+        apply_pickup(route, stamp, proofs, row)
+        self.assertEqual(route["parts"], [part])
+        self.assertEqual(route["receipt"], receipt)
+        self.assertEqual(route["retrace"], back)
+        self.assertTrue(proofs[KEY]["canDepart"])
+        self.assertTrue(proofs[KEY]["parts"][0]["reverse"])
+        self.assertEqual(proofs[KEY]["parts"][0]["anchors"], anchors)
+        check_connection(proofs[KEY], content_digest(route), route)
+
+    def test_corridor_preserves_bookmarks(self):
+        access = {"routeId": KEY, "origin": "pasture", "level": "walk", "meters": 2}
+        catalog = {"sources": [{"sourceId": "field", "sites": [{"siteId": "fern", "access": access}]}]}
+        entry = {"origin": "pasture", "sourceId": "field", "siteId": "fern", "routeId": KEY}
+        featured = {"guides": {"first": entry}}
+        row = {"sites": {"fern": "field"}, "origin": "pasture", "priorMeters": 2, "guide": {"length": 3},
+               "corridor": {"bookmarks": content_digest(featured["guides"])}}
+        with self.assertRaisesRegex(ValueError, "binding"):
+            register_pickups({KEY: row}, catalog, {"guides": {}})
+        with self.assertRaisesRegex(ValueError, "distance"):
+            register_pickups({KEY: dict(row, priorMeters=4)}, catalog, featured)
+        register_pickups({KEY: row}, catalog, featured)
+        self.assertEqual((access["level"], access["meters"]), ("walk", 3))
+
     def test_incomplete_or_featured_binding(self):
         row = example()[2]
         access = {"routeId": KEY, "origin": "pasture", "level": "recorded"}
@@ -80,6 +129,31 @@ class SurveyedPickups(unittest.TestCase):
         apply_pickup(route, row["original"], proofs, row)
         check_connection(proofs[KEY], content_digest(route), route)
         self.assertTrue(proofs[KEY]["links"][0]["reverse"])
+
+    def test_landing_must_use_the_same_directed_edge(self):
+        route, proofs, row = example()
+        gap, = route["receipt"]["gaps"]
+        gap["boundary"] = {"record": {"row": 4}, "left": {"edge": 5}, "right": {"edge": 6}}
+        row["original"] = proofs[KEY]["digest"] = content_digest(route)
+        fresh = deepcopy(gap)
+        fresh["boundary"]["left"]["interval"] = [1, 2]
+        lines = [p["points"] for p in route["parts"]]
+        row["landing"] = {"points": lines, "gaps": [fresh], "proof": proofs[KEY]}
+        apply_pickup(deepcopy(route), row["original"], deepcopy(proofs), row)
+        for path, value in [
+            (("boundary", "record", "row"), 3),
+            (("boundary", "left", "edge"), 6),
+            (("boundary", "right", "edge"), 7),
+            (("end",), fresh["start"]),
+            (("start",), fresh["end"]),
+        ]:
+            changed = deepcopy(row)
+            target = changed["landing"]["gaps"][0]
+            for name in path[:-1]:
+                target = target[name]
+            target[path[-1]] = value
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "boundary"):
+                apply_pickup(deepcopy(route), row["original"], deepcopy(proofs), changed)
 
     def test_reject_changed_evidence(self):
         route, proofs, row = example()

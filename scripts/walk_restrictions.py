@@ -17,6 +17,15 @@ class _Seal(NamedTuple):
     rotation: tuple[float, float, float]
 
     locked_from: int = 0
+    opposite: str | None = None
+
+    def requirements(self, side):
+        flag = f"flag:{self.flag}"
+        if not self.locked_from:
+            return flag, flag
+        # The key can open a door from the hall. From inside it must already be open.
+        # 走廊一侧可以用钥匙开门，从房内返回时门必须已经打开。
+        return (flag, self.opposite) if side == self.locked_from else (self.opposite, flag)
 
     def local_points(self, points):
         # Undo the scene's fixed-axis X-Z-Y rotation to place the seal in the local XY plane.
@@ -41,7 +50,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "4535addcdd6e734953f1b24c4adf37ae5f3b8908d091ad916c7f39b80969ea42"
+REVIEW_DIGEST = "5ceb3dd1e84fcbad35736c88052c5d81cae01d87707811c87194b46435f497c1"
 
 
 def _vector(values):
@@ -73,8 +82,13 @@ class WalkReview(NamedTuple):
                 side = row.get("lockedFrom")
                 if "lockedFrom" in row and (type(side) is not int or side not in (-1, 1)):
                     raise ValueError("Invalid locked side of door")
+                if "opposite" in row:
+                    other = row["opposite"]
+                    if (not side or not isinstance(other, str) or not other
+                            or other.strip() != other or other == f"flag:{row['flag']}"):
+                        raise ValueError("Invalid opposite door condition")
             seals[mesh] = tuple(_Seal(row["flag"], _vector(row["center"]), _vector(row["rotation"]),
-                                      row.get("lockedFrom", 0)) for row in rows)
+                                      row.get("lockedFrom", 0), row.get("opposite")) for row in rows)
         impact = {row["mesh"]: (row["map"], state) for state, row in data["impact"].items()}
         returns = data["returns"]
         floors = returns.get("floors")
@@ -112,10 +126,9 @@ def _collect_conditions(route, restrictions, review, required=()):
         for mesh in meshes & review.seals.keys():
             for seal in review.seals[mesh]:
                 for index, side in seal.crossings(part["points"]):
-                    flag = f"flag:{seal.flag}"
-                    forward = not seal.locked_from or side == seal.locked_from
+                    forward, backward = seal.requirements(side)
                     if forward:
-                        flags.add(flag)
+                        flags.add(forward)
                     if not seal.locked_from:
                         break
                     # Use the same flat point order as the player. Turning before a door avoids it.
@@ -124,7 +137,10 @@ def _collect_conditions(route, restrictions, review, required=()):
                         raise ValueError(f"One-sided door needs a separate return: {key}")
                     if key.startswith("walk-"):
                         a = offset + index
-                        thresholds.append([flag, a, a + 1] if forward else [flag, a + 1, a])
+                        if forward:
+                            thresholds.append([forward, a, a + 1])
+                        if backward:
+                            thresholds.append([backward, a + 1, a])
         offset += len(part["points"])
         terrain.update(meshes & review.impact.keys())
     # An arena exit can sit between two traces. Only check the recorded threshold on the same mesh.
@@ -206,6 +222,7 @@ class WalkRestrictions:
         self.proofs = proofs
         self.conditions = {"gates": {}, "terrain": {}, "returns": {}}
         self.records = []
+        self.one_way = []
         # A cleared arena and a door on the same walk are independent requirements.
         # 战场解封和开门分别核对，整段路要同时满足这两项条件。
         self.pending = {}
@@ -225,8 +242,13 @@ class WalkRestrictions:
     def collect(self, route):
         key = route["id"]
         _collect_conditions(route, self.conditions, self.review, self.pending.pop(key, ()))
-        # Approve each physical trace separately. A nearby return may cross a different gate.
-        # 逐条复核实际轨迹，相邻返程可能经过不同的门。
+        # Index possible detours without downloading every nearby trace. The reader still
+        # checks each step against the original proof in the selected direction.
+        # 标出可能需要绕行的路线，避免下载附近的全部轨迹。读取时仍按原始凭据逐步核对方向。
+        proof = self.proofs.get(key)
+        if proof and key not in self.book["routes"] and (
+                not proof["canDepart"] or any(not row["reverse"] for row in proof["parts"] + proof["links"])):
+            self.one_way.append(key)
         floor = self.review.return_floors.get(key)
         if floor is None:
             return
@@ -241,10 +263,16 @@ class WalkRestrictions:
                              self.conditions["gates"].get(key, [])])
         self.conditions["returns"][key] = meters
 
-    def export(self):
+    def export(self, *, catalog=None):
         if self.pending:
             raise ValueError(f"Missing conditional crossing: {min(self.pending)}")
         if (self.conditions["returns"].keys() != self.review.return_floors.keys()
                 or content_digest(sorted(self.records)) != self.review.digest):
             raise ValueError("Return walks have changed since review")
-        return self.conditions
+        if catalog is None:
+            return self.conditions
+        # A recorded site can have a trace but no permission to plan from it.
+        # 仅登记位置的地点也可能有轨迹，不能将这类轨迹列为绕行候选。
+        walks = {site["access"]["routeId"] for row in catalog["sources"] for site in row["sites"]
+                 if site["access"]["level"] == "walk"}
+        return {**self.conditions, "oneWay": sorted(walks.intersection(self.one_way))}

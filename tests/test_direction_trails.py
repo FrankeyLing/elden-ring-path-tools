@@ -85,6 +85,36 @@ class DirectionTrails(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 register(other)
 
+        # The path crosses three seams, even though its endpoints are on adjacent tiles.
+        # 起终点所在的地块相邻，但实际路线连续跨过三处接缝。
+        chain = deepcopy(record)
+        extra = ["m60_39_50_00", "m60_40_50_00"]
+        chain["sources"].update({tile + ".json.gz": "measured" for tile in extra})
+        chain["trace"]["receipt"].update(count=4, joins=3)
+        route = chain["trace"]["parts"][0]
+        route["faces"][1:1] = [["n60_39_50_00_395000.hkx", 1], ["n60_40_50_00_405000.hkx", 2]]
+        route["trace"] = [points[0], [10239, 4, 13056], [10240, 4, 13055], [10242, 4, 13056], points[-1]]
+        route["points"] = route["trace"]
+        chain["trace"]["guide"]["length"] = 142
+        route["joins"] = [0, 1, 2]
+        chain["proof"]["parts"][0]["anchors"] = ["a" * 24, None, None, None, "b" * 24]
+        self.assertEqual(register(chain), {key: chain["trace"]})
+        for bad in ([1, 0, 2], [0, 0, 2], [0, 1, 4]):
+            other = deepcopy(chain)
+            other["trace"]["parts"][0]["joins"] = bad
+            with self.assertRaisesRegex(ValueError, "Incomplete outdoor seam"):
+                register(other)
+        other = deepcopy(chain)
+        other["trace"]["receipt"]["endMap"] = start
+        with self.assertRaisesRegex(ValueError, "Incompatible outdoor tiles"):
+            register(other)
+        other = deepcopy(chain)
+        del other["sources"][extra[0] + ".json.gz"]
+        with self.assertRaisesRegex(ValueError, "Incompatible outdoor tiles"):
+            register(other)
+        with self.assertRaisesRegex(ValueError, "Incompatible outdoor tiles"):
+            register(chain, {extra[1]: dict(layer="M00", point=[-7169, 16640])})
+
     def test_standalone_approach(self):
         key = "walk-low"
         trace = dict(id=key, origin="a", version="v", guide=dict(length=3),

@@ -51,7 +51,7 @@ def collector(book=None, proofs=None, records=()):
     registries = {"grace-walks": book or {"routes": {}}, "player-guide": {"graces": names}}
     if not book:
         data["returns"]["floors"] = {}
-    return WalkRestrictions(registries, proofs, read_review(data))
+    return WalkRestrictions(registries, proofs if proofs is not None else {}, read_review(data))
 
 
 def part(mesh, *points):
@@ -81,6 +81,21 @@ class ConditionalCrossings(unittest.TestCase):
 
     def bind(self, *records):
         return WalkRestrictions(self.registries, {}, self.review, crossings=records)
+
+    def test_detour_index_includes_one_way_links_and_ground_but_excludes_grace_legs(self):
+        def proof(depart=True, ground=True, link=True):
+            return {"canDepart": depart, "parts": [{"reverse": ground}], "links": [{"reverse": link}]}
+
+        proofs = {"drop": proof(link=False), "ramp": proof(ground=False), "end": proof(depart=False),
+                  "grace-road": proof(ground=False), "lane": proof()}
+        rules = WalkRestrictions(self.registries, proofs, self.review)
+        for key in proofs:
+            rules.collect({"id": key, "receipt": {}, "parts": [north()]})
+        sites = [{"access": {"routeId": key, "level": "walk"}} for key in proofs]
+        catalog = {"sources": [{"sites": sites}]}
+        self.assertEqual(rules.export(catalog=catalog)["oneWay"], ["drop", "end", "ramp"])
+        sites[0]["access"]["level"] = "recorded"
+        self.assertEqual(rules.export(catalog=catalog)["oneWay"], ["end", "ramp"])
 
     def test_gate_receipt_applies_to_pickups_and_graces_in_either_direction(self):
         entry = {"entity": 10001500, "lever": 10001501}
@@ -187,6 +202,30 @@ class Restrictions(unittest.TestCase):
             data["seals"][COURT][0]["lockedFrom"] = invalid
             with self.assertRaisesRegex(ValueError, "locked side"):
                 read_review(data)
+
+    def test_key_opens_a_door_from_one_side_only(self):
+        data = fixture()
+        entry = data["seals"][COURT][0]
+        entry.update(lockedFrom=1, opposite="hall:key")
+        data["returns"]["floors"] = {}
+        rules = collector()
+        rules.review = read_review(data)
+        rules.collect({"id": "walk-in", "receipt": {}, "parts": [north()]})
+        rules.collect({"id": "walk-out", "receipt": {}, "parts": [part(COURT, [0, 1, 2], [0, 1, -1])]})
+        result = rules.export()
+        self.assertEqual(result["gates"], {"walk-in": ["hall:key"], "walk-out": ["flag:1"]})
+        self.assertEqual(result["thresholds"], {
+            "walk-in": [["flag:1", 1, 0], ["hall:key", 0, 1]],
+            "walk-out": [["flag:1", 0, 1], ["hall:key", 1, 0]],
+        })
+        for invalid in [None, True, "", " hall:key", "flag:1"]:
+            entry["opposite"] = invalid
+            with self.assertRaisesRegex(ValueError, "opposite"):
+                read_review(data)
+        entry.pop("lockedFrom")
+        entry["opposite"] = "hall:key"
+        with self.assertRaisesRegex(ValueError, "opposite"):
+            read_review(data)
 
     def test_crossing_in_both_directions_and_shared_flags(self):
         gate = north()

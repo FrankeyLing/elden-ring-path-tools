@@ -94,6 +94,18 @@ def _edge(gap, part, other, faces, sources):
             if math.dist(edge.a, point) + math.dist(point, edge.b) > math.dist(edge.a, edge.b) + 0.001:
                 return False
     pairs = zip(boundary["left"]["interval"], boundary["right"]["interval"], strict=True)
+    # Each lip belongs to its own frame. Compare only after validating both native edges.
+    # 两侧门槛各用原场景坐标。两条原始边都通过核验后再换算比较。
+    if "frameOffset" in gap:
+        offset = gap["frameOffset"]
+        require("subedge" in gap and len(offset) == 3 and all(map(math.isfinite, offset))
+                and gap.get("frameSource") and gap.get("frameDigest") and gap.get("frameCells"),
+                "unregistered frame boundary")
+        for side, pin in (("left", gap["end"]), ("right", gap["start"])):
+            a, b = boundary[side]["interval"]
+            require(math.dist(a, b) > 0 and math.dist(pin, [(x + y) / 2 for x, y in zip(a, b)]) < .0001,
+                    "off-centre frame boundary")
+        return all(math.dist([v + d for v, d in zip(a, offset, strict=True)], b) < .0001 for a, b in pairs)
     return all(math.dist(a, b) < 0.1 for a, b in pairs)
 
 

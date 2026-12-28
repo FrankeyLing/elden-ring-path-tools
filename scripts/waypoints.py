@@ -6,13 +6,13 @@ from math import dist, isfinite
 from pathlib import Path
 
 from scripts.connection_proofs import check_connection, crossing_floor, transfer, walk_meters
-from scripts.map_calibration import area_grid_calibration, route_frame
+from scripts.map_calibration import area_grid_calibration, grid_world, route_frame
 from scripts.snapshot_reader import content_digest, read_manifest, within
 
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "cf4ed3030c82b6a0e954f512d61b22f34d54bdbdb5e4399f61e1a68fd10d07bc"
+REVIEW_DIGEST = "413e8fe2573007762ac63021af66ea0db7b0423779275ffbc71c07b1f0feb912"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -125,25 +125,37 @@ def check_grid_approach(record, frames):
     part, = trace["parts"]
     receipt = trace["receipt"]
     first, last = receipt["map"], receipt["endMap"]
-    start, end = area_grid_calibration(first), area_grid_calibration(last)
-    if (not start or not end or first[-2:] != last[-2:] or start["master"] != end["master"]
-            or abs(start["gridX"] - end["gridX"]) + abs(start["gridZ"] - end["gridZ"]) != 1
-            or route_frame(frames, first) != route_frame(frames, last)
-            or receipt.get("crossMap") or set(record["sources"]) != {first + ".json.gz", last + ".json.gz"}):
-        raise ValueError(f"Incompatible outdoor tiles: {trace['id']}")
-
-    # The reviewed face sequence fixes both sides of the seam. A shared projection alone is insufficient.
-    # 用已复核的地面序列定位接缝两侧，两个地块投影相同也必须核对接缝。
     faces, samples = part.get("faces", []), part.get("trace", [])
     joins = part.get("joins", [])
-    if (len(joins) != 1 or type(joins[0]) is not int or not 0 <= joins[0] < len(faces) - 1
-            or receipt.get("joins") != 1 or receipt.get("count") != len(faces)
+    if (not joins or any(type(index) is not int for index in joins)
+            or receipt.get("joins") != len(joins) or receipt.get("count") != len(faces)
             or len(samples) != len(faces) + 1 or not proof.get("canDepart")):
         raise ValueError(f"Incomplete outdoor seam: {trace['id']}")
+
+    # Derive every tile change from the faces, including returns to an earlier tile.
+    # 按地面序列重建每一处地块边界，折返进入同一地块也须逐次核对。
+    tiles, seams = [], []
     for index, (name, _) in enumerate(faces):
-        tile = first if index <= joins[0] else last
-        if not name.startswith("n" + tile[1:] + "_"):
+        if not name.startswith("n") or name[12:13] != "_":
             raise ValueError(f"Wrong tile at face {index}: {trace['id']}")
+        tile = "m" + name[1:12]
+        if not tiles or tile != tiles[-1]:
+            if tiles:
+                seams.append(index - 1)
+            tiles.append(tile)
+    if seams != joins:
+        raise ValueError(f"Incomplete outdoor seam: {trace['id']}")
+    if (tiles[0] != first or tiles[-1] != last or receipt.get("crossMap")
+            or set(record["sources"]) != {tile + ".json.gz" for tile in tiles}):
+        raise ValueError(f"Incompatible outdoor tiles: {trace['id']}")
+    grids = [area_grid_calibration(tile) for tile in tiles]
+    if (not all(grids) or any(first[-2:] != tile[-2:] or route_frame(frames, first) != route_frame(frames, tile)
+                             for tile in tiles[1:])):
+        raise ValueError(f"Incompatible outdoor tiles: {trace['id']}")
+    for left, right in zip(grids, grids[1:]):
+        delta = abs(left["gridX"] - right["gridX"]) + abs(left["gridZ"] - right["gridZ"])
+        if left["master"] != right["master"] or delta != 1:
+            raise ValueError(f"Incompatible outdoor tiles: {trace['id']}")
     points = part["points"]
     remaining = iter(samples)
     if (samples[0] != points[0] or samples[-1] != points[-1]
@@ -152,7 +164,102 @@ def check_grid_approach(record, frames):
     check_connection(proof, proof["digest"], trace)
 
 
-def register_approaches(records, registries, proofs, frames):
+def check_entrance(record, frames):
+    """Accept a single reversible threshold with a measured edge on each side.
+    只接纳两侧共边经实测且可往返的单个出入口。
+    """
+    trace, proof = record["trace"], record["proof"]
+    key, receipt = trace["id"], trace["receipt"]
+    left, right = trace["parts"]
+    gap, = receipt["gaps"]
+    first, last = receipt["map"], receipt["endMap"]
+    tiles = [first, last]
+    if (receipt.get("crossMap") is not True or receipt.get("partMaps") != tiles or receipt.get("variant")
+            or area_grid_calibration(first) or not area_grid_calibration(last) or last[-2:] != "00"
+            or gap.get("frameSource") != "WorldMapLegacyConvParam.json" or type(gap.get("frameRow")) is not int
+            or set(record["sources"]) != {tile + ".json.gz" for tile in tiles}
+            or gap.get("reason") != "map_edge" or not gap.get("subedge") or gap.get("distance") != 0
+            or not all(gap.get(k) for k in ("frameOffset", "frameSource", "frameDigest", "frameCells"))
+            or any(k in gap for k in ("mechanism", "transition", "forwardOnly"))
+            or receipt["count"] != sum(len(p["faces"]) for p in (left, right))):
+        raise ValueError(f"Invalid entrance: {key}")
+    cells = gap["frameCells"]
+    for prefix, tile in zip(("src", "dst"), tiles):
+        actual = [cells.get(prefix + field) for field in ("AreaNo", "GridXNo", "GridZNo")]
+        if actual != [int(n) for n in tile[1:].split("_")[:3]]:
+            raise ValueError(f"Wrong entrance conversion: {key}")
+    x, z = grid_world(cells["dstGridXNo"], cells["dstGridZNo"], cells["dstPosX"], cells["dstPosZ"])
+    shift = [x - cells["srcPosX"], cells["dstPosY"] - cells["srcPosY"], z - cells["srcPosZ"]]
+    if not dist(shift, gap["frameOffset"]) < .0001:
+        raise ValueError(f"Wrong entrance offset: {key}")
+    check_connection(proof, proof["digest"], trace)
+    if not (proof["canDepart"] and proof["links"][0]["reverse"]
+            and all(p["reverse"] for p in proof["parts"])):
+        raise ValueError(f"One-way entrance: {key}")
+
+    # Check the measured lip in both local frames and on the player map.
+    # 按两套局部坐标和玩家地图投影分别核对门槛。
+    pins = []
+    for tile, part, index, side in ((first, left, -1, "left"), (last, right, 0, "right")):
+        ref = gap["subedge"][side]
+        samples = part["trace"]
+        if (part["points"] != samples or len(samples) != len(part["faces"]) + 1
+                or any(not f.startswith("n" + tile[1:] + "_") for f, _ in part["faces"])
+                or part["faces"][index] != [ref["file"], ref["face"]]
+                or record["sources"][tile + ".json.gz"] != ref["digest"]):
+            raise ValueError(f"Wrong entrance ground: {key}")
+        a, b = ref["interval"]
+        if not dist(samples[index], [(x + y) / 2 for x, y in zip(a, b, strict=True)]) < .0001:
+            raise ValueError(f"Wrong entrance position: {key}")
+        frame = route_frame(frames, tile)
+        x, _, z = samples[index]
+        pins.append((frame["layer"], [frame["point"][0] + x, frame["point"][1] - z]))
+    mapped = [x + d for x, d in zip(gap["end"], gap["frameOffset"], strict=True)]
+    if (not dist(mapped, gap["start"]) < .0001 or pins[0][0] != pins[1][0]
+            or not dist(pins[0][1], pins[1][1]) <= .3):
+        raise ValueError(f"Misaligned entrance: {key}")
+
+
+def _check_descent_approach(record, pickups):
+    """Reuse a reviewed descent. Only the walk on the landing can change.
+    复用已核准的单向下落，只允许改动落地后的步行段。
+    """
+    route, proof = record["trace"], record["proof"]
+    key, parts, receipt = route["id"], route["parts"], route["receipt"]
+    descent = (pickups or {}).get(record["descent"], {}).get("descent", {})
+    ref = descent.get("reference")
+    if (not ref or len(parts) != 2 or receipt.get("crossMap") or receipt.get("approachOnly")
+            or route["origin"] != ref["origin"] or parts[0] != ref["upper"]
+            or receipt["gaps"] != [ref["gap"]] or ref["gap"]["reason"] != "native_transfer"
+            or ref["gap"].get("forwardOnly") is not True):
+        raise ValueError(f"Unverified approach descent: {key}")
+
+    upper, lower = parts
+    fork = ref["forks"][descent["fork"]]
+    retained = len(fork["faces"])
+    transition = ref["gap"]["transition"]
+    tile = transition["map"]
+    tiles = {"m" + name[1:12] + ".json.gz" for name, _ in upper["faces"]}
+    samples, faces = lower["trace"], lower["faces"]
+    remaining = iter(samples)
+    if (receipt["map"] != "m" + upper["faces"][0][0][1:12] or receipt["endMap"] != tile
+            or record["sources"].keys() != tiles or lower["joins"] or len(samples) != len(faces) + 1
+            or len(faces) <= retained or faces[retained] != fork["face"]
+            or faces[:retained] != fork["faces"] or samples[:retained + 1] != fork["trace"]
+            or receipt["count"] != len(upper["faces"]) + len(faces)
+            or receipt["joins"] != len(upper["joins"])
+            or any(not name.startswith("n" + tile[1:] + "_") for name, _ in faces)
+            or record["sources"].get(tile + ".json.gz") != transition["digest"]
+            or samples[0] != lower["points"][0] or samples[-1] != lower["points"][-1]
+            or any(p not in remaining for p in lower["points"])):
+        raise ValueError(f"Invalid descent landing: {key}")
+    check_connection(proof, proof["digest"], route)
+    if (proof["parts"][0]["anchors"] != ref["anchors"] or proof["links"][0]["reverse"]
+            or not proof["canDepart"] or not proof["parts"][1]["anchors"][-1]):
+        raise ValueError(f"Invalid descent permission: {key}")
+
+
+def register_approaches(records, registries, proofs, frames, *, pickups=None):
     """Keep short surveys out of the grace graph and pickup index.
     独立实测的局部路段仅供文字指引引用，不登记成赐福间路线或取物地点。
     """
@@ -168,14 +275,22 @@ def register_approaches(records, registries, proofs, frames):
         receipt = trace["receipt"]
         if (key not in used or key in proofs or key in book["routes"] or not key.startswith("walk-")
                 or trace["version"] != book["snapshotId"] or not record["sources"]
-                or len(parts) != 1 or receipt["gaps"]
+                or not parts
                 or proof["routeId"] != key or proof["digest"] != content_digest(trace)):
             raise ValueError(f"Invalid or unused approach: {key}")
         points = parts[0]["points"]
-        if (len(points) < 2 or not all(len(p) == 3 and all(map(isfinite, p)) for p in points)
-                or receipt["end"] != points[-1] or trace["guide"]["length"] != walk_meters(parts)):
+        if (any(len(part["points"]) < 2 or not all(len(p) == 3 and all(map(isfinite, p))
+                for p in part["points"]) for part in parts)
+                or receipt["end"] != parts[-1]["points"][-1] or trace["guide"]["length"] != walk_meters(parts)):
             raise ValueError(f"Incorrect approach geometry: {key}")
-        if receipt["map"] != receipt["endMap"]:
+        if "descent" in record:
+            _check_descent_approach(record, pickups)
+        elif receipt.get("crossMap"):
+            check_entrance(record, frames)
+        elif len(parts) != 1 or receipt["gaps"]:
+            raise ValueError(f"Unverified approach transfer: {key}")
+        elif receipt["map"] != receipt["endMap"] or (
+                len(record["sources"]) > 1 and area_grid_calibration(receipt["map"])):
             check_grid_approach(record, frames)
         check_landing(registries["player-guide"]["graces"], frames, points[0], receipt["map"], trace["origin"])
         routes[key], proofs[key] = trace, proof

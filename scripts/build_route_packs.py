@@ -310,7 +310,7 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
         crossings = register_crossings(reviewed, registries, proofs, frames)
         register_pickups(review.pickups, directory, featured, stationary=review.stationary)
         starts.update({key: trace["origin"] for key, trace in crossings.items()})
-        fragments = register_approaches(approaches, registries, proofs, frames)
+        fragments = register_approaches(approaches, registries, proofs, frames, pickups=review.pickups)
         if starts.keys() & fragments.keys():
             raise ValueError("Approach shadows an existing route")
         starts = player_starts(registries, directory, starts, proofs)
@@ -338,7 +338,7 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     stats = write_routes(output, walks, target, resources, connections=proofs)
     if restrictions is not None:
         book = registries["grace-walks"]
-        book["restrictions"] = restrictions.export()
+        book["restrictions"] = restrictions.export(catalog=directory)
         bind_trails(book, starts, proofs, guide["graces"])
         check_waypoint_conflicts(book)
     encode = compressed_registry if player_only else store
