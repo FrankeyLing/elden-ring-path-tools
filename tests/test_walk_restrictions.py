@@ -185,6 +185,34 @@ class ReviewInput(unittest.TestCase):
 
 
 class Restrictions(unittest.TestCase):
+    def test_bridge_encounter_binds_only_the_surveyed_span(self):
+        route = {"id": "walk-bridge", "receipt": {}, "parts": [
+            north(GARDEN), part(GARDEN, [0, 1, 2], [0, 1, 3], [0, 1, 4], [0, 1, 5])]}
+        record = {"digest": content_digest(route), "spans": [[10, 1, 1, 3]]}
+        data = fixture()
+        data["returns"]["floors"] = {}
+        data["encounters"] = {route["id"]: record}
+
+        def setup():
+            return WalkRestrictions({"grace-walks": {"routes": {}}, "player-guide": {"graces": {}}},
+                                    {}, read_review(data))
+
+        rules = setup()
+        rules.collect(dict(route, id="walk-enter"))
+        with self.assertRaisesRegex(ValueError, "Missing conditional"):
+            rules.export()
+        with self.assertRaisesRegex(ValueError, "route changed"):
+            rules.collect(dict(route, parts=[north(GARDEN)]))
+        rules.collect(route)
+        result = rules.export()
+        self.assertEqual(result["gates"], {"walk-bridge": ["flag:10"]})
+        self.assertEqual(result["thresholds"], {"walk-bridge": [
+            ["flag:10", 3, 4], ["flag:10", 4, 3], ["flag:10", 4, 5], ["flag:10", 5, 4]]})
+        for invalid in ([], [[10, 1, 1, 4]], [[10, 2, 0, 1]], [[10, 1, 3, 3]], [[10, 1, True, 3]]):
+            record["spans"] = invalid
+            with self.assertRaisesRegex(ValueError, "[Ee]ncounter"):
+                setup().collect(route)
+
     def test_one_sided_gate_tracks_directed_steps_across_parts(self):
         data = fixture()
         data["seals"][COURT][0]["lockedFrom"] = 1

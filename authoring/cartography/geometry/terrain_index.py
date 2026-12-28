@@ -144,8 +144,40 @@ def _inventory(survey, physical):
     return rows, expected, inventory
 
 
+def with_passages(index: dict, review: dict) -> dict:
+    """Bind reviewed preview points to their actual sheets without changing the walk graph.
+    把预览点登记到实际地块，不改动步行路网。
+    """
+    tiles = {t["id"]: t for t in index["tiles"]}
+    rooms = {k for k, t in tiles.items() if t["kind"] != "outside"}
+    if not (isinstance(review, dict) and set(review) == {"names", "links"}
+            and isinstance(review["links"], list) and isinstance(review["names"], dict)
+            and set(review["names"]) == rooms):
+        raise ValueError("Missing or unknown room")
+    if any(not isinstance(s, str) or not s.strip() for s in review["names"].values()):
+        raise ValueError("Empty room name")
+    seen = set()
+    for kind, start, end in review["links"]:
+        if kind not in {"loading", "map_edge", "portal", "waygate", "event_lift", "paired_lift",
+                        "coffin", "stone_steps", "encounter_gate"}:
+            raise ValueError("Unknown map passage")
+        pair = frozenset((tuple(start), tuple(end)))
+        if start[0] == end[0] or pair in seen:
+            raise ValueError("Duplicate map passage")
+        seen.add(pair)
+        for key, x, y, h in (start, end):
+            tile = tiles.get(key)
+            if not tile or not all(type(v) in (int, float) and math.isfinite(v) for v in (x, y, h)):
+                raise ValueError("Invalid passage position")
+            left, top, right, bottom = tile["bounds"]
+            low, high = tile["height"]
+            if not (left - .1 <= x <= right + .1 and top - .1 <= y <= bottom + .1 and low - .1 <= h <= high + .1):
+                raise ValueError(f"Passage outside terrain: {key}")
+    return {**index, "passages": review}
+
+
 def build(*, physical: Path, survey: Path, runtime: Path, data: Path, waypoints: Path,
-          output: Path, workers: int):
+          output: Path, workers: int, passages: Path | None = None):
     if workers < 1:
         raise ValueError("At least one worker is required")
     rows, expected, inventory = _inventory(survey, physical)
@@ -188,6 +220,8 @@ def build(*, physical: Path, survey: Path, runtime: Path, data: Path, waypoints:
 
     index = catalog(rows, artifacts, expected, guide["assets"], frames)
     index["graces"] = grace_frames(index["tiles"], guide, placements, data)
+    if passages is not None:
+        index = with_passages(index, _read(passages))
     encoded = orjson.dumps(index)
     (output / "index.json").write_bytes(encoded)
     return dict(tiles=len(rows), objects=len(hashes), graces=len(index["graces"]),
@@ -198,6 +232,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for field in ("physical", "survey", "runtime", "data", "waypoints", "output"):
         parser.add_argument("--" + field, type=Path, required=True)
+    parser.add_argument("--passages", type=Path, help="Reviewed local map transitions")
     parser.add_argument("--workers", type=int, required=True)
     print(orjson.dumps(build(**vars(parser.parse_args()))).decode())
 

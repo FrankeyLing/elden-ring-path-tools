@@ -50,7 +50,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "61383dbd7a48c311bed5015dbe75fdcc9c4f2c64faad27633553c4c52a91389b"
+REVIEW_DIGEST = "82e334b77b4e6eb5b5bad869e840b9fbbe1d523fef69cd387470ae59218417d4"
 
 
 def _vector(values):
@@ -68,6 +68,7 @@ class WalkReview(NamedTuple):
     digest: str
     pickups: dict
     stationary: dict
+    encounters: dict
 
     @classmethod
     def read(cls, path: Path, snapshot: str):
@@ -104,7 +105,32 @@ class WalkReview(NamedTuple):
         if not isinstance(pickups, dict) or not isinstance(stationary, dict):
             raise ValueError("Invalid pickup reviews")
         pickups = bind_descents(pickups, data.get("descents", {}))
-        return cls(seals, impact, prefixes.pop() + "_", floors, returns["digest"], pickups, stationary)
+        encounters = data.get("encounters", {})
+        if not isinstance(encounters, dict) or any(not k.startswith("walk-") for k in encounters):
+            raise ValueError("Invalid encounter routes")
+        return cls(seals, impact, prefixes.pop() + "_", floors, returns["digest"], pickups, stationary, encounters)
+
+
+def _encounter_steps(route, record):
+    # An arena occupies a stretch of the bridge. Apply its flag only on the reviewed edges,
+    # in either direction. A route that ends by entering the fight has its own receipt.
+    # 战场占据一段桥面。只有沿任一方向经过核准区间才检查战斗条件，前往战场的路线另有凭据。
+    if not isinstance(record, dict) or record.get("digest") != content_digest(route):
+        raise ValueError(f"Encounter route changed: {route['id']}")
+    spans = record.get("spans")
+    if not isinstance(spans, list) or not spans:
+        raise ValueError("Missing encounter spans")
+    points = [part["points"] for part in route["parts"]]
+    for span in spans:
+        if not isinstance(span, list) or len(span) != 4 or any(type(x) is not int for x in span):
+            raise ValueError("Invalid encounter span")
+        flag, part, first, last = span
+        if flag <= 0 or not 0 <= part < len(points) or not 0 <= first < last < len(points[part]):
+            raise ValueError("Encounter outside track")
+        offset = sum(map(len, points[:part]))
+        for a in range(offset + first, offset + last):
+            yield [f"flag:{flag}", a, a + 1]
+            yield [f"flag:{flag}", a + 1, a]
 
 
 def _collect_conditions(route, restrictions, review, required=()):
@@ -120,6 +146,9 @@ def _collect_conditions(route, restrictions, review, required=()):
         flags.add("stormveil:portcullis-open")
     terrain = set()
     thresholds = []
+    if key in review.encounters:
+        thresholds.extend(_encounter_steps(route, review.encounters[key]))
+        flags.update(flag for flag, _, _ in thresholds)
     offset = 0
     for part in route["parts"]:
         meshes = {face[0] for face in part["faces"]}
@@ -226,6 +255,7 @@ class WalkRestrictions:
         # A cleared arena and a door on the same walk are independent requirements.
         # 战场解封和开门分别核对，整段路要同时满足这两项条件。
         self.pending = {}
+        self.pending_encounters = set(review.encounters)
         for crossing in crossings:
             if "requires" not in crossing:
                 continue
@@ -242,6 +272,7 @@ class WalkRestrictions:
     def collect(self, route):
         key = route["id"]
         _collect_conditions(route, self.conditions, self.review, self.pending.pop(key, ()))
+        self.pending_encounters.discard(key)
         # Index possible detours without downloading every nearby trace. The reader still
         # checks each step against the original proof in the selected direction.
         # 标出可能需要绕行的路线，避免下载附近的全部轨迹。读取时仍按原始凭据逐步核对方向。
@@ -264,8 +295,8 @@ class WalkRestrictions:
         self.conditions["returns"][key] = meters
 
     def export(self, *, catalog=None):
-        if self.pending:
-            raise ValueError(f"Missing conditional crossing: {min(self.pending)}")
+        if self.pending or self.pending_encounters:
+            raise ValueError(f"Missing conditional crossing: {min(self.pending.keys() | self.pending_encounters)}")
         if (self.conditions["returns"].keys() != self.review.return_floors.keys()
                 or content_digest(sorted(self.records)) != self.review.digest):
             raise ValueError("Return walks have changed since review")

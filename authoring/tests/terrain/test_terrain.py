@@ -11,7 +11,7 @@ import numpy as np
 import orjson
 
 from cartography.geometry.terrain import render, surface
-from cartography.geometry.terrain_index import catalog, grace_frames, tile_entry
+from cartography.geometry.terrain_index import catalog, grace_frames, tile_entry, with_passages
 
 
 class Terrain(unittest.TestCase):
@@ -25,6 +25,27 @@ class Terrain(unittest.TestCase):
         self.row = dict(tile=self.key, group="scene-M00", bounds=[60, 41, 66, 45], height=[0, 6])
         self.obj = dict(id=self.key, low=[10, 0, 5], high=[16, 6, 9],
                         origin=[10, 0, 5], sha256="0"*64, size=9)
+
+    def test_passage_anchors(self):
+        tile = dict(id=self.key, kind="scene", bounds=[60, 41, 66, 45], height=[0, 6])
+        yard = dict(tile, id="m60_40_41_00", kind="outside")
+        index = {"tiles": [tile, yard]}
+        start, end = [self.key, 62, 42, 2], [yard["id"], 62, 43, 1]
+        names = {self.key: "墓室"}
+        link = ["loading", start, end]
+        review = dict(names=names, links=[link])
+        self.assertEqual(with_passages(index, review)["passages"], review)
+        self.assertNotIn("passages", index)
+        for bad in [
+            dict(review, names={}), dict(review, names={self.key: " "}),
+            dict(review, links=[link, ["loading", end, start]]),
+            dict(review, links=[["loading", start, start]]),
+            dict(review, links=[["unknown", start, end]]),
+            dict(review, links=[["map_edge", start, [yard["id"], 62, 43, 12]]]),
+            dict(review, links=[["map_edge", start, [yard["id"], float("nan"), 43, 5]]]),
+        ]:
+            with self.subTest(review=bad), self.assertRaises(ValueError):
+                with_passages(index, bad)
 
     def test_two_metre_contours(self):
         geometry, fallback = surface(self.flat, self.count, self.center)
