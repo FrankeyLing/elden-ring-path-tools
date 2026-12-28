@@ -266,6 +266,34 @@ class Projection(unittest.TestCase):
         gate = player_trace(route)["receipt"]["gaps"][0]["mechanism"]
         self.assertEqual(gate, {"kind": "stonesword_seal", "flag": 1038520570, "stoneswordKeys": 1})
 
+    def test_foothold_geometry_only(self):
+        legs = [{"point": [3, 4, 0], "distance": 5, "run": 3, "rise": 4},
+                {"point": [3, 4, 1], "distance": 1, "run": 1, "rise": 0}]
+        stones = {"departure": [0, 0, 0], "legs": legs, "faces": [18, 29]}
+        gap = {"reason": "stone_steps", "stones": stones}
+        parts = [{"points": [[0, 0, 0]]}, {"points": [[3, 4, 1]]}]
+        route = {"id": "roof", "parts": parts, "guide": {"steps": [[0, 0]]}, "receipt": {"gaps": [gap]}}
+        original = deepcopy(route)
+        view = player_trace(route)
+        self.assertEqual(view["receipt"]["gaps"], [
+            {"reason": "stone_steps", "footholds": [[3, 4, 0], [3, 4, 1]]}])
+        self.assertEqual(route, original)
+        with patch.dict(parts[1], {"points": [legs[0]["point"], legs[1]["point"]]}):
+            self.assertEqual(player_trace(route)["receipt"]["gaps"][0]["footholds"], [[3, 4, 0]])
+        with patch.dict(parts[1], {"points": [legs[0]["point"], [3, 4, 2]]}), self.assertRaises(ValueError):
+            player_trace(route)
+        with patch.dict(gap, {"frameOffset": [0, 50, 0]}):
+            self.assertNotIn("footholds", player_trace(route)["receipt"]["gaps"][0])
+        frames = {"a": {"layer": "M00", "point": [0, 0]}, "b": {"layer": "M00", "point": [0, 1]}}
+        with patch.dict(route["receipt"], {"crossMap": True, "partMaps": ["a", "b"]}):
+            self.assertNotIn("footholds", player_trace(route, frames)["receipt"]["gaps"][0])
+        for path, key, bad in [(legs[0], "rise", 3.99), (legs[0], "run", 3.01),
+                               (legs[0], "point", [3, float("nan"), 0]), (legs[1], "distance", 2),
+                               (stones, "legs", []), (gap, "reason", "ladder"),
+                               (parts[0], "points", [[0, 2, 0]]), (parts[1], "points", [[3, 4, 2]])]:
+            with self.subTest(field=key, value=bad), patch.dict(path, {key: bad}), self.assertRaises(ValueError):
+                player_trace(route)
+
     def test_gap_and_direction(self):
         part = {"faces": [[9]], "points": [[1, 2, 3]]}
         gap = {"detail": "Climb", "mechanism": {"kind": "ladder", "archive": "draft"}}

@@ -3,7 +3,7 @@
 """
 
 from hashlib import sha256
-from math import isfinite
+from math import dist, isclose, isfinite
 
 from player_delivery import registered_routes
 from scripts.approach import equipment
@@ -302,6 +302,37 @@ def _player_gaps(receipt):
     return projected
 
 
+# Keep only measured landing positions in the player package. A gap alone has no shape.
+# 玩家包只保留核对过的落脚点。两段地面之间的空隙本身没有路线。
+def _footholds(stones, before, after):
+    legs = stones.get('legs')
+    start = before['points'][-1]
+    if not isinstance(legs, list) or not legs or start != stones.get('departure'):
+        raise ValueError("Invalid foothold origin")
+    points = []
+    for leg in legs:
+        end = leg.get('point')
+        if (not isinstance(end, list) or len(end) != 3 or end == start
+                or not all(type(v) in (int, float) and isfinite(v) for v in end)):
+            raise ValueError("Invalid foothold position")
+        # Each measurement is rounded independently to the nearest centimetre.
+        # 复核记录分别把每一步的距离和高差四舍五入到厘米。
+        values = (dist(start, end), dist(start[::2], end[::2]), end[1] - start[1])
+        for key, value in zip(('distance', 'run', 'rise'), values, strict=True):
+            n = leg.get(key)
+            if type(n) not in (int, float) or not isclose(value, n, rel_tol=0, abs_tol=.00501):
+                raise ValueError(f"Invalid foothold {key}")
+        points.append(end)
+        start = end
+    # A survey may extend onto the next span. Remove only an exact, ordered overlap.
+    # 测量有时延伸到下一段地面。只有重叠部分的顺序和坐标完全相同，才能合并。
+    ground = after["points"]
+    for overlap in range(min(len(points), len(ground)), 0, -1):
+        if points[-overlap:] == ground[:overlap]:
+            return points[:len(points) - overlap + 1]
+    raise ValueError("Invalid final landing")
+
+
 def player_trace(route, frames=None):
     receipt = route["receipt"]
     guide = route["guide"]
@@ -315,6 +346,17 @@ def player_trace(route, frames=None):
     if receipt.get("crossMap"):
         for part, tile in zip(result["parts"], receipt["partMaps"], strict=True):
             part["frame"] = route_frame(frames or {}, tile)
+    for index, gap in enumerate(receipt.get("gaps", [])):
+        # Offsets separate local frames. Retain the transfer, never interpolate between maps.
+        # 坐标偏移表示两端属于不同场景。保留换段说明，不在两个场景之间连线。
+        if "stones" not in gap or any(gap.get("frameOffset", ())):
+            continue
+        if gap.get("reason") != "stone_steps" or index + 1 >= len(result["parts"]):
+            raise ValueError("Unexpected foothold sequence")
+        before, after = result["parts"][index:index + 2]
+        if before.get("frame") != after.get("frame"):
+            continue
+        result["receipt"]["gaps"][index]["footholds"] = _footholds(gap["stones"], before, after)
     if receipt.get("bridgeStop"):
         result["receipt"]["bridgeStop"] = _pick(receipt["bridgeStop"], "grace")
     if route.get("returnParts"):
