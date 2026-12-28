@@ -145,7 +145,10 @@ def area_grid_calibration(map_id: str, anchors: Iterable[Anchor] | None = None) 
     if not match:
         return None
     area, i, j = map(int, match.groups())
-    if not (33 if area == 60 else 44) <= i <= 54:
+    # Include both verified margins of the Shadow Realm, including the eastern summit.
+    # 幽影之地东西两侧均已校准，东侧包括狂龙所在的峰顶。
+    west, east = (33, 54) if area == 60 else (42, 57)
+    if not west <= i <= east:
         return None
     master = "M00" if area == 60 else "M10"
     rows = [a for a in anchors or () if a.master == master]

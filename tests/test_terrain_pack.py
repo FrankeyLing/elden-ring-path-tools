@@ -8,9 +8,17 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from scripts.build_route_packs import attach_terrain
+from scripts.map_calibration import area_grid_calibration
 
 
 class TerrainPackTest(unittest.TestCase):
+    def test_verified_sheet_edges(self):
+        for area, left, right, layer in [(60, 33, 54, "M00"), (61, 42, 57, "M10")]:
+            for x in (left, right):
+                self.assertEqual(area_grid_calibration(f"m{area}_{x}_39_00")["master"], layer)
+            for x in (left - 1, right + 1):
+                self.assertIsNone(area_grid_calibration(f"m{area}_{x}_39_00"))
+
     def test_shared_tile_and_invalid_bindings(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
