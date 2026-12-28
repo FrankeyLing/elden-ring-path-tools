@@ -3,7 +3,7 @@ import unittest
 
 from scripts.connection_proofs import check_connection, transfer
 from scripts.snapshot_reader import content_digest
-from scripts.surveyed_pickups import apply_pickup, project_stops, register_pickups
+from scripts.surveyed_pickups import apply_pickup, bind_descents, project_stops, register_pickups
 
 
 KEY = "walk-fern"
@@ -180,3 +180,59 @@ class SurveyedPickups(unittest.TestCase):
         self.assertFalse(transfer({**gap, "forwardOnly": False}, left, right)["reverse"])
         with self.assertRaisesRegex(ValueError, "direction"):
             transfer({**gap, "forwardOnly": "no"}, left, right)
+
+    def test_shared_descent_retains_the_pickup_and_forbids_return(self):
+        route, proofs, row = example()
+        high, next_high = [0, 3, 0], [2, 3, 0]
+        low, turn, target = [3, 0, 0], [4, 0, 0], [5, 0, 0]
+        old, tail = route["parts"]
+        old.update(trace=[high, [1, 3, 0]], joins=[])
+        old["points"] = old["trace"]
+        common = ["n60_00_00_00", 3]
+        tail.update(faces=[["n60_00_00_00", 2], common], trace=[[2, 0, 0], turn, target],
+                    points=[[2, 0, 0], target], joins=[])
+        upper = dict(old, trace=[high, next_high], points=[high, next_high])
+        lower = dict(tail, trace=[low, turn, target], points=[low, turn, target])
+        previous = {"reason": "native_transfer", "end": old["points"][-1], "start": tail["points"][0],
+                    "transition": {"flags": [20, 20], "depart": old["points"][-1], "arrival": tail["points"][0]}}
+        gap = dict(previous, end=next_high, start=low, forwardOnly=True,
+                   transition={"flags": [20, 52], "depart": next_high, "arrival": low})
+        route["receipt"].update(gaps=[previous], interaction={"target": target})
+        row["original"] = proofs[KEY]["digest"] = content_digest(route)
+        proofs[KEY]["links"] = [transfer(previous, previous["end"], previous["start"])]
+        prefix = {"steps": [[0, 1, "衔接"]], "labels": ["ledge"]}
+        row["guide"] = {"steps": [[1, 2, "arrive"]], "labels": ["fern"], "length": 4}
+        fork = {"offset": 1, "face": common, "faces": tail["faces"][:1], "trace": [low, turn]}
+        sources = {"ledge": {"origin": route["origin"], "forks": {"fern": fork}, "gap": gap,
+                             "upper": upper, "guide": prefix, "anchors": [None, None],
+                             "replaced": content_digest([old, previous])}}
+        anchors = [None] * 3
+        expected = dict(proofs[KEY]["parts"][1], anchors=anchors)
+        guide = {"steps": prefix["steps"] + row["guide"]["steps"], "labels": ["ledge", "fern"], "length": 4}
+        verified = content_digest([[upper, lower], gap, guide, [proofs[KEY]["parts"][0], expected],
+                                   [transfer(gap, next_high, low)]])
+        row["descent"] = {"reference": "ledge", "fork": "fern", "points": [0, 1, 2],
+                          "anchors": anchors, "verified": verified}
+        with self.assertRaises(ValueError):
+            bind_descents({KEY: row}, {})
+        with self.assertRaises(ValueError):
+            bind_descents({}, sources)
+        bound = bind_descents({KEY: row}, sources)[KEY]
+        for path, change in [
+            (("reference", "gap", "forwardOnly"), False),
+            (("reference", "forks", "fern", "face"), ["n60_00_00_00", 9]),
+            (("points",), [0, 2, 1]), (("anchors",), ["1" * 24] * 3),
+        ]:
+            bad = deepcopy(bound)
+            at = bad["descent"]
+            for field in path[:-1]:
+                at = at[field]
+            at[path[-1]] = change
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                apply_pickup(deepcopy(route), row["original"], deepcopy(proofs), bad)
+        apply_pickup(route, row["original"], proofs, bound)
+        self.assertEqual(route["parts"], [upper, lower])
+        self.assertEqual(route["receipt"]["interaction"]["target"], target)
+        self.assertFalse(proofs[KEY]["links"][0]["reverse"])
+        self.assertTrue(proofs[KEY]["links"][0]["forward"])
+        self.assertEqual(route["guide"], guide)

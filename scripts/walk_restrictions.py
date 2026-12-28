@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from scripts.snapshot_reader import DIGEST, content_digest, read_manifest
+from scripts.surveyed_pickups import bind_descents
 
 
 class _Seal(NamedTuple):
@@ -40,7 +41,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "b9505a4e708415a056f784c86269d38fa9b7a70fe8a1449dd12cd1c4d217affa"
+REVIEW_DIGEST = "4535addcdd6e734953f1b24c4adf37ae5f3b8908d091ad916c7f39b80969ea42"
 
 
 def _vector(values):
@@ -88,6 +89,7 @@ class WalkReview(NamedTuple):
         pickups, stationary = data.get("pickups", {}), data.get("stationary", {})
         if not isinstance(pickups, dict) or not isinstance(stationary, dict):
             raise ValueError("Invalid pickup reviews")
+        pickups = bind_descents(pickups, data.get("descents", {}))
         return cls(seals, impact, prefixes.pop() + "_", floors, returns["digest"], pickups, stationary)
 
 

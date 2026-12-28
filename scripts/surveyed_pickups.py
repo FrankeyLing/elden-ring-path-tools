@@ -6,7 +6,7 @@ from collections import defaultdict
 from math import dist
 import re
 
-from scripts.connection_proofs import check_connection, walk_meters
+from scripts.connection_proofs import check_connection, transfer, walk_meters
 from scripts.snapshot_reader import content_digest
 
 
@@ -82,6 +82,81 @@ def _ladder_descent(route, patch):
     return patch["proof"]
 
 
+def bind_descents(records, descents):
+    """Resolve each signed approach once, before admitting its pickup sites.
+    在登记取物地点之前，统一解析经核验的共用下坡路线。
+    """
+    if not isinstance(descents, dict):
+        raise ValueError("Invalid descent survey")
+    result = records.copy()
+    used = defaultdict(set)
+    for key, row in records.items():
+        if "descent" not in row:
+            continue
+        patch = row["descent"]
+        name, fork = patch["reference"], patch["fork"]
+        shared = descents.get(name)
+        if not shared or fork not in shared["forks"] or shared["origin"] != row["origin"]:
+            raise ValueError(f"Unknown descent or fork: {key}")
+        used[name].add(fork)
+        guide = row["guide"].copy()
+        for field in ("steps", "labels"):
+            guide[field] = shared["guide"][field] + guide[field]
+        result[key] = dict(row, guide=guide, descent=dict(patch, reference=shared))
+    if used != {name: set(shared["forks"]) for name, shared in descents.items()}:
+        raise ValueError("Unused descent or fork")
+    return result
+
+
+def _native_descent(route, row, original):
+    """Replace one approach and keep the original suffix from its first common face.
+    更换一处下坡走法，从第一块共用地形面起沿用原路线。
+    """
+    key, patch = route["id"], row["descent"]
+    source = patch["reference"]
+    upper, gap = source["upper"], source["gap"]
+    old, tail = route["parts"]
+    previous, = route["receipt"]["gaps"]
+    fork = source["forks"][patch["fork"]]
+    cut = fork["offset"]
+    # A gap joins the upper trace's end to the lower trace's start.
+    # 缺口连接上段终点和下段起点，所以下落时 start 低于 end。
+    if (previous["reason"] != "native_transfer" or gap["reason"] != "native_transfer"
+            or gap.get("forwardOnly") is not True or gap["start"][1] >= gap["end"][1]
+            or content_digest([old, previous]) != source["replaced"]
+            or upper["points"][0] != old["points"][0] or upper["joins"] != old["joins"]
+            or type(cut) is not int or not 0 < cut < len(tail["faces"])
+            or tail["faces"][cut] != fork["face"] or any(j < cut for j in tail["joins"])):
+        raise ValueError(f"Invalid descent binding: {key}")
+
+    faces = fork["faces"] + tail["faces"][cut:]
+    trace = fork["trace"] + tail["trace"][cut + 1:]
+    indices = patch["points"]
+    if (len(trace) != len(faces) + 1 or not indices or indices[0] != 0 or indices[-1] != len(faces)
+            or any(type(i) is not int for i in indices) or indices != sorted(set(indices))):
+        raise ValueError(f"Invalid descent trace: {key}")
+    delta = len(fork["faces"]) - cut
+    lower = dict(tail, faces=faces, trace=trace, points=[trace[i] for i in indices],
+                 joins=[j + delta for j in tail["joins"]])
+    parts = [upper, lower]
+    link = transfer(gap, upper["points"][-1], lower["points"][0])
+    proof = dict(original, links=[link], parts=[
+        dict(original["parts"][0], anchors=source["anchors"]),
+        dict(original["parts"][1], anchors=patch["anchors"]),
+    ])
+    # Match the independently replayed shape and junctions before publishing either.
+    # 发布前同时比对独立重放的轨迹和岔口凭据。
+    stamp = content_digest([parts, gap, row["guide"], proof["parts"], proof["links"]])
+    if (stamp != patch["verified"] or lower["points"][-1] != tail["points"][-1]
+            or row["guide"]["length"] != walk_meters(parts) or link["reverse"]):
+        raise ValueError(f"Descent replay mismatch: {key}")
+    route["parts"] = parts
+    route["receipt"].update(gaps=[gap], count=sum(len(p["faces"]) for p in parts))
+    route.pop("terrain", None)
+    route.pop("contours", None)
+    return proof
+
+
 def _rebuild(route, row, original):
     key = route["id"]
     parts = route["parts"]
@@ -89,8 +164,10 @@ def _rebuild(route, row, original):
     if (route.get("returnParts") or route.get("retrace") or route["receipt"].get("approachOnly")
             or not gaps or len(gaps) + 1 != len(parts)):
         raise ValueError(f"Unexpected pickup structure: {key}")
-    if sum(name in row for name in ("landing", "ladder", "ladderEvents")) > 1:
+    if sum(name in row for name in ("landing", "ladder", "ladderEvents", "descent")) > 1:
         raise ValueError(f"Conflicting pickup surveys: {key}")
+    if "descent" in row:
+        return _native_descent(route, row, original)
     if "ladderEvents" in row:
         # Native ladders keep both their original geometry and the signed direction of each climb.
         # 原有梯子沿用原始轨迹，逐段核对登记事件和攀爬方向。
