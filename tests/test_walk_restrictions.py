@@ -170,6 +170,24 @@ class ReviewInput(unittest.TestCase):
 
 
 class Restrictions(unittest.TestCase):
+    def test_one_sided_gate_tracks_directed_steps_across_parts(self):
+        data = fixture()
+        data["seals"][COURT][0]["lockedFrom"] = 1
+        data["returns"]["floors"] = {}
+        rules = collector()
+        rules.review = read_review(data)
+        rules.collect({"id": "walk-return", "receipt": {}, "parts": [north()]})
+        rules.collect({"id": "walk-out", "receipt": {}, "parts": [
+            north(GARDEN), part(COURT, [0, 1, 2], [0, 1, -1], [0, 1, 2])]})
+        result = rules.export()
+        self.assertEqual(result["gates"], {"walk-out": ["flag:1"]})
+        self.assertEqual(result["thresholds"], {"walk-return": [["flag:1", 1, 0]],
+                                               "walk-out": [["flag:1", 2, 3], ["flag:1", 4, 3]]})
+        for invalid in (None, 0, 2, True, "-1"):
+            data["seals"][COURT][0]["lockedFrom"] = invalid
+            with self.assertRaisesRegex(ValueError, "locked side"):
+                read_review(data)
+
     def test_crossing_in_both_directions_and_shared_flags(self):
         gate = north()
         for key in ("walk-test", "grace-test"):

@@ -15,6 +15,8 @@ class _Seal(NamedTuple):
     center: tuple[float, float, float]
     rotation: tuple[float, float, float]
 
+    locked_from: int = 0
+
     def local_points(self, points):
         # Undo the scene's fixed-axis X-Z-Y rotation to place the seal in the local XY plane.
         # 按相反顺序撤销场景沿固定轴的旋转，让封印落在局部横轴和竖轴构成的平面内。
@@ -27,19 +29,18 @@ class _Seal(NamedTuple):
             x, y = x * cz + y * sz, y * cz - x * sz
             yield x, y * cx + z * sx, z * cx - y * sx
 
-    def crosses(self, points):
-        for (x, y, z), (u, v, w) in pairwise(self.local_points(points)):
+    def crossings(self, points):
+        for i, ((x, y, z), (u, v, w)) in enumerate(pairwise(self.local_points(points))):
             if (z <= 0) == (w <= 0):
                 continue
             fraction = z / (z - w)
             if abs(x + (u - x) * fraction) < 2 and -1 < y + (v - y) * fraction < 4:
-                return True
-        return False
+                yield i, 1 if z > 0 else -1
 
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "3093832982e1ee44eb2eb0bb25f688daa615d37336bc4d89d922b30b5dc0ebc7"
+REVIEW_DIGEST = "b9505a4e708415a056f784c86269d38fa9b7a70fe8a1449dd12cd1c4d217affa"
 
 
 def _vector(values):
@@ -67,8 +68,12 @@ class WalkReview(NamedTuple):
             raise ValueError("Walk review changed since approval")
         seals = {}
         for mesh, rows in data["seals"].items():
-            seals[mesh] = tuple(_Seal(row["flag"], _vector(row["center"]), _vector(row["rotation"]))
-                                for row in rows)
+            for row in rows:
+                side = row.get("lockedFrom")
+                if "lockedFrom" in row and (type(side) is not int or side not in (-1, 1)):
+                    raise ValueError("Invalid locked side of door")
+            seals[mesh] = tuple(_Seal(row["flag"], _vector(row["center"]), _vector(row["rotation"]),
+                                      row.get("lockedFrom", 0)) for row in rows)
         impact = {row["mesh"]: (row["map"], state) for state, row in data["impact"].items()}
         returns = data["returns"]
         floors = returns.get("floors")
@@ -98,12 +103,27 @@ def _collect_conditions(route, restrictions, review, required=()):
             raise ValueError(f"Unknown portcullis: {key}")
         flags.add("stormveil:portcullis-open")
     terrain = set()
+    thresholds = []
+    offset = 0
     for part in route["parts"]:
         meshes = {face[0] for face in part["faces"]}
         for mesh in meshes & review.seals.keys():
             for seal in review.seals[mesh]:
-                if seal.crosses(part["points"]):
-                    flags.add(f"flag:{seal.flag}")
+                for index, side in seal.crossings(part["points"]):
+                    flag = f"flag:{seal.flag}"
+                    forward = not seal.locked_from or side == seal.locked_from
+                    if forward:
+                        flags.add(flag)
+                    if not seal.locked_from:
+                        break
+                    # Use the same flat point order as the player. Turning before a door avoids it.
+                    # 沿用客户端各段依次展开的点序。门前转弯时就不会误算过门。
+                    if key in review.return_floors:
+                        raise ValueError(f"One-sided door needs a separate return: {key}")
+                    if key.startswith("walk-"):
+                        a = offset + index
+                        thresholds.append([flag, a, a + 1] if forward else [flag, a + 1, a])
+        offset += len(part["points"])
         terrain.update(meshes & review.impact.keys())
     # An arena exit can sit between two traces. Only check the recorded threshold on the same mesh.
     # 战场出口可能正好处于两段轨迹之间。只核对同一地面上有过门记录的门槛。
@@ -115,7 +135,7 @@ def _collect_conditions(route, restrictions, review, required=()):
         if mesh != after["faces"][0][0]:
             continue
         for seal in review.seals.get(mesh, ()):
-            if not seal.crosses((before["points"][-1], after["points"][0])):
+            if seal.locked_from or not any(seal.crossings((before["points"][-1], after["points"][0]))):
                 continue
             action = gap.get("mechanism") or {}
             gate, control = action.get("gate", {}), action.get("control", {})
@@ -124,6 +144,8 @@ def _collect_conditions(route, restrictions, review, required=()):
                     or _vector(gate.get("point")) != seal.center):
                 raise ValueError(f"Conflicting arena exit: {key}")
             flags.add(f"flag:{seal.flag}")
+    if thresholds:
+        restrictions.setdefault("thresholds", {})[key] = sorted(thresholds)
     if flags:
         restrictions["gates"][key] = sorted(flags)
 
