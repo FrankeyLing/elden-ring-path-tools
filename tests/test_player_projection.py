@@ -211,7 +211,16 @@ class Projection(unittest.TestCase):
         for _ in range(2):
             result = player_trace(route)["receipt"]["gaps"][0]
             self.assertEqual(result, {"mechanism": {"kind": "towerLift", "recall": lower}})
+            lift["ascend"] = False
+            result = player_trace(route)["receipt"]["gaps"][0]
+            self.assertEqual(result, {"mechanism": {"kind": "towerLift", "ascend": False, "recall": [8, 50, 7]}})
             lift["levers"].reverse()
+            lift["ascend"] = True
+        for bad in (None, 0, 1, "false"):
+            lift["ascend"] = bad
+            with self.assertRaisesRegex(ValueError, "Invalid tower lift"):
+                player_trace(route)
+        lift["ascend"] = False
         lower[1] = 50
         with self.assertRaisesRegex(ValueError, "landing"):
             player_trace(route)

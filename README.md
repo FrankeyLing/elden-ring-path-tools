@@ -8,6 +8,8 @@
 
 王城和灰城的东墙在地图上重叠。登记王城东墙时，进出两段都必须指向化灰前的王城场景，且保留入口确认。装包程序会拒绝缺少确认或经过灰城的记录。通往黄金树大教堂的树根路段须同时登记王城入口和教堂战场的通行条件。制包时，程序会把沿途封印与登记的条件合并到同一条路线中。
 
+禁域和王城之间的长桥有两部升降机。装包程序会把两端站位换算到同一坐标系，再检查平台的行驶方向。塔内的上层和下层各有一根召回拉杆，玩家地图只显示登梯处对应的拉杆。
+
 如果升降机出口接着台阶，装包程序会按行程记录核对台阶所在的完整地块编号。碰撞文件名中如果也包含地块编号，两处记录必须一致。台阶没有可供转向的导航边，所以程序会保留实测方向，禁止在台阶上自动接入其他路线。
 
 [取物路线复核](scripts/surveyed_pickups.py)会核对原路线的摘要、出发赐福和同一站位上的全部奖励。调整接缝或跳落位置时，复核人员必须保留起终点和原有地形面。如果原始轨迹已经包含梯子，复核表就用 `ladderEvents` 按顺序登记每次攀爬的场景、实体、事件和方向，沿用原件中的轨迹与指引。如果现场有已登记的梯子但原件把它记成了下落，可以用 `ladder` 记录替换一处原生下落。复核记录中的 `retained` 要分别写明从起点和终点向梯子方向保留了多少个地形面。梯子两端各自最多可以改动三个地形面，附近伏击的触发位置必须保持不变。分包程序会重新核验通行方向，并把指引和接续凭据绑定到实际发布的轨迹。单向跳落会阻止玩家沿原路跳回上层。
@@ -28,7 +30,7 @@
 
 ## 离线安装
 
-安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a41` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
+安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a42` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
 
 ```powershell
 python -m venv .venv
@@ -71,7 +73,7 @@ $candidate = Join-Path $root $path
 已有完整地图和步行资料的安装目录可以用来制作静态分包。打包器按赐福起点分组，并把超过目标大小的单条路线独立装包。制作网页试装版时，先按[目录制作说明](catalog/)生成 `catalog.json`。打包器会核对三个输入文件的内容摘要，把目录压缩后写入清单，并登记解压后的准确字节数。
 
 ```powershell
-& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.41 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
+& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.42 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
 ```
 
 要提供折返与岔口预览，制作人员须按[路线核验说明](itineraries/)准备精选路线和连接证据。制作岔口时须输入同版的实测过点表及已核准的文件摘要，工具会核对玩家绕开障碍时经过的位置。打包器会逐条比对原路摘要、地形锚点和换层方向。

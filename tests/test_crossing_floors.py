@@ -33,6 +33,22 @@ def publish(trace, notices=None, **extras):
 
 
 class CrossingFloors(unittest.TestCase):
+    def test_lift_direction_accounts_for_the_map_offset(self):
+        for kind in ("royalLift", "towerLift"):
+            trace = crossing()
+            gap = trace["receipt"]["gaps"][0]
+            gap["frameOffset"] = [0, -100, 0]
+            gap["mechanism"] = {"kind": kind, "ascend": True}
+            self.assertEqual(publish(trace)["links"][0]["rise"], 96)
+            for wrong in (False, None, 1, "true"):
+                gap["mechanism"]["ascend"] = wrong
+                with self.assertRaisesRegex(ValueError, "wrong lift direction"):
+                    publish(trace)
+            gap["mechanism"]["ascend"] = False
+            gap["frameOffset"][1] = -4
+            with self.assertRaisesRegex(ValueError, "wrong lift direction"):
+                publish(trace)
+
     def test_stationary_landing_keeps_both_anchors_without_adding_a_meter(self):
         trace = crossing()
         trace["parts"][0]["points"][1] = [0, 4, 0]

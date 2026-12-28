@@ -226,17 +226,17 @@ def player_registries(registries, catalog, featured):
 
 
 def _recall(lift):
-    # The lever belongs to the tower frame. Only the lower landing can call this upward ride.
-    # 拉杆坐标属于塔内坐标系。上行路线只能从下层召回轿厢。
+    # Both levers use tower coordinates. The platform is modeled at the bottom even on descent.
+    # 两根拉杆都用塔内坐标。下行时，平台模型的原点也在底层。
     levers = lift["levers"]
     points = [lever["point"] for lever in levers]
-    if (lift.get("ascend") is not True or len(points) != 2 or
+    if (type(lift.get("ascend")) is not bool or len(points) != 2 or
             any(len(p) != 3 or not all(type(v) in (int, float) and isfinite(v) for v in p) for p in points)):
         raise ValueError("Invalid tower lift")
     lower, upper = sorted(points, key=lambda p: p[1])
     if upper[1] == lower[1] or abs(lower[1] - lift["platform"]["point"][1]) > 1:
         raise ValueError("Unresolved lift landing")
-    return lower
+    return lower if lift["ascend"] else upper
 
 
 def _gap(gap):
@@ -246,6 +246,8 @@ def _gap(gap):
         data["mechanism"] = _pick(mechanism, "kind", "flag", "stoneswordKeys")
         if mechanism["kind"] == "towerLift":
             data["mechanism"]["recall"] = _recall(mechanism)
+            if not mechanism["ascend"]:
+                data["mechanism"]["ascend"] = False
     return data
 
 

@@ -59,6 +59,12 @@ def transfer(gap, left, right, *, reversible_seam=False):
     offset = gap.get("frameOffset", (0, 0, 0))[1]
     rise = round(right[1] - left[1] - offset, 4)
     reverse = False
+    action = gap.get("mechanism") or {}
+    if action.get("kind") in ("towerLift", "royalLift"):
+        # The landings may use different vertical origins. Verify the signed travel after conversion.
+        # 两端可能使用不同的高度原点。要先换算高度，再核对运行方向。
+        _require(kind == "event_lift" and rise != 0 and action.get("ascend") is (rise > 0),
+                 "wrong lift direction")
     if kind == "native_transfer":
         link = gap["transition"]
         # A safe drop can end below the player's reach even if both navigation edges are enabled.
