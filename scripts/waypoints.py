@@ -12,7 +12,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "2fb8d5e75755454f728ff00094e5d10ab9266a7ecfbacae096b7a77b196e0fd6"
+REVIEW_DIGEST = "47fdc5a6b1a71d7e529213cc543c63b0b3abfd771e9a5b21e220cb9369b7877d"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -369,7 +369,7 @@ def bind_trails(book, starts, proofs, graces):
                         or len(text) > 2048 or any(ord(ch) < 32 for ch in text)):
                     raise ValueError(f"Invalid through directions: {a} to {b}")
                 through = True
-            if not isinstance(trail, dict) or trail.keys() - {"throughText"} != fields:
+            if not isinstance(trail, dict) or trail.keys() - {"throughText", "join"} != fields:
                 raise ValueError(f"Invalid trail fields: {a} to {b}")
             key, part, point = trail["routeId"], trail["part"], trail["point"]
             reverse = side == "after"
@@ -382,6 +382,12 @@ def bind_trails(book, starts, proofs, graces):
                     or not trail["anchor"] or proof["parts"][part]["anchors"][point] != trail["anchor"]):
                 raise ValueError(f"Unverified trail: {key}")
             parts, links = proof["parts"][:part + 1], proof["links"][:part]
+            # Joining replaces a grace with a reviewed landmark. A through spur disappears instead.
+            # 只有审定过的地标才能替代赐福。过境时会撤去的岔路不能用作交接点。
+            if "join" in trail and (trail["join"] is not True or "throughText" in trail
+                                    or len(proof["parts"]) != 1 or not proof["canDepart"]
+                                    or not parts[0]["reverse"] or key in book["restrictions"].get("oneWay", [])):
+                raise ValueError(f"Invalid pickup join: {key}")
             if reverse and (not proof["canDepart"] or not all(p["reverse"] for p in parts)):
                 raise ValueError(f"One-way trail: {key}")
             if not all(link["reverse" if reverse else "forward"] for link in links):

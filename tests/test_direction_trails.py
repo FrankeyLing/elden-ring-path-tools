@@ -21,6 +21,27 @@ class DirectionTrails(unittest.TestCase):
         bind_trails(book, {"walk-low": origin}, {"walk-low": self.proof}, graces)
         return trails[side]
 
+    def test_pickup_join_stays_on_one_reversible_floor(self):
+        self.trail.update(join=True, part=0, anchor="drop")
+        with self.assertRaisesRegex(ValueError, "Invalid pickup join"):
+            self.bind("before", "a")
+        self.proof.update(parts=self.proof["parts"][:1], links=[])
+        self.assertIs(self.bind("before", "a")["join"], True)
+        with self.assertRaisesRegex(ValueError, "Invalid pickup join"):
+            self.bind("before", "a", {"oneWay": ["walk-low"]})
+        self.proof["parts"][0]["reverse"] = False
+        with self.assertRaisesRegex(ValueError, "Invalid pickup join"):
+            self.bind("before", "a")
+        self.proof["parts"][0]["reverse"] = True
+        self.trail["throughText"] = "Continue north."
+        with self.assertRaisesRegex(ValueError, "Invalid pickup join"):
+            self.bind("before", "a")
+        del self.trail["throughText"]
+        for value in [1, False, "yes", None]:
+            self.trail["join"] = value
+            with self.assertRaisesRegex(ValueError, "Invalid pickup join"):
+                self.bind("before", "a")
+
     def test_through_text_follows_the_verified_spur(self):
         self.trail["throughText"] = "Continue north."
         self.assertEqual(self.bind("before", "a")["throughText"], "Continue north.")
