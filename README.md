@@ -8,6 +8,8 @@
 
 文字指引可以引用取物路线，也可以引用从赐福到地标的独立实测路段。比如从利耶尼亚湖东岸前往书斋，地图会把原先的实线画到书斋北侧的岔路。制包器会核对原路的文件摘要、行进方向和岔口的地形锚点。
 
+户外步行有时会沿同一条路进入相邻地块。例如，亚坛大道的石阶就横跨两个地块。制包器只接受已经复核过的连续路段。它会核对两侧的地图坐标系、地块来源和接缝处的地面编号，并检查显示点是否按原始步点的顺序排列。若中间需要跳跃或换层，就必须单独登记动作和两端的落脚处。
+
 玩家可以从花园一侧推开螺旋塔的大门。制包时会逐段检查取物路线，记录哪些路段需要从塔内向外穿过这扇门。
 
 从沉水礼拜堂通往保藏库内区和礼树暗道的路线共用教区排水条件。从礼树暗道返回时，玩家必须提前从礼拜堂一侧开门。
@@ -42,7 +44,7 @@
 
 ## 离线安装
 
-安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a51` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
+安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a52` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
 
 ```powershell
 python -m venv .venv
@@ -85,7 +87,7 @@ $candidate = Join-Path $root $path
 已有完整地图和步行资料的安装目录可以用来制作静态分包。打包器按赐福起点分组，并把超过目标大小的单条路线独立装包。制作网页试装版时，先按[目录制作说明](catalog/)生成 `catalog.json`。打包器会核对三个输入文件的内容摘要，把目录压缩后写入清单，并登记解压后的准确字节数。
 
 ```powershell
-& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.52 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
+& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.53 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
 ```
 
 要提供折返与岔口预览，制作人员须按[路线核验说明](itineraries/)准备精选路线和连接证据。制作岔口时须输入同版的实测过点表及已核准的文件摘要，工具会核对玩家绕开障碍时经过的位置。打包器会逐条比对原路摘要、地形锚点和换层方向。

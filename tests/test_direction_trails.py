@@ -1,4 +1,5 @@
 import unittest
+from copy import deepcopy
 
 from scripts.snapshot_reader import content_digest
 from scripts.waypoints import bind_trails, register_approaches
@@ -41,6 +42,48 @@ class DirectionTrails(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unverified trail"):
                 self.bind("before", "a")
             self.trail[field] = saved
+
+    def test_continuous_outdoor_approach(self):
+        key, start, end = "walk-stairs", "m60_39_51_00", "m60_40_51_00"
+        points = [[10239, 4, 13125], [10240, 4, 13125], [10242, 4, 13125]]
+        part = dict(points=points, trace=points, joins=[0],
+                    faces=[["n60_39_51_00_395100.hkx", 2], ["n60_40_51_00_405100.hkx", 3]])
+        receipt = dict(map=start, endMap=end, count=2, joins=1, end=points[-1], gaps=[])
+        trace = dict(id=key, origin="a", version="v", guide=dict(length=3), parts=[part], receipt=receipt)
+        proof = dict(routeId=key, canDepart=True, links=[],
+                     parts=[dict(floor="m60", anchors=["a" * 24, None, "b" * 24], reverse=True)])
+        sources = {tile + ".json.gz": "measured" for tile in (start, end)}
+        record = dict(trace=trace, sources=sources, proof=proof)
+        directions = [["a", "b", "road", [], {"before": dict(routeId=key)}]]
+        book = dict(routes={}, snapshotId="v", waypoints=dict(directions=directions))
+        graces = {"a": ["a", "", "", ["M00", 3071, 3515]]}
+        registries = {"grace-walks": book, "player-guide": {"graces": graces}}
+
+        def register(candidate, frames=None):
+            candidate["proof"]["digest"] = content_digest(candidate["trace"])
+            return register_approaches([candidate], registries, {}, frames or {})
+
+        self.assertEqual(register(record), {key: trace})
+        with self.assertRaisesRegex(ValueError, "Incompatible outdoor tiles"):
+            register(record, {end: dict(layer="M00", point=[-7169, 16640])})
+        for wrong in ("m60_41_51_00", "m60_40_50_00", "m61_44_51_00", "m11_00_00_00", "m60_40_51_01"):
+            other = deepcopy(record)
+            other["trace"]["receipt"]["endMap"] = wrong
+            other["sources"][wrong + ".json.gz"] = other["sources"].pop(end + ".json.gz")
+            with self.assertRaisesRegex(ValueError, "Incompatible outdoor tiles"):
+                register(other)
+        for field, value in (("joins", []), ("joins", [True]), ("joins", [1]), ("faces", part["faces"][::-1]),
+                             ("trace", points[:-1]), ("trace", [points[0], [10240, 14, 13125], points[-1]])):
+            other = deepcopy(record)
+            other["trace"]["parts"][0][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                register(other)
+        for section, field, value in (("receipt", "crossMap", True), ("receipt", "gaps", [{}]),
+                                      ("proof", "canDepart", False), ("proof", "links", [{}])):
+            other = deepcopy(record)
+            (other["proof"] if section == "proof" else other["trace"]["receipt"])[field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                register(other)
 
     def test_standalone_approach(self):
         key = "walk-low"

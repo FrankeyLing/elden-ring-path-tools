@@ -5,14 +5,14 @@
 from math import dist, isfinite
 from pathlib import Path
 
-from scripts.connection_proofs import crossing_floor, transfer, walk_meters
-from scripts.map_calibration import route_frame
+from scripts.connection_proofs import check_connection, crossing_floor, transfer, walk_meters
+from scripts.map_calibration import area_grid_calibration, route_frame
 from scripts.snapshot_reader import content_digest, read_manifest, within
 
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "3d8bf0dd9e2a64cbc38c1212f278f8b725a66e86255101a16f5d67a833a11dbb"
+REVIEW_DIGEST = "1e7f9405b75412c908aa844c595db90f491cf796dfaa6463d821e417c8deb6c0"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -117,6 +117,41 @@ def check_landing(graces, frames, pos, tile, grace):
         raise ValueError(f"Incorrect landing at {grace}")
 
 
+def check_grid_approach(record, frames):
+    """Check the tile boundary of a reviewed, continuous outdoor path.
+    核对已经实测的连续户外路径经过的地块边界。
+    """
+    trace, proof = record["trace"], record["proof"]
+    part, = trace["parts"]
+    receipt = trace["receipt"]
+    first, last = receipt["map"], receipt["endMap"]
+    start, end = area_grid_calibration(first), area_grid_calibration(last)
+    if (not start or not end or first[-2:] != last[-2:] or start["master"] != end["master"]
+            or abs(start["gridX"] - end["gridX"]) + abs(start["gridZ"] - end["gridZ"]) != 1
+            or route_frame(frames, first) != route_frame(frames, last)
+            or receipt.get("crossMap") or set(record["sources"]) != {first + ".json.gz", last + ".json.gz"}):
+        raise ValueError(f"Incompatible outdoor tiles: {trace['id']}")
+
+    # The reviewed face sequence fixes both sides of the seam. A shared projection alone is insufficient.
+    # 用已复核的地面序列定位接缝两侧，两个地块投影相同也必须核对接缝。
+    faces, samples = part.get("faces", []), part.get("trace", [])
+    joins = part.get("joins", [])
+    if (len(joins) != 1 or type(joins[0]) is not int or not 0 <= joins[0] < len(faces) - 1
+            or receipt.get("joins") != 1 or receipt.get("count") != len(faces)
+            or len(samples) != len(faces) + 1 or not proof.get("canDepart")):
+        raise ValueError(f"Incomplete outdoor seam: {trace['id']}")
+    for index, (name, _) in enumerate(faces):
+        tile = first if index <= joins[0] else last
+        if not name.startswith("n" + tile[1:] + "_"):
+            raise ValueError(f"Wrong tile at face {index}: {trace['id']}")
+    points = part["points"]
+    remaining = iter(samples)
+    if (samples[0] != points[0] or samples[-1] != points[-1]
+            or any(point not in remaining for point in points)):
+        raise ValueError(f"Unmeasured outdoor path: {trace['id']}")
+    check_connection(proof, proof["digest"], trace)
+
+
 def register_approaches(records, registries, proofs, frames):
     """Keep short surveys out of the grace graph and pickup index.
     独立实测的局部路段仅供文字指引引用，不登记成赐福间路线或取物地点。
@@ -133,13 +168,15 @@ def register_approaches(records, registries, proofs, frames):
         receipt = trace["receipt"]
         if (key not in used or key in proofs or key in book["routes"] or not key.startswith("walk-")
                 or trace["version"] != book["snapshotId"] or not record["sources"]
-                or len(parts) != 1 or receipt["gaps"] or receipt["map"] != receipt["endMap"]
+                or len(parts) != 1 or receipt["gaps"]
                 or proof["routeId"] != key or proof["digest"] != content_digest(trace)):
             raise ValueError(f"Invalid or unused approach: {key}")
         points = parts[0]["points"]
         if (len(points) < 2 or not all(len(p) == 3 and all(map(isfinite, p)) for p in points)
                 or receipt["end"] != points[-1] or trace["guide"]["length"] != walk_meters(parts)):
             raise ValueError(f"Incorrect approach geometry: {key}")
+        if receipt["map"] != receipt["endMap"]:
+            check_grid_approach(record, frames)
         check_landing(registries["player-guide"]["graces"], frames, points[0], receipt["map"], trace["origin"])
         routes[key], proofs[key] = trace, proof
     return routes
