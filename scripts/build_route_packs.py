@@ -158,6 +158,36 @@ def compressed_registry(output: Path, raw: bytes) -> dict:
             "unpacked": len(raw), "contentSha256": digest(raw)}
 
 
+def attach_terrain(output: Path, source: Path, assets: dict, resources: dict) -> None:
+    """Bind the relief to the same sheets and content store as the walks.
+    局部地形与步行路线共用地图坐标和内容仓库。
+    """
+    raw = (source / "index.json").read_bytes()
+    index = json.loads(raw)
+    if index.get("version") != 1 or index.get("atlas") != {key: list(row[1:3]) for key, row in assets.items()}:
+        raise ValueError("Terrain projection differs from this atlas")
+    tiles = index.get("tiles")
+    if not tiles or len({row["id"] for row in tiles}) != len(tiles):
+        raise ValueError("Empty or duplicated terrain entries")
+    for tile in tiles:
+        key = tile["sha256"]
+        if len(key) != 64 or any(c not in "0123456789abcdef" for c in key) or tile["layer"] not in assets:
+            raise ValueError("Invalid terrain reference")
+        name = "terrain/" + key
+        if name not in resources:
+            packed = (source / "objects" / (key + ".gz")).read_bytes()
+            if digest(packed) != key:
+                raise ValueError(f"Terrain digest mismatch: {tile['id']}")
+            body = gzip.decompress(packed)
+            if not 0 < len(body) <= 64 * 1024 * 1024 or not json.loads(body).get("layers"):
+                raise ValueError(f"Invalid relief: {tile['id']}")
+            resources[name] = {**store(output, packed), "codec": "gzip",
+                               "unpacked": len(body), "contentSha256": digest(body)}
+        if resources[name]["size"] != tile["size"]:
+            raise ValueError(f"Incorrect terrain size: {tile['id']}")
+    resources["terrain/index"] = compressed_registry(output, raw)
+
+
 def publication_inputs(path: Path, guide: dict, catalog: dict, content: str, *, source_maps: Path):
     """Bind every published layer to the reviewed catalog and the exact image bytes.
     将发布图层逐一绑定到核准的目录和底图文件。
@@ -200,7 +230,7 @@ def publication_inputs(path: Path, guide: dict, catalog: dict, content: str, *, 
 def assemble(source: Path, output: Path, target: int, program_version: str, *,
              catalog: Path | None = None, audit: Path | None = None, itineraries: Path | None = None,
              connections: Path | None = None, player_only: bool = False, publication: Path | None = None,
-             walk_review: Path | None = None):
+             walk_review: Path | None = None, terrain: Path | None = None):
     source = source.resolve(strict=True)
     output = output.resolve()
     if output == source or output.is_relative_to(source) or target < 1 or not program_version.strip():
@@ -298,6 +328,8 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     for url in sorted(urls):
         name = url.removeprefix(MAP_PREFIX)
         resources["maps/" + name] = store(output, layers[url])
+    if terrain is not None:
+        attach_terrain(output, terrain, guide["assets"], resources)
     # Collect conditions from the same stream that writes the selected player routes.
     # 装包时逐条提取入选路线的条件，写完路线后再保存登记表。
     restrictions = WalkRestrictions(registries, proofs, review, crossings=reviewed) if review else None
@@ -339,11 +371,12 @@ def main():
     parser.add_argument("--player-only", action="store_true", help="Exclude audit data from player resources")
     parser.add_argument("--publication", type=Path, help="Reviewed public item list and map bindings")
     parser.add_argument("--walk-review", type=Path, help="Private walk review for internal player builds")
+    parser.add_argument("--terrain", type=Path, help="Calibrated terrain directory with index.json and objects/")
     args = parser.parse_args()
     print(json.dumps(assemble(args.root, args.output, args.target, args.program_version,
                               catalog=args.catalog, audit=args.audit, itineraries=args.itineraries,
                               connections=args.connections, player_only=args.player_only,
-                              publication=args.publication, walk_review=args.walk_review), sort_keys=True))
+                              publication=args.publication, walk_review=args.walk_review, terrain=args.terrain), sort_keys=True))
 
 
 if __name__ == "__main__":
