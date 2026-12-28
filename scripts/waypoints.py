@@ -12,7 +12,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "23657f3fec89f7e1f9c9509ad663bc185a63fc67cbeff2c84ae1405f6e1b28c5"
+REVIEW_DIGEST = "0fb7a404f7ff7933ec68fa65fb35b19828e8a15bf3e50418153a5e6054987471"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -32,7 +32,7 @@ def direction_endpoint(key, graces, placements, measured, requirements):
                 and place.get("epoch") == "royal_capital_pre_maliketh" and not place.get("requiresFlag"))
 
 
-def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dict) -> tuple[dict, list, dict | None]:
+def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dict) -> tuple[dict, list, dict | None, list]:
     review = read_manifest(within(folder, "waypoint-review.json"))
     if (review.get("schema") != "waypoint-review@2" or review.get("snapshotId") != pointer["snapshotId"]
             or review.get("rulesVersion") != pointer["rulesVersion"]
@@ -106,7 +106,43 @@ def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dic
             entry.append(row["trails"])
         directions.append(entry)
     book = {"nodes": {**names, **extra}, "edges": sorted(pairs), "directions": directions}
-    return book, review["traces"], review.get("placements")
+    return book, review["traces"], review.get("placements"), review.get("approaches", [])
+
+
+def check_landing(graces, frames, pos, tile, grace):
+    frame = route_frame(frames, tile)
+    x, y = frame["point"]
+    panel, u, v = graces[grace][3]
+    if panel != frame["layer"] or dist((u, v), (x + pos[0], y - pos[2])) > .3:
+        raise ValueError(f"Incorrect landing at {grace}")
+
+
+def register_approaches(records, registries, proofs, frames):
+    """Keep short surveys out of the grace graph and pickup index.
+    独立实测的局部路段仅供文字指引引用，不登记成赐福间路线或取物地点。
+    """
+    book = registries["grace-walks"]
+    if not records:
+        return {}
+    used = {stop["routeId"] for _, _, _, _, *extra in book["waypoints"]["directions"]
+            for trails in extra for stop in trails.values()}
+    routes = {}
+    for record in records:
+        trace, proof = record["trace"], record["proof"]
+        key, parts = trace["id"], trace["parts"]
+        receipt = trace["receipt"]
+        if (key not in used or key in proofs or key in book["routes"] or not key.startswith("walk-")
+                or trace["version"] != book["snapshotId"] or not record["sources"]
+                or len(parts) != 1 or receipt["gaps"] or receipt["map"] != receipt["endMap"]
+                or proof["routeId"] != key or proof["digest"] != content_digest(trace)):
+            raise ValueError(f"Invalid or unused approach: {key}")
+        points = parts[0]["points"]
+        if (len(points) < 2 or not all(len(p) == 3 and all(map(isfinite, p)) for p in points)
+                or receipt["end"] != points[-1] or trace["guide"]["length"] != walk_meters(parts)):
+            raise ValueError(f"Incorrect approach geometry: {key}")
+        check_landing(registries["player-guide"]["graces"], frames, points[0], receipt["map"], trace["origin"])
+        routes[key], proofs[key] = trace, proof
+    return routes
 
 
 def register_crossings(records, registries, proofs, frames):
@@ -128,11 +164,7 @@ def register_crossings(records, registries, proofs, frames):
             raise ValueError(f"Invalid or duplicate crossing: {key}")
         first, last = parts[0]["points"][0], parts[-1]["points"][-1]
         for pos, tile, grace in [(first, receipt["map"], start), (last, receipt["endMap"], end)]:
-            frame = route_frame(frames, tile)
-            x, y = frame["point"]
-            panel, u, v = graces[grace][3]
-            if panel != frame["layer"] or dist((u, v), (x + pos[0], y - pos[2])) > .3:
-                raise ValueError(f"Incorrect landing at {grace}")
+            check_landing(graces, frames, pos, tile, grace)
         steps = guide["steps"]
         links = [transfer(gap, parts[i]["points"][-1], parts[i + 1]["points"][0])
                  for i, gap in enumerate(gaps)]
@@ -163,8 +195,8 @@ def register_crossings(records, registries, proofs, frames):
 
 
 def bind_trails(book, starts, proofs, graces):
-    """Verify the exact portion borrowed from a pickup and remove private provenance.
-    核对从取物轨迹借用的区间，发布前移除私有来源摘要。
+    """Verify each referenced span and remove private provenance.
+    核对每段引用的轨迹，发布前移除私有来源摘要。
     """
     for a, b, _, _, *extra in book["waypoints"]["directions"]:
         if not extra:

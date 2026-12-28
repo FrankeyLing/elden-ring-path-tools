@@ -1,6 +1,7 @@
 import unittest
 
-from scripts.waypoints import bind_trails
+from scripts.snapshot_reader import content_digest
+from scripts.waypoints import bind_trails, register_approaches
 
 
 class DirectionTrails(unittest.TestCase):
@@ -40,3 +41,26 @@ class DirectionTrails(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unverified trail"):
                 self.bind("before", "a")
             self.trail[field] = saved
+
+    def test_standalone_approach(self):
+        key = "walk-low"
+        trace = dict(id=key, origin="a", version="v", guide=dict(length=3),
+                     parts=[dict(points=[[0, 0, 0], [3, 0, 0]])],
+                     receipt=dict(map="hall", endMap="hall", end=[3, 0, 0], gaps=[]))
+        record = dict(trace=trace, sources={"hall": "measured"}, proof=dict(routeId=key, digest=content_digest(trace)))
+        directions = [["a", "b", "cross", [], {"before": self.trail}]]
+        book = dict(routes={}, snapshotId="v", waypoints=dict(directions=directions))
+        frames = {"hall": dict(layer="M00", point=[4, 5])}
+        registries = {"grace-walks": book, "player-guide": {"graces": {"a": ["a", "", "", ["M00", 4, 5]]}}}
+        proofs = {}
+        self.assertEqual(register_approaches([record], registries, proofs, frames), {key: trace})
+        self.assertEqual(book["routes"], {})
+        self.assertEqual(proofs[key], record["proof"])
+        with self.assertRaisesRegex(ValueError, "Invalid or unused"):
+            register_approaches([record], registries, proofs, frames)
+        frames["hall"]["point"][0] += 1
+        with self.assertRaisesRegex(ValueError, "Incorrect landing"):
+            register_approaches([record], registries, {}, frames)
+        directions.clear()
+        with self.assertRaisesRegex(ValueError, "Invalid or unused"):
+            register_approaches([record], registries, {}, frames)

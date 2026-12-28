@@ -38,7 +38,7 @@ def map_audit(folder: Path, snapshot: str, content: str, *, catalog: Path | None
 
 
 def bind_grace_policies(root: Path, pointer: dict, registries: dict,
-                        review_folder: Path | None) -> tuple[list, dict | None]:
+                        review_folder: Path | None) -> tuple[list, dict | None, list]:
     def read(name: str):
         path = active_artifact_path_from_manifest(root, pointer, f"data/v1/{name}.json")
         return json.loads(path.read_bytes())
@@ -49,10 +49,10 @@ def bind_grace_policies(root: Path, pointer: dict, registries: dict,
     # 新定位的图钉沿用冻结版的传送限制。
     guide["travelPolicy"] = travel_policy(pointer, guide, graph, read("route-profiles"))
     if review_folder is not None:
-        waypoints, crossings, placements = reviewed_waypoints(review_folder, pointer, graph, registries)
+        waypoints, crossings, placements, approaches = reviewed_waypoints(review_folder, pointer, graph, registries)
         registries["grace-walks"]["waypoints"] = waypoints
-        return crossings, placements
-    return [], None
+        return crossings, placements, approaches
+    return [], None, []
 
 
 def travel_policy(pointer: dict, guide: dict, graph: dict, profiles: dict) -> dict:

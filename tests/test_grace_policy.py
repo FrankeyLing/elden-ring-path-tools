@@ -85,9 +85,10 @@ class GracePolicies(unittest.TestCase):
     def test_placements_are_signed_and_private(self):
         self.review["placements"] = {"aliases": {"before": "bank"}}
         with patch("scripts.waypoints.REVIEW_DIGEST", content_digest(self.review)):
-            book, _, placements = self.project()
+            book, _, placements, approaches = self.project()
             self.assertEqual(placements, self.review["placements"])
             self.assertNotIn("placements", book)
+            self.assertEqual(approaches, [])
             self.review["placements"]["aliases"]["before"] = "cave"
             with self.assertRaisesRegex(ValueError, "approved"):
                 self.project()
@@ -110,8 +111,9 @@ class GracePolicies(unittest.TestCase):
                "directions": "Take the lift.", "requires": ["Unlock the shaft"]}
         self.review["directions"].append(row)
         with patch("scripts.waypoints.REVIEW_DIGEST", content_digest(self.review)):
-            book, traces, placements = self.project()
+            book, traces, placements, approaches = self.project()
         self.assertIsNone(placements)
+        self.assertEqual(approaches, [])
         self.assertEqual(book["directions"], [["bank", "well", row["directions"], row["requires"]]])
         self.assertEqual(traces, [])
         for invalid in ({"sources": ["map"]}, {"to": "bank"}, {"requires": [None]}):

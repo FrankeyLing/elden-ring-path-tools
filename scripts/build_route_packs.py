@@ -24,7 +24,7 @@ from scripts.snapshot_reader import (
 )
 from scripts.surveyed_pickups import apply_pickup, project_stops, register_pickups
 from scripts.walk_restrictions import WalkRestrictions, WalkReview
-from scripts.waypoints import bind_trails, check_waypoint_conflicts, register_crossings
+from scripts.waypoints import bind_trails, check_waypoint_conflicts, register_approaches, register_crossings
 
 DEFAULT_TARGET = 1_048_576
 FORMAT = 1
@@ -232,10 +232,10 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     found = {p.stem.removeprefix("route-") for p in (source / "data").glob("route-*.json")}
     if starts.keys() != found:
         raise ValueError(f"Unmatched walk files: {sorted(starts.keys() ^ found)[:10]}")
-    reviewed, placements = [], None
+    reviewed, placements, approaches = [], None, []
     if audit is not None:
         folder = walk_review.resolve().parent if walk_review else None
-        reviewed, placements = bind_grace_policies(source, pointer, registries, folder)
+        reviewed, placements, approaches = bind_grace_policies(source, pointer, registries, folder)
     output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
         raise FileExistsError(output)
@@ -280,7 +280,12 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
         crossings = register_crossings(reviewed, registries, proofs, frames)
         register_pickups(review.pickups, directory, featured, stationary=review.stationary)
         starts.update({key: trace["origin"] for key, trace in crossings.items()})
+        fragments = register_approaches(approaches, registries, proofs, frames)
+        if starts.keys() & fragments.keys():
+            raise ValueError("Approach shadows an existing route")
         starts = player_starts(registries, directory, starts, proofs)
+        crossings.update(fragments)
+        starts.update({key: trace["origin"] for key, trace in fragments.items()})
         registries = player_registries(registries, directory, featured)
         evidence["projection"] = "player"
     if publication:
