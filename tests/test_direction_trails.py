@@ -21,6 +21,14 @@ class DirectionTrails(unittest.TestCase):
         bind_trails(book, {"walk-low": origin}, {"walk-low": self.proof}, graces)
         return trails[side]
 
+    def test_through_text_follows_the_verified_spur(self):
+        self.trail["throughText"] = "Continue north."
+        self.assertEqual(self.bind("before", "a")["throughText"], "Continue north.")
+        for value in (True, None, " ", "x" * 2049, "bad\nstep"):
+            self.trail["throughText"] = value
+            with self.assertRaisesRegex(ValueError, "Invalid through directions"):
+                self.bind("before", "a")
+
     def test_turn_before_drop(self):
         self.assertNotIn("source", self.bind("before", "a"))
         with self.assertRaisesRegex(ValueError, "One-way transfer"):

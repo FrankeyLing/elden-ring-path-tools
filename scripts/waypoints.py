@@ -12,7 +12,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "413e8fe2573007762ac63021af66ea0db7b0423779275ffbc71c07b1f0feb912"
+REVIEW_DIGEST = "2fb8d5e75755454f728ff00094e5d10ab9266a7ecfbacae096b7a77b196e0fd6"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -358,8 +358,18 @@ def bind_trails(book, starts, proofs, graces):
                 or a not in graces or b not in graces or not graces[a][3] or not graces[b][3]
                 or graces[a][3][0] != graces[b][3][0]):
             raise ValueError(f"Invalid trail endpoints: {a} to {b}")
+        # A single through instruction replaces the spur at one end of the crossing.
+        # 过境指引只替换一端的岔路，避免同一行程出现两套走法。
+        fields = {"routeId", "part", "point", "anchor", "landmark", "source"}
+        through = False
         for side, trail in trails.items():
-            if not isinstance(trail, dict) or trail.keys() != {"routeId", "part", "point", "anchor", "landmark", "source"}:
+            if isinstance(trail, dict) and "throughText" in trail:
+                text = trail["throughText"]
+                if (through or not isinstance(text, str) or not text.strip()
+                        or len(text) > 2048 or any(ord(ch) < 32 for ch in text)):
+                    raise ValueError(f"Invalid through directions: {a} to {b}")
+                through = True
+            if not isinstance(trail, dict) or trail.keys() - {"throughText"} != fields:
                 raise ValueError(f"Invalid trail fields: {a} to {b}")
             key, part, point = trail["routeId"], trail["part"], trail["point"]
             reverse = side == "after"
