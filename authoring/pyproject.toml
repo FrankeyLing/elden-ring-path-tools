@@ -11,6 +11,9 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = ["elden-ring-path-tools==1.0.0a54"]
 
+[project.optional-dependencies]
+terrain = ["numpy==2.3.3", "orjson==3.11.3", "shapely==2.1.2"]
+
 [tool.setuptools]
 packages = ["cartography", "cartography.acquisition", "cartography.evidence", "cartography.geometry"]
 include-package-data = false

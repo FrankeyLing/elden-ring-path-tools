@@ -14,12 +14,11 @@ from .objects import require, scene_index, verify_object
 from .placements import calibrations, locate
 
 
-def atlas_point(assets, layer, pixel):
+def atlas_offset(assets, layer):
     # Check the crop of each entire sheet independently of the catalog compiler.
     # 按整张底图的裁切原点独立复核目录中的图钉。
     file, width, height, dx, dy = assets[layer]
     path = file.removeprefix("/assets/maps/")
-    x, y = pixel
     display_y = dy
     if layer == "M01":
         require(path == "underworld-readable-atlas/underground-native-runtime.webp"
@@ -29,6 +28,13 @@ def atlas_point(assets, layer, pixel):
     if (layer == "M10" and path == "elden-ring-game-snapshot-review/tiles/M10/map-runtime.webp"
             and (width, height, dx, dy) == (5120, 6144, -2816, -2560)):
         display_y = -1792
+    return dx, display_y
+
+
+def atlas_point(assets, layer, pixel):
+    _, width, height, _, dy = assets[layer]
+    dx, display_y = atlas_offset(assets, layer)
+    x, y = pixel
     point = [x + dx, y + display_y]
     require(0 <= point[0] < width and 0 <= point[1] < height, "outside atlas")
     return point, display_y != dy
