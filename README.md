@@ -6,6 +6,8 @@
 
 制包时，程序会先核对原目录和底图的摘要，再把复核过的赐福位置、旧链接和整张底图的裁切偏移写入玩家包。地图上的每个取物点都从原始像素重新定位，因此重复制作时不会再次平移。新增通道沿用原有的方向核验和指引生成流程。每个方向都必须有自己的步行轨迹，反向通行也要单独核准。登记表可以在相应方向的 `notice` 中写明单向跳落的最大落差、补充生命的时机或穿过联机雾墙的操作。只有 `requires` 中的条件才参与通行判断。
 
+从龙洞入口通往终点的路线经过古龙人的战场。坑内的坠落保护只适用于向下跳的步骤，这条路线因此单独登记下行方向。青蓝海岸与十字记号之间的草坡已经分别核对了往返两个方向。
+
 玩家包中的 `footholds` 按行走顺序列出两段地面之间的落脚点。两端的坐标系必须相同，末点也必须与下一段的起点重合。地图会按这些坐标补全脚下的路线。
 
 王城和灰城的东墙在地图上重叠。登记王城东墙时，进出两段都必须指向化灰前的王城场景，且保留入口确认。装包程序会拒绝缺少确认或经过灰城的记录。通往黄金树大教堂的树根路段须同时登记王城入口和教堂战场的通行条件。制包时，程序会把沿途封印与登记的条件合并到同一条路线中。
@@ -32,7 +34,7 @@
 
 ## 离线安装
 
-安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a45` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
+安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a46` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
 
 ```powershell
 python -m venv .venv
@@ -75,7 +77,7 @@ $candidate = Join-Path $root $path
 已有完整地图和步行资料的安装目录可以用来制作静态分包。打包器按赐福起点分组，并把超过目标大小的单条路线独立装包。制作网页试装版时，先按[目录制作说明](catalog/)生成 `catalog.json`。打包器会核对三个输入文件的内容摘要，把目录压缩后写入清单，并登记解压后的准确字节数。
 
 ```powershell
-& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.46 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
+& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.47 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
 ```
 
 要提供折返与岔口预览，制作人员须按[路线核验说明](itineraries/)准备精选路线和连接证据。制作岔口时须输入同版的实测过点表及已核准的文件摘要，工具会核对玩家绕开障碍时经过的位置。打包器会逐条比对原路摘要、地形锚点和换层方向。
