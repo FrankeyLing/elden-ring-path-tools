@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "elden-ring-path-tools"
-version = "1.0.0a42"
+version = "1.0.0a43"
 description = "Assemble and maintain verified local route generations"
 requires-python = ">=3.12"
 license = "MIT"
