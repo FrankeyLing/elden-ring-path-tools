@@ -12,7 +12,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "96767cedb91c13137fd890de4b4a2638e10baa57ebbb2ae151439cf3e0c6aa6c"
+REVIEW_DIGEST = "773732da8594dafcd7e161fdebf841cf7678ecc4bb5574d9bec106867a3de930"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -101,7 +101,10 @@ def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dic
                     k, graces, placements, measured, row["requires"]) for k in (a, b))):
             raise ValueError(f"Invalid directions: {a} to {b}")
         seen.add((a, b))
-        directions.append([a, b, row["directions"], row["requires"]])
+        entry = [a, b, row["directions"], row["requires"]]
+        if "trails" in row:
+            entry.append(row["trails"])
+        directions.append(entry)
     book = {"nodes": {**names, **extra}, "edges": sorted(pairs), "directions": directions}
     return book, review["traces"], review.get("placements")
 
@@ -157,6 +160,44 @@ def register_crossings(records, registries, proofs, frames):
         book["pairs"].setdefault(start, {})[end] = key
         routes[key] = trace
     return routes
+
+
+def bind_trails(book, starts, proofs, graces):
+    """Verify the exact portion borrowed from a pickup and remove private provenance.
+    核对从取物轨迹借用的区间，发布前移除私有来源摘要。
+    """
+    for a, b, _, _, *extra in book["waypoints"]["directions"]:
+        if not extra:
+            continue
+        trails, = extra
+        if (not isinstance(trails, dict) or not trails or not trails.keys() <= {"before", "after"}
+                or a not in graces or b not in graces or not graces[a][3] or not graces[b][3]
+                or graces[a][3][0] != graces[b][3][0]):
+            raise ValueError(f"Invalid trail endpoints: {a} to {b}")
+        for side, trail in trails.items():
+            if not isinstance(trail, dict) or trail.keys() != {"routeId", "part", "point", "anchor", "landmark", "source"}:
+                raise ValueError(f"Invalid trail fields: {a} to {b}")
+            key, part, point = trail["routeId"], trail["part"], trail["point"]
+            reverse = side == "after"
+            proof = proofs.get(key)
+            if (not proof or proof["digest"] != trail["source"] or proof["routeId"] != key
+                    or not key.startswith("walk-") or starts.get(key) != (b if reverse else a)
+                    or not isinstance(trail["landmark"], str) or not trail["landmark"].strip()
+                    or type(part) is not int or not 0 <= part < len(proof["parts"])
+                    or type(point) is not int or not 0 < point < len(proof["parts"][part]["anchors"])
+                    or not trail["anchor"] or proof["parts"][part]["anchors"][point] != trail["anchor"]):
+                raise ValueError(f"Unverified trail: {key}")
+            parts, links = proof["parts"][:part + 1], proof["links"][:part]
+            if reverse and (not proof["canDepart"] or not all(p["reverse"] for p in parts)):
+                raise ValueError(f"One-way trail: {key}")
+            if not all(link["reverse" if reverse else "forward"] for link in links):
+                raise ValueError(f"One-way transfer: {key}")
+            # A registered fragment never supplies its own gate, world or travel permission.
+            # 局部实线不能绕开门槛、世界状态和传送限制。
+            rules = book["restrictions"]
+            if any(key in rules.get(group, {}) for group in ("terrain", "gates", "thresholds")):
+                raise ValueError(f"Restricted trail: {key}")
+            trails[side] = {k: v for k, v in trail.items() if k != "source"}
 
 
 def check_waypoint_conflicts(book: dict):

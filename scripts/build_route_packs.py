@@ -24,7 +24,7 @@ from scripts.snapshot_reader import (
 )
 from scripts.surveyed_pickups import apply_pickup, project_stops, register_pickups
 from scripts.walk_restrictions import WalkRestrictions, WalkReview
-from scripts.waypoints import check_waypoint_conflicts, register_crossings
+from scripts.waypoints import bind_trails, check_waypoint_conflicts, register_crossings
 
 DEFAULT_TARGET = 1_048_576
 FORMAT = 1
@@ -302,6 +302,7 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     if restrictions is not None:
         book = registries["grace-walks"]
         book["restrictions"] = restrictions.export()
+        bind_trails(book, starts, proofs, guide["graces"])
         check_waypoint_conflicts(book)
     encode = compressed_registry if player_only else store
     for stem, registry in registries.items():
