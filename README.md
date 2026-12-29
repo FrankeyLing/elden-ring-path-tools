@@ -60,7 +60,7 @@ node 工具测试/运行.mjs ../tools
 
 ## 离线安装
 
-安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a68` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
+安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a69` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
 
 ```powershell
 python -m venv .venv
