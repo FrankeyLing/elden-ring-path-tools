@@ -50,7 +50,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "82e334b77b4e6eb5b5bad869e840b9fbbe1d523fef69cd387470ae59218417d4"
+REVIEW_DIGEST = "ff92f3faeea6ba2d0007e82d4f9bf8a215169aa47285c114266475a153f5ad3c"
 
 
 def _vector(values):
@@ -69,6 +69,7 @@ class WalkReview(NamedTuple):
     pickups: dict
     stationary: dict
     encounters: dict
+    departures: dict[str, str]
 
     @classmethod
     def read(cls, path: Path, snapshot: str):
@@ -108,7 +109,13 @@ class WalkReview(NamedTuple):
         encounters = data.get("encounters", {})
         if not isinstance(encounters, dict) or any(not k.startswith("walk-") for k in encounters):
             raise ValueError("Invalid encounter routes")
-        return cls(seals, impact, prefixes.pop() + "_", floors, returns["digest"], pickups, stationary, encounters)
+        departures = data.get("departures", {})
+        if not isinstance(departures, dict) or not all(
+                k.startswith("walk-") and isinstance(v, str) and v.startswith("grace-")
+                for k, v in departures.items()):
+            raise ValueError("Invalid pickup departures")
+        return cls(seals, impact, prefixes.pop() + "_", floors, returns["digest"],
+                   pickups, stationary, encounters, departures)
 
 
 def _encounter_steps(route, record):
@@ -256,6 +263,10 @@ class WalkRestrictions:
         # 战场解封和开门分别核对，整段路要同时满足这两项条件。
         self.pending = {}
         self.pending_encounters = set(review.encounters)
+        arrivals = {row["trace"]["id"]: row for row in crossings}
+        if set(review.departures.values()) - arrivals.keys():
+            raise ValueError("Missing reviewed arrival")
+        self.departures = {key: arrivals[edge] for key, edge in review.departures.items()}
         for crossing in crossings:
             if "requires" not in crossing:
                 continue

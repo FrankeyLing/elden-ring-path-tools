@@ -317,6 +317,32 @@ def register_pickups(records, catalog, featured, *, stationary=None):
                 access.update(level="walk", meters=row["guide"]["length"])
 
 
+def project_departure(projected, route, arrival, proof):
+    """Use a reviewed arrival on the same face as the pickup's first footstep.
+    取物路线与来路在同一块地面相接时，沿用核准的落脚点。
+    """
+    incoming = arrival["trace"]
+    landing, start = incoming["parts"][-1], route["parts"][0]
+    end, origin = landing["points"][-1], start["points"][0]
+    if (arrival["destination"] != route["origin"]
+            or incoming["receipt"]["endMap"] != route["receipt"]["map"]
+            or incoming["receipt"]["end"] != route["receipt"]["start"]
+            or landing["faces"][-1] != start["faces"][0]
+            or landing["trace"][-1] != end or len(start["points"]) < 2
+            or start["trace"][:2] != start["points"][:2]
+            or proof["parts"][0]["anchors"][0] is not None
+            or not 0 < dist(end, origin) <= 0.30 or abs(end[1] - origin[1]) > 0.10):
+        raise ValueError(f"Unverified pickup departure: {route['id']}")
+
+    # Keep the source trace intact for proof verification and later surveys.
+    # 原始轨迹留给凭据校验和后续复测，玩家地图单独使用对齐后的起点。
+    first = projected["parts"][0]
+    aligned = {**first, "points": [end, *first["points"][1:]]}
+    if walk_meters([aligned]) != walk_meters([first]):
+        raise ValueError(f"Departure changes pickup distance: {route['id']}")
+    projected["parts"][0] = aligned
+
+
 def project_stops(route, stamp, row):
     """Replace only the landing cue. Its second anchor starts the next action.
     只修订落脚提示，保留第二个标记上的下一步动作。

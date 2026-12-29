@@ -22,7 +22,7 @@ from scripts.player_projection import player_registries, player_starts, player_t
 from scripts.snapshot_reader import (
     active_artifact_path_from_manifest, canonical_bytes, load_active_artifact_manifest, within,
 )
-from scripts.surveyed_pickups import apply_pickup, project_stops, register_pickups
+from scripts.surveyed_pickups import apply_pickup, project_departure, project_stops, register_pickups
 from scripts.walk_restrictions import WalkRestrictions, WalkReview
 from scripts.waypoints import (WaypointReview, bind_capital_pickups, bind_trails, check_waypoint_conflicts,
                                register_approaches, register_crossings)
@@ -116,6 +116,9 @@ def write_routes(root: Path, walks: Iterable[Walk], target: int, resources: dict
 
 def iter_walks(root: Path, starts: dict, guides: dict, snapshot: str, expected=None, *,
                frames=None, restrictions=None, crossings=None):
+    departures = restrictions.departures if restrictions else {}
+    if departures.keys() - starts.keys():
+        raise ValueError("Missing reviewed pickup departure")
     for key in sorted(starts, key=lambda k: (starts[k], k)):
         origin = starts[key]
         raw = canonical_bytes(crossings[key]) if crossings and key in crossings else read_walk(
@@ -132,6 +135,8 @@ def iter_walks(root: Path, starts: dict, guides: dict, snapshot: str, expected=N
             projected = player_trace(route, frames)
             if restrictions is not None and key in restrictions.review.stationary:
                 project_stops(projected, digest(raw), restrictions.review.stationary[key])
+            if key in departures:
+                project_departure(projected, route, departures[key], restrictions.proofs[key])
             yield Walk(origin, key, canonical_bytes(projected), raw)
         else:
             yield Walk(origin, key, raw)
