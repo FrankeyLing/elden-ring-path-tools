@@ -10,7 +10,6 @@
 
 ```powershell
 python -I -B -X utf8 -m cartography.geometry.audit --data ./data --catalog ./catalog.json --anchors ./anchors --tables ./conversions --scenes ./game --scenes ./supplement --out ./review
-python -I -B -X utf8 ../../tests/test_placements.py
 ```
 
 核验命令会逐个检查物品与场景对象的对应关系，再把局部坐标换算到步行地块，核对目标和实际停步点。比如，化圣雪原的骑兵会沿车队路线移动，地图用事件指定的位置标记骑兵。场景内的骑兵编号和初始位置也必须吻合。
@@ -44,4 +43,4 @@ python -I -B -X utf8 -m cartography.geometry.terrain_index --physical ./physical
 
 工具按每个导航面的中心高度把地面划入十二米一层的高度区间，并按两米间隔计算等高线。每层依次保存高度下界、多边形环和等高折线。填充地面时应按奇偶规则保留内部空洞。`objects` 目录以压缩后的内容摘要命名，相同内容共用一个文件。`graces` 把赐福编号映射到地块编号和原始高度，供查看单一地点时定位。
 
-在工具仓库根目录执行 `python -I -B -m unittest discover -s authoring/tests/terrain`，可用合成网格复查分层、底图定位和错误输入。
+检查仓的[地形和落脚点用例](../../../README.md#工具测试)会用合成网格复查分层和底图定位，并验证制作程序能否拒绝错误输入。

@@ -4,7 +4,6 @@
 
 ```sh
 npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.68.tgz
-node --test compile.test.mjs
 node compile.mjs ./input/data ./all.json
 ```
 
@@ -35,7 +34,7 @@ python -I -m scripts.build_route_packs --root ./input --output ./candidate --cat
 
 筛选完成后，`details.mjs` 会从同一份玩家来源记录中提取材料、开局装备、掉落概率、任务与兑换条件。每个前置物品只能引用筛选后可用的来源。开局装备保留原菜单编号和栏位。两条记录即使共用物品编号，玩家也能分清箭袋里的箭矢和备用箭袋里的火箭。
 
-制作器会读取[奖励名称校订表](reward-names.mjs)，按来源、物品、参数编号和原始中英文名称逐项核对。校订后的名称必须出现在同一件物品的别名中。核对通过后，制作器会同步更新掉落说明和领取提示。维护者可以运行 `node --test`，复验校订错位、原始材料变化和重复校订等情况。
+制作器会读取[奖励名称校订表](reward-names.mjs)，按来源、物品、参数编号和原始中英文名称逐项核对。校订后的名称必须出现在同一件物品的别名中。核对通过后，制作器会同步更新掉落说明和领取提示。维护者可以在检查仓运行[目录编译用例](../README.md#工具测试)，复验校订错位、原始材料变化和重复校订等情况。
 
 任务复核表 `consequences.json` 以来源编号登记应提前展示的字段和可供查阅的其他物品。制作命令会核对复核表与原件的摘要，并从筛选后的目录提取原句。字段缺失、遗漏已有警告或相关物品缺少可用取法时，制作会停止。重放未使用任务复核表的旧版目录时，可以同时省略这两个参数。
 

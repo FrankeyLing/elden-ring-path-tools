@@ -43,13 +43,13 @@ The evidence audit supplies `local_templates(groups)` when the ledger identifies
 
 ## Verification / 复验
 
-The first command uses synthetic counterexamples. The second command requires the original script directory, frozen bindings and the official bilingual name index. It reads the two old mapping literals without executing either generator.
+Run both commands from the checks repository with a sibling tools checkout. The first command includes synthetic counterexamples. The second command requires the original script directory, frozen bindings and the official bilingual name index. It reads the two old mapping literals without executing either generator.
 
-第一条命令会检查同号事件、连续发奖、参数错位等反例。第二条命令会对照原始脚本中的映射、冻结的绑定和官方双语名称表，并从导出文件里的原始整数逐条恢复指令字节。
+请按[工具测试说明](../README.md#工具测试)准备环境，然后从检查仓根目录执行下面的命令。第一条命令会检查同号事件、连续发奖、参数错位等反例。第二条命令会对照原始脚本中的映射、冻结的绑定和官方双语名称表，并从导出文件里的原始整数逐条恢复指令字节。快照命令在工具仓根目录运行，所以建议为所有输入和输出指定绝对路径。
 
 ```powershell
-& $python -I -m unittest discover -s tests/events -v
-& $python -I tests/events/verify_snapshot.py --files $files --definitions $definitions --params $params --maps $maps --entities $entities --names $names --legacy $legacy --output ./event-proof
+node 工具测试/运行.mjs ../tools
+node 工具测试/运行.mjs ../tools --snapshot --files $files --definitions $definitions --params $params --maps $maps --entities $entities --names $names --legacy $legacy --output ./event-proof
 ```
 
 | Evidence / 核查项 | Result / 结果 |

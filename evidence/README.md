@@ -13,8 +13,11 @@ Install the [tool package](../README.md). Use a read-only local runtime, the fro
 ```powershell
 & $python -I -B -X utf8 -m evidence.routes --runtime $runtime --output ./walks.jsonl
 & $python -I -B -X utf8 -m evidence --runtime $runtime --launch $launch --catalog $catalog --acquisitions $acquisitions --geometry $geometry --routes ./walks.jsonl --events $files --definitions $definitions --talks $talks --output ./review
-& $python -I -B -X utf8 -m unittest discover -s tests/evidence -v
 ```
+
+Run the [tool checks](../README.md#工具测试) from the checks repository to exercise selection and treasure rules with synthetic records.
+
+维护者可以在检查仓运行[取物用例](../README.md#工具测试)，用合成记录复验取法筛选和宝箱奖励规则。
 
 The audit returns 2 after writing a blocked report. A zero exit requires public clearance and at least one complete acquisition method for every item. File or generation mismatches stop execution.
 
