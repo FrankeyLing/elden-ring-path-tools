@@ -122,7 +122,17 @@ $candidate = Join-Path $root $path
 
 如果几个版本共用一份底图，托管目录可以按文件内容保留一份副本。[旧版整理工具](stage_history.py)会核对每版公开清单、验收报告中的文件名集合和每个文件的内容摘要。旧版清单保留在原地址。Cloudflare Pages 会按[站内改写规则](https://developers.cloudflare.com/pages/configuration/redirects/#proxying)直接返回同一份文件，玩家程序可以继续使用原来的路径和摘要。
 
-每个已发布版本都要提供原始公开包和对应的验收报告。输出目录必须是新目录。命令成功后，发布人员可以把当前版和回退版按原目录放入 `v`，并沿用站点原有的跨域访问设置。发布前应在预览站用旧版地址核对清单和文件内容，确认浏览器可以直接读取资源。
+增量发布时，`--previous` 指向上一版已验收的完整托管目录，目录中应有 `v/`、`_headers` 和 `_redirects`。`--edition` 后面依次填写新版公开包目录和完整回读报告。`--out` 必须指向尚不存在的目录。
+
+```sh
+python -I -B stage_history.py --previous site-data --edition pack-new full.json --out site-next
+```
+
+工具会原样保留跨域设置和已有版本的访问地址。新版默认从自己的目录读取文件。要让某个旧版改用共享文件，发布人员可以在命令中加上 `--archive`，后面填写该版在 `v/` 下的 16 位目录名。每个要转入共享目录的版本都要单独指定。未指定的直出版本会保留各自的文件。
+
+生成期间，工具会按各版清单和路线索引核对所有文件，包括只能从路线索引找到的分包。工具会重新读取输出文件并验证内容摘要，确认每个共享版本恰好有一条站内改写规则、所有直出版本都能按原路径读取文件，最后才写出 `_redirects`。只有命令成功退出后才能发布新目录。发布前应在预览站用新旧版地址核对清单和文件内容。
+
+首次整理历史资料时，发布人员可以直接提供各版公开包和验收报告。以下命令把全部指定版本放入共享目录。首次托管前应补齐站点的 `_headers` 跨域设置。
 
 ```sh
 python -I -B stage_history.py --edition pack-a audit-a.json --edition pack-b audit-b.json --out site-data
