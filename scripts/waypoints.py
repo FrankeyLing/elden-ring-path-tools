@@ -13,7 +13,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "2fcfd322a755fb14dab553e62c94e1451e40220ba2f45687b773bb13c81fdab2"
+REVIEW_DIGEST = "7abd9e9e1e5d5aae53488ac9278f6fbdac40ab0c12022755bac64d4247c012b5"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -21,7 +21,22 @@ WALK_TAGS = {
 }
 
 
-def terminal_grace(row, placements):
+def _terminal_activation(place, row, key, graces):
+    # A post-battle terminal keeps its mandatory warning, including after a reversal.
+    # 战后才能启用的赐福须与激活事件一致，往返指引都须保留击杀条件。
+    flag = place["requiresFlag"]
+    args = row["terminal"].get("activation")
+    if flag is None:
+        return "activation" not in row["terminal"]
+    if not (graces and key in graces and type(flag) is int and flag > 0
+            and isinstance(args, list) and len(args) == 7 and all(type(n) is int for n in args)):
+        return False
+    entity = place["entity"]
+    return (args == [0, 9005810, flag, entity - 1950, entity - 1000, entity, 1084227584]
+            and row.get("requires") == [f"已击败{graces[key][0]}，战场入口的雾墙已解除。"])
+
+
+def terminal_grace(row, placements, *, graces=None):
     # One authenticated trail reaches a marker beside an independently mapped grace.
     # 轨迹止于赐福旁的标记。赐福本身须有独立的定位记录。
     end = row["terminal"]
@@ -35,7 +50,7 @@ def terminal_grace(row, placements):
     place = placements.get(key)
     pos, tile = end["position"], end["map"]
     fit = area_grid_calibration(tile)
-    if (not place or place["epoch"] is not None or place["requiresFlag"] is not None
+    if (not place or place["epoch"] is not None or not _terminal_activation(place, row, key, graces)
             or not end["entity"] or end["entity"] != place["entity"] or not fit or not tile.endswith("_00")
             or len(pos) != 3 or not all(map(isfinite, pos))
             or max(abs(u - v) for u, v in zip(pos[::2], grid_world(fit["gridX"], fit["gridZ"], 0, 0))) > 128):
@@ -148,7 +163,7 @@ def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dic
         raise ValueError("Duplicate landmark")
     for row in review["directions"]:
         a, b = row["from"], row["to"]
-        terminal = terminal_grace(row, placements) if "terminal" in row else None
+        terminal = terminal_grace(row, placements, graces=graces) if "terminal" in row else None
         if (a == b or (a, b) in seen or not isinstance(row["directions"], str) or not row["directions"].strip()
                 or not isinstance(row["sources"], list) or len(set(row["sources"])) < 2
                 or not isinstance(row["requires"], list) or not all(isinstance(s, str) and s.strip() for s in row["requires"])
