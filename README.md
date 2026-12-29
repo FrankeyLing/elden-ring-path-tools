@@ -60,7 +60,7 @@ node 工具测试/运行.mjs ../tools
 
 ## 离线安装
 
-安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a81` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
+安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a82` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
 
 ```powershell
 python -m venv .venv
@@ -103,7 +103,7 @@ $candidate = Join-Path $root $path
 已有完整地图和步行资料的安装目录可以用来制作静态分包。打包器按赐福起点分组，并把超过目标大小的单条路线独立装包。制作网页试装版时，先按[目录制作说明](catalog/)生成 `catalog.json`。打包器会核对三个输入文件的内容摘要，把目录压缩后写入清单，并登记解压后的准确字节数。
 
 ```powershell
-& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.83 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
+& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.84 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
 ```
 
 要提供折返与岔口预览，制作人员须按[路线核验说明](itineraries/)准备精选路线和连接证据。制作岔口时须输入同版的实测过点表及已核准的文件摘要，工具会核对玩家绕开障碍时经过的位置。打包器会逐条比对原路摘要、地形锚点和换层方向。
@@ -123,6 +123,10 @@ $candidate = Join-Path $root $path
 玩家攻略中的[威达姆地下墓地](scripts/README.md#威达姆地下墓地的封印)缺少开门标记。工具核实雕像和雾门的事件后，会在两个步骤中写入同一标记，供玩家登记本周目的开门状态。
 
 制作目录、标注路线和装包都从 [地图校准模块](scripts/map_calibration.py) 读取底图换算规则。跨图路线的每一段都会携带图层和底图原点。玩家端可以依次绘出换层前后的路线，并在两段之间断开连线。如果室内地图缺少校准依据，装包就会停止并报告地图编号。
+
+The packer measures the vertical range of a crossing over all published points. At each change of map it accumulates the verified difference between height origins. A mismatch with the recorded range stops the build and identifies the route.
+
+装包时，工具会把跨图路线的公开路点换算到首段的高度基准。每次换图都要累计已核实的高度原点差，这样才能从全程最高点和最低点算出高差。登记值与计算结果不符时，工具会停止装包并指出出错的路线。
 
 同一对地点补齐地面轨迹后，制作人员要从复核表撤下该方向的旧参考和文字走法。制包时会按行走顺序核对每个场景的站位和换段动作，再把新路线交给原有的路线和接续证据写入流程。卡利亚城寨正门到城寨下部经过地图分块边界，城寨下部到上部要乘梯。两段在城寨下部的赐福接续。
 

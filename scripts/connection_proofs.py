@@ -3,7 +3,7 @@
 """
 
 from hashlib import sha256
-from itertools import pairwise
+from itertools import accumulate, pairwise
 from math import dist
 import json
 from pathlib import Path
@@ -48,6 +48,21 @@ def walk_meters(parts):
     各段按实际折线长度分别取整，换层动作不计入步行距离。
     """
     return sum(int(sum(dist(a, b) for a, b in pairwise(part["points"])) + 0.5) for part in parts)
+
+
+def walk_relief(parts, links):
+    """Measure the highest and lowest public points in the first span's height frame.
+    将公开路点换算到首段的高度基准，再计算全程高差。
+    """
+    # A frame change shifts all subsequent spans, including those after a second lift.
+    # 每次换图的原点差都会延续到后续路段，多次换乘时须逐段累计。
+    offsets = accumulate((link.get("offsetY", 0) for link in links), initial=0)
+    low = high = parts[0]["points"][0][1]
+    for part, offset in zip(parts, offsets, strict=True):
+        heights = [point[1] for point in part["points"]]
+        low = min(low, min(heights) - offset)
+        high = max(high, max(heights) - offset)
+    return round(round(high - low, 4))
 
 
 def transfer(gap, left, right, *, reversible_seam=False):

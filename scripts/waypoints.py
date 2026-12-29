@@ -6,14 +6,14 @@ from dataclasses import dataclass, field
 from math import dist, isfinite
 from pathlib import Path
 
-from scripts.connection_proofs import check_connection, crossing_floor, transfer, walk_meters
+from scripts.connection_proofs import check_connection, crossing_floor, transfer, walk_meters, walk_relief
 from scripts.map_calibration import area_grid_calibration, grid_world, route_frame
 from scripts.snapshot_reader import content_digest, read_manifest, within
 
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "00b6827997dcda84041d2c6f567b1487f9172d4f96d38390c97157f14389fc62"
+REVIEW_DIGEST = "7f74a37a9b4b08dc340705445527491c932f80959c6f84829b9243112f784efe"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -460,6 +460,8 @@ def register_crossings(records, registries, proofs, frames):
         # 连续动作之间要保留落脚与出发两个标记，原地站稳的距离按零计算。
         if guide["length"] != walk_meters(parts):
             raise ValueError(f"Crossing distance differs from measured spans: {key}")
+        if type(guide["relief"]) is not int or guide["relief"] != walk_relief(parts, links):
+            raise ValueError(f"Crossing relief differs from the full height range: {key}")
         proofs[key] = {"routeId": key, "digest": content_digest(trace), "canDepart": False, "links": links,
                        "parts": [{"floor": crossing_floor(trace, i), "reverse": False,
                                   "anchors": [None] * len(part["points"])} for i, part in enumerate(parts)]}
