@@ -13,7 +13,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "a4dda992b45b2f929e862dd97bb17c72447e2278692383bdbd8c9d18aac2e240"
+REVIEW_DIGEST = "bde2a6a8168533c1e52606014239f35b7262e334a9750e3763b03143fb4cd333"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -158,24 +158,55 @@ def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dic
     seen = set()
     extra = review["landmarks"]
     placements = review.get("placements", {}).get("placements", {})
+    # Projected graces can share a pin across two incompatible versions of the city.
+    # 同一图钉附近的两座王城对应不同世界状态。按审核过的地面记录区分赐福。
+    def capital(tile):
+        return {key for row in review["traces"] for key, field in (
+            (row["trace"]["origin"], "map"), (row["destination"], "endMap"))
+                if row["trace"]["receipt"].get(field) == tile}
+    royal, ash = capital("m11_00_00_00"), capital("m11_05_00_00")
+    ash_directions = []
     measured = {k for row in review["traces"] for k in (row["trace"]["origin"], row["destination"])}
     if names.keys() & extra.keys() or extra.keys() & graces.keys():
         raise ValueError("Duplicate landmark")
     for row in review["directions"]:
         a, b = row["from"], row["to"]
         terminal = terminal_grace(row, placements, graces=graces) if "terminal" in row else None
+        after = ash.intersection((a, b))
+        if after:
+            if (royal.intersection((a, b)) or not row.get("requires")
+                    or row["requires"] != ["已击败“黑剑”玛利喀斯，王城已化灰。",
+                                           "请在单人模式下确认城墙入口的封印和雾墙已解除。"]):
+                raise ValueError("Incompatible capital states")
+            for key in after:
+                place = placements.get(key, {})
+                if key not in graces or key not in measured or (not graces[key][3] and (
+                        not place.get("point") or place.get("map") != "m11_05_00_00"
+                        or place.get("epoch") != "ashen_capital_post_maliketh" or place.get("requiresFlag"))):
+                    raise ValueError("Unverified ash endpoint")
         if (a == b or (a, b) in seen or not isinstance(row["directions"], str) or not row["directions"].strip()
                 or not isinstance(row["sources"], list) or len(set(row["sources"])) < 2
                 or not isinstance(row["requires"], list) or not all(isinstance(s, str) and s.strip() for s in row["requires"])
-                or any(k not in names and k not in extra and not direction_endpoint(
+                or any(k not in after and k not in names and k not in extra and not direction_endpoint(
                     k, graces, placements, measured, row["requires"], terminal=terminal) for k in (a, b))):
             raise ValueError(f"Invalid directions: {a} to {b}")
         seen.add((a, b))
         entry = [a, b, row["directions"], row["requires"]]
         if "trails" in row:
             entry.append(row["trails"])
-        directions.append(entry)
+        (ash_directions if after else directions).append(entry)
     book = {"nodes": {**names, **extra}, "edges": sorted(pairs), "directions": directions}
+    if ash_directions:
+        # The ashen bridge has local pickups but no street connection. The final arena has its own map.
+        # 灰城神授桥的取物路线不与市区相连。最终战场使用独立地图。
+        bridge = "grace_leyndell_royal_capital_leyndell_ashen_capital_divine_bridge"
+        if bridge not in graces or not graces[bridge][3]:
+            raise ValueError("Missing ashen bridge")
+        ash.add(bridge)
+        ash.update(key for key, place in placements.items() if place.get("epoch") == "ashen_capital_post_maliketh")
+        if not royal or royal & ash or not ash <= graces.keys():
+            raise ValueError("Invalid capital placements")
+        book["ash"] = {"before": sorted(royal), "after": sorted(ash), "directions": ash_directions}
     pickups = _switches(book, review.get("switches", []))
     return book, WaypointReview(review["traces"], review.get("placements"), review.get("approaches", []), pickups)
 
@@ -333,6 +364,31 @@ def _check_descent_approach(record, pickups):
         raise ValueError(f"Invalid descent permission: {key}")
 
 
+def bind_capital_pickups(registries, catalog):
+    """Bind a pickup to its destination even when the departure grace survives the transition.
+    共用赐福可通向不同阶段的王城。按物品落点所在的场景登记跨区路线。
+    """
+    ash = registries["grace-walks"].get("waypoints", {}).get("ash")
+    if not ash:
+        return
+    locations = registries["player-sources"]["sites"]
+    arrivals = set()
+    for source in catalog["sources"]:
+        for site in source["sites"]:
+            access = site["access"]
+            if locations.get(site["siteId"], {}).get("map") != "m11_05_00_00" or access["origin"] in ash["after"]:
+                continue
+            if access["origin"] in ash["before"] or not access.get("routeId"):
+                raise ValueError(f"Incompatible ash pickup: {site['siteId']}")
+            arrivals.add(access["routeId"])
+    ash["arrivals"] = sorted(arrivals)
+
+
+def _instructions(waypoints):
+    yield from waypoints["directions"]
+    yield from waypoints.get("ash", {}).get("directions", [])
+
+
 def register_approaches(records, registries, proofs, frames, *, pickups=None):
     """Keep short surveys out of the grace graph and pickup index.
     独立实测的局部路段仅供文字指引引用，不登记成赐福间路线或取物地点。
@@ -340,7 +396,7 @@ def register_approaches(records, registries, proofs, frames, *, pickups=None):
     book = registries["grace-walks"]
     if not records:
         return {}
-    used = {stop["routeId"] for _, _, _, _, *extra in book["waypoints"]["directions"]
+    used = {stop["routeId"] for _, _, _, _, *extra in _instructions(book["waypoints"])
             for trails in extra for stop in trails.values()}
     routes = {}
     for record in records:
@@ -424,7 +480,7 @@ def bind_trails(book, starts, proofs, graces):
     """Verify each referenced span and remove private provenance.
     核对每段引用的轨迹，发布前移除私有来源摘要。
     """
-    for a, b, _, _, *extra in book["waypoints"]["directions"]:
+    for a, b, _, _, *extra in _instructions(book["waypoints"]):
         if not extra:
             continue
         trails, = extra
@@ -479,7 +535,7 @@ def check_waypoint_conflicts(book: dict):
     # 地点提示不能替代未开放的通路，反向经过封印或地形变化处也须检查。
     restrictions = book["restrictions"]
     pairs = {(a, b) for a, b in book["waypoints"]["edges"]}
-    pairs.update((a, b) for a, b, *_ in book["waypoints"]["directions"])
+    pairs.update((a, b) for a, b, *_ in _instructions(book["waypoints"]))
     for key, (a, b, *_) in book["routes"].items():
         constrained = key in book["crater"] or key in restrictions["gates"] or key in restrictions["returns"]
         if (a, b) in pairs or (constrained and (b, a) in pairs):

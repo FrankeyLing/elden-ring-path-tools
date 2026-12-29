@@ -24,7 +24,8 @@ from scripts.snapshot_reader import (
 )
 from scripts.surveyed_pickups import apply_pickup, project_stops, register_pickups
 from scripts.walk_restrictions import WalkRestrictions, WalkReview
-from scripts.waypoints import WaypointReview, bind_trails, check_waypoint_conflicts, register_approaches, register_crossings
+from scripts.waypoints import (WaypointReview, bind_capital_pickups, bind_trails, check_waypoint_conflicts,
+                               register_approaches, register_crossings)
 
 DEFAULT_TARGET = 1_048_576
 FORMAT = 1
@@ -316,6 +317,7 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
         fragments = register_approaches(paths.approaches, registries, proofs, frames, pickups=review.pickups)
         if starts.keys() & fragments.keys():
             raise ValueError("Approach shadows an existing route")
+        bind_capital_pickups(registries, directory)
         starts = player_starts(registries, directory, starts, proofs)
         crossings.update(fragments)
         starts.update({key: trace["origin"] for key, trace in fragments.items()})
