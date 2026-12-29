@@ -1,9 +1,9 @@
 # 试装目录制作
 
-制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。制图时，`atlasOffset` 会按每张底图的裁切原点，将原图坐标换算为玩家地图坐标。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.73` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
+制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。制图时，`atlasOffset` 会按每张底图的裁切原点，将原图坐标换算为玩家地图坐标。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.74` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
 
 ```sh
-npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.73.tgz
+npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.74.tgz
 node compile.mjs ./input/data ./all.json
 ```
 
@@ -15,7 +15,7 @@ node compile.mjs ./input/data ./all.json
 
 ```sh
 node compile.mjs ./input/data ./catalog.json --evidence ./review --geometry ./geometry --categories ./categories.json --categories-hash "$CATEGORY_DIGEST" --consequences ./consequences.json --consequences-hash "$CONSEQUENCE_DIGEST" --shared-grants ./shared-grants.json --shared-grants-hash "$SHARED_DIGEST" --grace-notes ./grace-notes.v2.json --grace-notes-hash "$GRACE_DIGEST" --reward-names ./reward-names.json --reward-names-hash "$REWARD_DIGEST"
-python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --audit ./geometry --program-version 1.0.0-alpha.73
+python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --audit ./geometry --program-version 1.0.0-alpha.74
 ```
 
 [类别证据](类别证据.md)列出了类别表的制作方法。命令中的 `CATEGORY_DIGEST` 取自复核过的类别表。制作器会在核对原始目录和取法之后检查类别表中的全部物品编号，再把类别写入对应条目。若要重放早期的试装，可以同时省略这两个类别参数。
@@ -60,4 +60,8 @@ python -I -m scripts.build_route_packs --root ./input --output ./candidate --cat
 
 ## 途中转向取物
 
-在傍湖断崖、古遗迹断崖、格密尔火山第一休息站、地底大道旁和广场前房间附近，取物路线可能会经过通往赐福的那段路。制作工具会把经过核对的岔路位置和行走方向写入地图。这样，玩家就可以在两条路线会合的地方转向物品，省去往返赐福的路程。
+取物路线有时会经过通往赐福的路段，例如傍湖断崖南侧的山路。制作工具会把经过核对的岔路位置和行走方向写入地图。这样，玩家就可以在两条路线会合的地方转向物品，省去往返赐福的路程。若玩家可以从接点中途转向，文字指引就应从接点开始，避免把玩家引回已经走过的地方。
+
+## 单向通路与通行条件
+
+保藏库内区通往七楼的路线包含一次跳落，制作工具只登记下行方向。巨人墓碑通往巨人战争的英雄墓地时，跨过裂谷需要灵马二段跳。地图会保留这项条件和两侧的地面轨迹，步行筛选会排除这段需要灵马的路线。
