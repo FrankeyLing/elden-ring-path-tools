@@ -98,6 +98,25 @@ def _return(row, migration, route):
     return legs
 
 
+def describe_pickups(corrections, catalog, featured):
+    # Validate the frozen site and guide together before applying reviewed player-facing text.
+    # 先核实原地点与攻略指向同一处取物点，再更新给玩家看的说明。
+    if not corrections:
+        return
+    sites = {s["claimId"]: s for source in catalog["sources"] for s in source["sites"]
+             if s.get("claimId") in corrections}
+    for claim, edit in corrections.items():
+        site = sites.get(claim)
+        entry = featured["guides"].get(edit["guide"])
+        _check(site and entry and site["siteId"] == entry["siteId"]
+               and site["access"]["routeId"] == entry["routeId"] == edit["route"]
+               and site["name"] == edit["previous"], "changed switch pickup")
+        _check(all(isinstance(edit[k], str) and edit[k].strip() for k in ("name", "summary", "gate"))
+               and edit["gate"] not in edit["summary"], "invalid pickup description")
+        site["name"] = edit["name"]
+        entry["guide"].update(summary=edit["summary"], gate=edit["gate"])
+
+
 def load_featured(folder: Path, audit: Path, audit_digest: str, registries: dict, catalog: dict, read_route):
     """Cross-check the migration against the map report and the selected walk bytes.
     对照地图核验结果与当次选中的完整路线，逐一复核旧书签。

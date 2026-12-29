@@ -2,6 +2,7 @@
 把沿途指引和实测换段路线绑定到发布地图。
 """
 
+from dataclasses import dataclass, field
 from math import dist, isfinite
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "3c750419a3d934fb1ed45e95876fb0b2e1725e5af0687cf6e76d9eead28a45fa"
+REVIEW_DIGEST = "dc8061e0c764ed287263101c7446a0aff4621b52fa50d77f153133dea0099e88"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -55,7 +56,37 @@ def direction_endpoint(key, graces, placements, measured, requirements, *, termi
                 and place.get("epoch") == "royal_capital_pre_maliketh" and not place.get("requiresFlag"))
 
 
-def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dict) -> tuple[dict, list, dict | None, list]:
+@dataclass
+class WaypointReview:
+    crossings: list = field(default_factory=list)
+    placements: dict | None = None
+    approaches: list = field(default_factory=list)
+    pickups: dict = field(default_factory=dict)
+
+
+def _switches(book, rules):
+    # One mechanism can change several directions. Keep its source evidence out of the public graph.
+    # 一个机关可能改变多条通路。公开路网只含判定所需的字段。
+    directions = {(a, b) for a, b, _, requirements, *_ in book["directions"] if len(requirements) == 1}
+    pickups, switches, used = {}, [], set()
+    for rule in rules:
+        flag, claim = rule["flag"], rule["claim"]
+        if (not flag.startswith("flag:") or not flag[5:].isdigit() or not claim or claim in pickups
+                or any(row["flag"] == flag for row in switches) or not rule["before"] or not rule["after"]):
+            raise ValueError("Invalid waypoint switch")
+        for pair in rule["before"] + rule["after"]:
+            key = tuple(pair)
+            if key in used or key not in directions:
+                raise ValueError("Ambiguous or missing switch direction")
+            used.add(key)
+        switches.append({key: rule[key] for key in ("flag", "claim", "before", "after")})
+        pickups[claim] = rule["pickup"]
+    if switches:
+        book["switches"] = switches
+    return pickups
+
+
+def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dict) -> tuple[dict, WaypointReview]:
     review = read_manifest(within(folder, "waypoint-review.json"))
     if (review.get("schema") != "waypoint-review@2" or review.get("snapshotId") != pointer["snapshotId"]
             or review.get("rulesVersion") != pointer["rulesVersion"]
@@ -130,7 +161,8 @@ def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dic
             entry.append(row["trails"])
         directions.append(entry)
     book = {"nodes": {**names, **extra}, "edges": sorted(pairs), "directions": directions}
-    return book, review["traces"], review.get("placements"), review.get("approaches", [])
+    pickups = _switches(book, review.get("switches", []))
+    return book, WaypointReview(review["traces"], review.get("placements"), review.get("approaches", []), pickups)
 
 
 def check_landing(graces, frames, pos, tile, grace):

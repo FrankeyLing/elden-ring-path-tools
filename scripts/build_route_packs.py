@@ -15,7 +15,7 @@ from typing import Iterable
 from player_delivery import MAP_PREFIX, map_root, map_urls, read_registries, read_walk
 from scripts.connection_proofs import check_connection, load_connections
 from scripts.editions import TOOL_VERSION
-from scripts.featured import load_featured
+from scripts.featured import describe_pickups, load_featured
 from scripts.grace_policy import bind_grace_policies, map_audit
 from scripts.map_calibration import route_frames
 from scripts.player_projection import player_registries, player_starts, player_trace, project_placements
@@ -24,7 +24,7 @@ from scripts.snapshot_reader import (
 )
 from scripts.surveyed_pickups import apply_pickup, project_stops, register_pickups
 from scripts.walk_restrictions import WalkRestrictions, WalkReview
-from scripts.waypoints import bind_trails, check_waypoint_conflicts, register_approaches, register_crossings
+from scripts.waypoints import WaypointReview, bind_trails, check_waypoint_conflicts, register_approaches, register_crossings
 
 DEFAULT_TARGET = 1_048_576
 FORMAT = 1
@@ -262,10 +262,10 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     found = {p.stem.removeprefix("route-") for p in (source / "data").glob("route-*.json")}
     if starts.keys() != found:
         raise ValueError(f"Unmatched walk files: {sorted(starts.keys() ^ found)[:10]}")
-    reviewed, placements, approaches = [], None, []
+    paths = WaypointReview()
     if audit is not None:
         folder = walk_review.resolve().parent if walk_review else None
-        reviewed, placements, approaches = bind_grace_policies(source, pointer, registries, folder)
+        paths = bind_grace_policies(source, pointer, registries, folder)
     output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
         raise FileExistsError(output)
@@ -286,7 +286,6 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
         featured, stamp, expected = load_featured(
             itineraries, audit, evidence["mapAudit"], registries, directory, read_route,
         )
-        resources["featured"] = compressed_registry(output, canonical_bytes(featured))
         evidence["itineraryAudit"] = stamp
     proofs = None
     if connections is not None:
@@ -303,14 +302,18 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
         layers = {url: within(images, url.removeprefix(MAP_PREFIX)).read_bytes() for url in urls}
     frames = None
     crossings = {}
+    if itineraries is not None:
+        if player_only:
+            describe_pickups(paths.pickups, directory, featured)
+        resources["featured"] = compressed_registry(output, canonical_bytes(featured))
     if player_only:
-        if placements is not None:
-            project_placements(registries, directory, placements, layers, reviewed)
+        if paths.placements is not None:
+            project_placements(registries, directory, paths.placements, layers, paths.crossings)
         frames = route_frames(registries["player-sources"]["sites"].values())
-        crossings = register_crossings(reviewed, registries, proofs, frames)
+        crossings = register_crossings(paths.crossings, registries, proofs, frames)
         register_pickups(review.pickups, directory, featured, stationary=review.stationary)
         starts.update({key: trace["origin"] for key, trace in crossings.items()})
-        fragments = register_approaches(approaches, registries, proofs, frames, pickups=review.pickups)
+        fragments = register_approaches(paths.approaches, registries, proofs, frames, pickups=review.pickups)
         if starts.keys() & fragments.keys():
             raise ValueError("Approach shadows an existing route")
         starts = player_starts(registries, directory, starts, proofs)
@@ -321,7 +324,7 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
     if publication:
         visible = {k: v for k, v in directory.items() if k not in ("inputs", "evidence")}
         raw = canonical_bytes({**visible, "audience": "public"})
-    elif placements is not None or (review and (review.pickups or review.stationary)):
+    elif paths.placements is not None or paths.pickups or (review and (review.pickups or review.stationary)):
         raw = canonical_bytes(directory)
     if catalog is not None:
         resources["catalog"] = compressed_registry(output, raw)
@@ -332,7 +335,7 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
         attach_terrain(output, terrain, guide["assets"], resources)
     # Collect conditions from the same stream that writes the selected player routes.
     # 装包时逐条提取入选路线的条件，写完路线后再保存登记表。
-    restrictions = WalkRestrictions(registries, proofs, review, crossings=reviewed) if review else None
+    restrictions = WalkRestrictions(registries, proofs, review, crossings=paths.crossings) if review else None
     walks = iter_walks(source, starts, guide["guides"], pointer["snapshotId"], expected,
                        frames=frames, restrictions=restrictions, crossings=crossings)
     stats = write_routes(output, walks, target, resources, connections=proofs)

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from scripts.snapshot_reader import active_artifact_path_from_manifest, within
-from scripts.waypoints import reviewed_waypoints
+from scripts.waypoints import WaypointReview, reviewed_waypoints
 
 
 def map_audit(folder: Path, snapshot: str, content: str, *, catalog: Path | None = None) -> str:
@@ -38,7 +38,7 @@ def map_audit(folder: Path, snapshot: str, content: str, *, catalog: Path | None
 
 
 def bind_grace_policies(root: Path, pointer: dict, registries: dict,
-                        review_folder: Path | None) -> tuple[list, dict | None, list]:
+                        review_folder: Path | None) -> WaypointReview:
     def read(name: str):
         path = active_artifact_path_from_manifest(root, pointer, f"data/v1/{name}.json")
         return json.loads(path.read_bytes())
@@ -49,10 +49,10 @@ def bind_grace_policies(root: Path, pointer: dict, registries: dict,
     # 新定位的图钉沿用冻结版的传送限制。
     guide["travelPolicy"] = travel_policy(pointer, guide, graph, read("route-profiles"))
     if review_folder is not None:
-        waypoints, crossings, placements, approaches = reviewed_waypoints(review_folder, pointer, graph, registries)
+        waypoints, review = reviewed_waypoints(review_folder, pointer, graph, registries)
         registries["grace-walks"]["waypoints"] = waypoints
-        return crossings, placements, approaches
-    return [], None, []
+        return review
+    return WaypointReview()
 
 
 def travel_policy(pointer: dict, guide: dict, graph: dict, profiles: dict) -> dict:
