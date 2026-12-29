@@ -12,7 +12,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "8957cf44d896103fa1633124dce26774f47aee58c2fbd5c3779bcb7f0a9eb77f"
+REVIEW_DIGEST = "61f885bb1cebc9d297c1a39101dc9e80bd94d7c1232d322505fdca33688d9eac"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -20,10 +20,33 @@ WALK_TAGS = {
 }
 
 
-def direction_endpoint(key, graces, placements, measured, requirements):
+def terminal_grace(row, placements):
+    # One authenticated trail reaches a marker beside an independently mapped grace.
+    # 轨迹止于赐福旁的标记。赐福本身须有独立的定位记录。
+    end = row["terminal"]
+    trails = row.get("trails", {})
+    if trails.keys() == {"before"}:
+        key = row["to"]
+    elif trails.keys() == {"after"}:
+        key = row["from"]
+    else:
+        raise ValueError("Terminal gap requires one approach")
+    place = placements.get(key)
+    pos, tile = end["position"], end["map"]
+    fit = area_grid_calibration(tile)
+    if (not place or place["epoch"] is not None or place["requiresFlag"] is not None
+            or not end["entity"] or end["entity"] != place["entity"] or not fit or not tile.endswith("_00")
+            or len(pos) != 3 or not all(map(isfinite, pos))
+            or max(abs(u - v) for u, v in zip(pos[::2], grid_world(fit["gridX"], fit["gridZ"], 0, 0))) > 128):
+        raise ValueError(f"Unverified terminal location: {key}")
+    check_position(place["point"], route_frame({}, tile), pos, key)
+    return key
+
+
+def direction_endpoint(key, graces, placements, measured, requirements, *, terminal=None):
     if key not in graces:
         return False
-    if graces[key][3]:
+    if graces[key][3] or key == terminal:
         return True
     # Registration runs before projection. A narrative alone cannot introduce a new map pin.
     # 文字走法先于地点投影登记。新地点必须另有经过核验的实测路段。
@@ -94,11 +117,12 @@ def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dic
         raise ValueError("Duplicate landmark")
     for row in review["directions"]:
         a, b = row["from"], row["to"]
+        terminal = terminal_grace(row, placements) if "terminal" in row else None
         if (a == b or (a, b) in seen or not isinstance(row["directions"], str) or not row["directions"].strip()
                 or not isinstance(row["sources"], list) or len(set(row["sources"])) < 2
                 or not isinstance(row["requires"], list) or not all(isinstance(s, str) and s.strip() for s in row["requires"])
                 or any(k not in names and k not in extra and not direction_endpoint(
-                    k, graces, placements, measured, row["requires"]) for k in (a, b))):
+                    k, graces, placements, measured, row["requires"], terminal=terminal) for k in (a, b))):
             raise ValueError(f"Invalid directions: {a} to {b}")
         seen.add((a, b))
         entry = [a, b, row["directions"], row["requires"]]
@@ -110,9 +134,12 @@ def reviewed_waypoints(folder: Path, pointer: dict, graph: dict, registries: dic
 
 
 def check_landing(graces, frames, pos, tile, grace):
-    frame = route_frame(frames, tile)
+    check_position(graces[grace][3], route_frame(frames, tile), pos, grace)
+
+
+def check_position(point, frame, pos, grace):
     x, y = frame["point"]
-    panel, u, v = graces[grace][3]
+    panel, u, v = point
     if panel != frame["layer"] or dist((u, v), (x + pos[0], y - pos[2])) > .3:
         raise ValueError(f"Incorrect landing at {grace}")
 

@@ -2,7 +2,7 @@ import unittest
 
 from scripts.connection_proofs import check_connection
 from scripts.snapshot_reader import content_digest
-from scripts.waypoints import direction_endpoint, register_crossings
+from scripts.waypoints import direction_endpoint, register_crossings, terminal_grace
 
 
 INTERIOR = "m11_01_00_00"
@@ -90,6 +90,21 @@ class CrossingFloors(unittest.TestCase):
         self.assertFalse(allowed({"wall"}, []))
         self.assertFalse(allowed({"wall"}, ["Royal capital"], epoch="ashen_capital_post_maliketh"))
         self.assertFalse(allowed({"wall"}, ["Royal capital"], requiresFlag=42))
+
+    def test_isolated_terminal_matches_an_unconditional_grace_on_the_same_tile(self):
+        place = {"point": ["M00", 3458.64, 8210.14], "epoch": None, "entity": 1041321950, "requiresFlag": None}
+        end = {"position": [10626.64, .72, 8429.86], "map": "m60_41_32_00", "entity": 1041321950}
+        row = {"from": "church", "to": "shack", "trails": {"before": {}}, "terminal": end}
+        self.assertEqual(terminal_grace(row, {"shack": place}), "shack")
+        back = {**row, "from": "shack", "to": "church", "trails": {"after": {}}}
+        self.assertEqual(terminal_grace(back, {"shack": place}), "shack")
+        for change in ({"requiresFlag": 1}, {"epoch": "royal_capital_pre_maliketh"}, {"entity": 1041321951},
+                       {"point": ["M10", 3458.64, 8210.14]}, {"point": ["M00", 3459, 8210.14]}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                terminal_grace(row, {"shack": place | change})
+        for change in ({"trails": {}}, {"terminal": end | {"map": "m60_41_33_00"}}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                terminal_grace(row | change, {"shack": place})
 
     def test_reject_mismatched_or_incomplete_tiles(self):
         for tiles in (None, [INTERIOR], [INTERIOR, "m60_01_03_00"]):
