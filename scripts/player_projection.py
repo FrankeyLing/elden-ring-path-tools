@@ -58,14 +58,34 @@ def _valid_endpoint(place, crossing, side):
             and place["map"] == "m11_00_00_00" and "m11_05_00_00" not in tiles)
 
 
+def _apply_grace_names(rows, graces, names):
+    # Update the catalog and travel labels together, only against the reviewed source spelling.
+    # 目录和行程须沿用同一地名。只有原文与核准记录一致时才能改名。
+    fields = ("name", "area", "en")
+    for key, change in names.items():
+        row, values = rows[key], graces[key]
+        prior = change["prior"]
+        if values[:3] != prior or [row[field] for field in fields] != prior:
+            raise ValueError(f"Stale grace name: {key}")
+        terms = change["aliases"]
+        current = [change[field] for field in fields]
+        if (not isinstance(terms, list)
+                or not all(isinstance(s, str) and s.strip() for s in [*current, *terms])):
+            raise ValueError(f"Invalid grace name: {key}")
+        values[:3] = current
+        row.update(zip(fields, current))
+        row["aliases"] = list(dict.fromkeys([*row["aliases"], *terms]))
+
+
 def _place_graces(guide, entries, plan, crossings):
     rows = {g["id"]: g for g in entries}
     graces = guide["graces"]
     new, corrections, aliases = plan["placements"], plan["corrections"], plan["aliases"]
+    names = plan.get("names", {})
     updates = new | corrections
     if (len(rows) != len(entries) or rows.keys() != graces.keys()
             or new.keys() & corrections.keys() or aliases.keys() & updates.keys()
-            or not (updates.keys() | aliases.keys()) <= rows.keys()
+            or not (updates.keys() | aliases.keys() | names.keys()) <= rows.keys()
             or len({item["entity"] for item in updates.values()}) != len(updates)):
         raise ValueError("Ambiguous grace identity")
     travel = guide["travelPolicy"]
@@ -97,11 +117,14 @@ def _place_graces(guide, entries, plan, crossings):
             layer, x, y = values[3]
             _place(row, plan["assets"], layer, original[1:] if original else None, [x, y])
 
+    _apply_grace_names(rows, graces, names)
+
     # A legacy link points to the registered grace without acquiring a pin or a walking edge.
     # 旧链接指向已定位的赐福，旧编号不会增加图钉或步行路线。
     for key, target in aliases.items():
         row = rows[key]
-        if (target not in new or key in endpoints or graces[key][3] or row["position"]
+        if ((target not in new and target not in names) or not graces[target][3]
+                or key in endpoints or graces[key][3] or row["position"]
                 or row["note"]["kind"] != "catalog" or row["name"] != rows[target]["name"]
                 or row["note"]["layer"] != rows[target]["position"]["layer"]):
             raise ValueError(f"Invalid grace alias: {key}")

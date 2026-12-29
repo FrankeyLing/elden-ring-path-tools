@@ -36,6 +36,31 @@ class Placements(unittest.TestCase):
         self.cart = {"siteId": "cart", "position": {"layer": "M00", "point": [35, 40]}}
         self.catalog = {"graces": [self.wall, self.old, self.gate], "sources": [{"sites": [self.cart]}]}
 
+    def test_name_review_keeps_the_old_listing_and_routes_to_the_mapped_grace(self):
+        self.gate.update(name="门", area="", en="", aliases=["北门"])
+        self.plan["names"] = {"gate": {"prior": ["门", "", ""], "name": "墙", "area": "城门",
+                                       "en": "Wall", "aliases": ["北门", "门"]}}
+        self.plan["aliases"]["old"] = "gate"
+        project_placements(self.registers, self.catalog, self.plan, self.images, [])
+        self.assertEqual(self.guide["graces"]["gate"], ["墙", "城门", "Wall", ["M00", 55, 44]])
+        self.assertEqual(self.gate["aliases"], ["北门", "门"])
+        self.assertEqual(self.old["note"]["seeAlso"], "gate")
+        self.assertEqual(self.old["note"]["seeAlsoArea"], "城门")
+        self.assertIsNone(self.old["position"])
+
+    def test_name_review_rejects_stale_spellings_in_either_source(self):
+        self.gate.update(name="门", area="", en="", aliases=[])
+        self.plan["names"] = {"gate": {"prior": ["门", "", ""], "name": "北门", "area": "城门",
+                                       "en": "Gate", "aliases": []}}
+        for source in ["guide", "catalog"]:
+            registers, catalog = deepcopy(self.registers), deepcopy(self.catalog)
+            if source == "guide":
+                registers["player-guide"]["graces"]["gate"][0] = "东门"
+            else:
+                next(g for g in catalog["graces"] if g["id"] == "gate")["name"] = "东门"
+            with self.assertRaisesRegex(ValueError, "Stale grace name"):
+                project_placements(registers, catalog, self.plan, self.images, [])
+
     def test_both_directions_require_the_arena_to_be_clear(self):
         self.plan["placements"]["wall"].update(epoch=None, requiresFlag=42)
         entry = {"trace": {"origin": "gate"}, "destination": "wall", "requires": ["flag:42"]}
