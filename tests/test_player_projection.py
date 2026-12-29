@@ -65,6 +65,14 @@ class Placements(unittest.TestCase):
                 project_placements(deepcopy(self.registers), deepcopy(self.catalog), self.plan, self.images, [bad])
         project_placements(deepcopy(self.registers), deepcopy(self.catalog), self.plan, self.images, [entry, back])
         place.update(epoch="ashen_capital_post_maliketh", map=ash)
+        for left, right in [("wall", "gate"), ("gate", "wall")]:
+            for floors in [[ash], [ash, ash]]:
+                approved = dict(crossing(left, right, floors), requires=["flag:13000800"])
+                project_placements(deepcopy(self.registers), deepcopy(self.catalog), self.plan, self.images, [approved])
+            for bad in [crossing(left, right, [ash]), dict(approved, requires=[]),
+                        dict(crossing(left, right, [ash, royal, ash]), requires=["flag:13000800"])]:
+                with self.assertRaisesRegex(ValueError, "conditional endpoint"):
+                    project_placements(deepcopy(self.registers), deepcopy(self.catalog), self.plan, self.images, [bad])
         with self.assertRaisesRegex(ValueError, "conditional endpoint"):
             project_placements(self.registers, self.catalog, self.plan, self.images, [crossing("wall", "gate", [ash, gate])])
 

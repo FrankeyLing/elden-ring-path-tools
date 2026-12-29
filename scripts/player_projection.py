@@ -43,15 +43,19 @@ def _valid_endpoint(place, crossing, side):
         return False
     if place["epoch"] is None:
         return True
-    # The royal and ashen ramparts share a pin. The entrance confirmation covers only the royal scene.
-    # 王城与灰城东墙共用一个图钉。入口确认只适用于化灰前的王城。
-    receipt = crossing["trace"].get("receipt", {})
+    # Both ramparts share a pin. Bind the entire walk to the right side of the change.
+    # 两座东墙共用图钉。按化灰前后的场景逐段核对整条路线。
+    trace = crossing["trace"]
+    receipt = trace.get("receipt", {})
     tiles = receipt.get("partMaps")
+    if (not isinstance(tiles, list) or not tiles or len(tiles) != len(trace.get("parts", ()))
+            or tiles[0] != receipt.get("map") or tiles[-1] != receipt.get("endMap")
+            or place.get("map") != receipt.get(side)):
+        return False
+    if place["epoch"] == "ashen_capital_post_maliketh":
+        return "flag:13000800" in flags and all(tile == "m11_05_00_00" for tile in tiles)
     return (place["epoch"] == "royal_capital_pre_maliketh" and "flag:1045520500" in flags
-            and place.get("map") == receipt.get(side) == "m11_00_00_00"
-            and isinstance(tiles, list) and len(tiles) == len(crossing["trace"].get("parts", ())) > 0
-            and tiles[0] == receipt.get("map") and tiles[-1] == receipt.get("endMap")
-            and "m11_05_00_00" not in tiles)
+            and place["map"] == "m11_00_00_00" and "m11_05_00_00" not in tiles)
 
 
 def _place_graces(guide, entries, plan, crossings):
