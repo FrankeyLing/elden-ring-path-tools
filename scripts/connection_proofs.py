@@ -65,6 +65,22 @@ def walk_relief(parts, links):
     return round(round(high - low, 4))
 
 
+def _check_stands(gap, departure, landing, *, destination_frame=False):
+    """Compare both walk endpoints in the coordinate frame of the recorded action.
+    将步道两端换算到动作记录所在的坐标系，再逐点核对。
+    """
+    left, right = gap["end"], gap["start"]
+    if "frameOffset" in gap:
+        # The offset maps departure coordinates to arrival coordinates. Only one side moves.
+        # 偏移量从出发地图指向到达地图，只换算动作所在地图之外的站位。
+        shift = gap["frameOffset"]
+        if destination_frame:
+            left = [round(value + delta, 4) for value, delta in zip(left, shift, strict=True)]
+        else:
+            right = [round(value - delta, 4) for value, delta in zip(right, shift, strict=True)]
+    _require(departure == left and landing == right, "action does not match walk endpoints")
+
+
 def transfer(gap, left, right, *, reversible_seam=False):
     """Count the walk on each floor and keep the intervening action separate.
     距离按各层实际折线统计，跨层动作单独标记。
@@ -75,11 +91,20 @@ def transfer(gap, left, right, *, reversible_seam=False):
     rise = round(right[1] - left[1] - offset, 4)
     reverse = False
     action = gap.get("mechanism") or {}
-    if action.get("kind") in ("towerLift", "royalLift"):
+    if action.get("kind") in ("lift", "towerLift", "royalLift"):
         # The landings may use different vertical origins. Verify the signed travel after conversion.
         # 两端可能使用不同的高度原点。要先换算高度，再核对运行方向。
         _require(kind == "event_lift" and rise != 0 and action.get("ascend") is (rise > 0),
                  "wrong lift direction")
+    if action.get("kind") == "lift":
+        _check_stands(gap, action.get("floorFrom"), action.get("floorTo"),
+                      destination_frame="toMap" in gap and action.get("map") == gap["toMap"])
+    stones = gap.get("stones") or {}
+    if stones.get("kind") == "leap":
+        legs = stones.get("legs")
+        _require(kind == "stone_steps" and isinstance(legs, list) and legs and isinstance(legs[-1], dict),
+                 "missing jump landing")
+        _check_stands(gap, stones.get("departure"), legs[-1].get("point"))
     if kind == "native_transfer":
         link = gap["transition"]
         # A safe drop can end below the player's reach even if both navigation edges are enabled.

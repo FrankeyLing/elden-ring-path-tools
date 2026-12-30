@@ -13,7 +13,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "78d650439a51f5f3797a2f6e196c879fb5bd6dc7b4ade28bc02e4d46a9debe41"
+REVIEW_DIGEST = "9b506bec03e2159d605a1dcd956c9415ea6339be48b6ab4b92f463da77d0fc5f"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -389,9 +389,46 @@ def _instructions(waypoints):
     yield from waypoints.get("ash", {}).get("directions", [])
 
 
+STOP_FIELDS = {"routeId", "part", "point", "anchor", "landmark", "source"}
+
+
+def _check_stop(trail, proof, origin, start):
+    """Match the surveyed stop to the exact direction, track and anchor.
+    核对起点、轨迹和路标所指的实测位置。
+    """
+    key, part, point = trail["routeId"], trail["part"], trail["point"]
+    if (origin != start or not proof or not key.startswith("walk-")
+            or proof["digest"] != trail["source"] or proof["routeId"] != key
+            or not isinstance(trail["landmark"], str) or not trail["landmark"].strip()
+            or type(part) is not int or not 0 <= part < len(proof["parts"])
+            or type(point) is not int or not 0 < point < len(proof["parts"][part]["anchors"])
+            or not trail["anchor"] or proof["parts"][part]["anchors"][point] != trail["anchor"]):
+        raise ValueError(f"Unverified trail: {key}")
+
+
+def _check_waygate(record, graces):
+    # The track ends at the interaction spot. The warp must never become a walking edge.
+    # 实线止于传送门的互动站位，跨门传送不能计入步行路网。
+    entry, trace = record["entrance"], record["trace"]
+    gate, stance, stop = entry["gate"], entry["stance"], entry["trail"]
+    src, dst = gate["source"], gate["target"]
+    event = gate["proof"]
+    _check_stop(stop, record["proof"], trace["origin"], entry["start"])
+    if stop.keys() != STOP_FIELDS or "descent" in record or trace["receipt"].get("crossMap"):
+        raise ValueError(f"Unexpected waygate transfer: {trace['id']}")
+    if (gate["kind"] != "waygate" or gate["scope"] != "mapOnly" or gate["direction"] != "sourceToTarget"
+            or src["grace"] != entry["start"] or src["grace"] == dst["grace"] or dst["grace"] not in graces
+            or not entry["condition"].strip() or event["map"] != src["map"] or src["map"] != trace["receipt"]["map"]
+            or event["args"][1:5] != [90005605, src["actor"], 3874, dst["actor"]]
+            or stance["actor"] != src["actor"] or stance["button"] != 9140
+            or stance["foot"] != trace["receipt"]["end"] or len(trace["parts"]) != 1 or trace["receipt"]["gaps"]
+            or stop["part"] != 0 or stop["point"] != len(trace["parts"][0]["points"]) - 1):
+        raise ValueError(f"Invalid waygate approach: {trace['id']}")
+
+
 def register_approaches(records, registries, proofs, frames, *, pickups=None):
     """Keep short surveys out of the grace graph and pickup index.
-    独立实测的局部路段仅供文字指引引用，不登记成赐福间路线或取物地点。
+    独立实测的局部路段只供沿途指引和特殊入口使用，不登记成赐福间路线或取物地点。
     """
     book = registries["grace-walks"]
     if not records:
@@ -403,7 +440,10 @@ def register_approaches(records, registries, proofs, frames, *, pickups=None):
         trace, proof = record["trace"], record["proof"]
         key, parts = trace["id"], trace["parts"]
         receipt = trace["receipt"]
-        if (key not in used or key in proofs or key in book["routes"] or not key.startswith("walk-")
+        entrance = "entrance" in record
+        if entrance and key in used:
+            raise ValueError(f"Waygate cannot supply a walking direction: {key}")
+        if (not (entrance or key in used) or key in proofs or key in book["routes"] or not key.startswith("walk-")
                 or trace["version"] != book["snapshotId"] or not record["sources"]
                 or not parts
                 or proof["routeId"] != key or proof["digest"] != content_digest(trace)):
@@ -413,6 +453,8 @@ def register_approaches(records, registries, proofs, frames, *, pickups=None):
                 for p in part["points"]) for part in parts)
                 or receipt["end"] != parts[-1]["points"][-1] or trace["guide"]["length"] != walk_meters(parts)):
             raise ValueError(f"Incorrect approach geometry: {key}")
+        if entrance:
+            _check_waygate(record, registries["player-guide"]["graces"])
         if "descent" in record:
             _check_descent_approach(record, pickups)
         elif receipt.get("crossMap"):
@@ -492,7 +534,6 @@ def bind_trails(book, starts, proofs, graces):
             raise ValueError(f"Invalid trail endpoints: {a} to {b}")
         # A single through instruction replaces the spur at one end of the crossing.
         # 过境指引只替换一端的岔路，避免同一行程出现两套走法。
-        fields = {"routeId", "part", "point", "anchor", "landmark", "source"}
         through = False
         for side, trail in trails.items():
             if isinstance(trail, dict) and "throughText" in trail:
@@ -501,18 +542,12 @@ def bind_trails(book, starts, proofs, graces):
                         or len(text) > 2048 or any(ord(ch) < 32 for ch in text)):
                     raise ValueError(f"Invalid through directions: {a} to {b}")
                 through = True
-            if not isinstance(trail, dict) or trail.keys() - {"throughText", "join"} != fields:
+            if not isinstance(trail, dict) or trail.keys() - {"throughText", "join"} != STOP_FIELDS:
                 raise ValueError(f"Invalid trail fields: {a} to {b}")
-            key, part, point = trail["routeId"], trail["part"], trail["point"]
+            key, part = trail["routeId"], trail["part"]
             reverse = side == "after"
             proof = proofs.get(key)
-            if (not proof or proof["digest"] != trail["source"] or proof["routeId"] != key
-                    or not key.startswith("walk-") or starts.get(key) != (b if reverse else a)
-                    or not isinstance(trail["landmark"], str) or not trail["landmark"].strip()
-                    or type(part) is not int or not 0 <= part < len(proof["parts"])
-                    or type(point) is not int or not 0 < point < len(proof["parts"][part]["anchors"])
-                    or not trail["anchor"] or proof["parts"][part]["anchors"][point] != trail["anchor"]):
-                raise ValueError(f"Unverified trail: {key}")
+            _check_stop(trail, proof, starts.get(key), b if reverse else a)
             parts, links = proof["parts"][:part + 1], proof["links"][:part]
             # Joining replaces a grace with a reviewed landmark. A through spur disappears instead.
             # 只有审定过的地标才能替代赐福。过境时会撤去的岔路不能用作交接点。
