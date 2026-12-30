@@ -4,7 +4,7 @@ The walk review reader checks the canonical content digest before loading pickup
 
 读取取物路线时，程序先按键名排序并计算资料摘要。只有摘要与下方的值一致，工具才会加载对应的取物轨迹。短跨步要求两侧都有可用的原生边。单向下落和石阶跳跃仅按凭据登记去程。
 
-当前取物路线审查表的摘要为 `c8fc6fdd45f55cf0d3b508ad60990d9d5f9ac43d33f3783b5c3cc95ae99f59c7`。
+当前取物路线审查表的摘要为 `64ab7950fc608855d46608b75d27aed709e90318a4960ad990a637e5e3004ab9`。
 
 | 位面 | 接入方式 | 轨迹 | 取物点 | 新增去程 | 新增回程 |
 |---|---|---:|---:|---:|---:|
@@ -17,4 +17,4 @@ The walk review reader checks the canonical content digest before loading pickup
 | 幽影之地 | 单向下落 | 96 | 96 | 274 | 0 |
 | 幽影之地 | 梯子 | 49 | 49 | 523 | 0 |
 | 幽影之地 | 地块接缝 | 48 | 48 | 278 | 48 |
-| 幽影之地 | 双向跨步 | 12 | 12 | 68 | 70 |
+| 幽影之地 | 双向跨步 | 14 | 14 | 70 | 72 |
