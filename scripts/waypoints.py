@@ -13,7 +13,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "9b506bec03e2159d605a1dcd956c9415ea6339be48b6ab4b92f463da77d0fc5f"
+REVIEW_DIGEST = "bd3f21fe767474225a43e1aea64f14e0f9cad7904658d166db9ca365be27a716"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
