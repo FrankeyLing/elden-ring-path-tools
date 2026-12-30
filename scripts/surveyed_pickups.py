@@ -211,6 +211,38 @@ def _corridor(route, row, original):
     return dict(original, parts=[dict(before, anchors=anchors)])
 
 
+def _mixed_transfers(route, links):
+    """Check each one-way landing, preserving the direction of every neighbouring step.
+    逐处核对单向落点，保留相邻跨步各自的通行方向。
+    """
+    key = route["id"]
+    gaps = route["receipt"]["gaps"]
+    parts = route["parts"]
+    cues = [step for step in route["guide"]["steps"] if step[-1] == "衔接"]
+    if (any(link["kind"] != "native_transfer" for link in links)
+            or not any(link["reverse"] for link in links) or len(cues) != len(gaps)
+            or route.get("returnParts") or route.get("retrace")):
+        raise ValueError(f"Unexpected mixed transfer: {key}")
+    for i, (gap, link, cue) in enumerate(zip(gaps, links, cues, strict=True)):
+        t = gap["transition"]
+        upper, lower = parts[i:i + 2]
+        if (cue[:2] != [i, len(upper["points"]) - 1] or cue[4] != gap["detail"]
+                or route["sources"][t["map"] + ".json.gz"] != t["digest"]
+                or t["fromFace"] != upper["faces"][-1][1] or t["toFace"] != lower["faces"][0][1]
+                or t["fromFace"] == t["toFace"] or t["edge"] == t["opposite"]
+                or any(k in gap for k in ("mechanism", "frameOffset", "forwardOnly", "stones", "ladder"))):
+            raise ValueError(f"Unmatched transfer: {key}")
+        if link["reverse"]:
+            continue
+        a, b = gap["end"], gap["start"]
+        drop, span = a[1] - b[1], dist(a[::2], b[::2])
+        if (t["flags"] != [20, 52] or "单向" not in cue[4] or t["depart"][1] <= t["arrival"][1]
+                or not 0.1 <= drop <= 4.5 or span > 2 or abs(gap["horizontal"] - span) >= 0.01
+                or abs(gap["height"] + drop) >= 0.01 or abs(gap["distance"] - dist(a, b)) >= 0.01
+                or dist(a, t["depart"]) > 1 or dist(b, t["arrival"]) > 1):
+            raise ValueError(f"Unverified drop: {key}")
+
+
 def _ground_events(route, proof):
     """Validate each action against the original directed connection.
     每个动作均与原有连接凭据逐项核对方向。
@@ -223,16 +255,18 @@ def _ground_events(route, proof):
             or len(gaps) != len(proof["links"]) or not any(
                 g["reason"] in ("native_transfer", "stone_steps") for g in gaps)):
         raise ValueError(f"Unsupported ground route: {key}")
+    if any(link["kind"] == "native_transfer" and not link["reverse"] for link in proof["links"]):
+        _mixed_transfers(route, proof["links"])
     events = []
     for gap, link in zip(gaps, proof["links"], strict=True):
         a, b, kind = gap["end"], gap["start"], gap["reason"]
-        if not link["forward"] or gap.get("frameOffset") or gap.get("surfaceCheck"):
+        if link["kind"] != kind or not link["forward"] or gap.get("frameOffset") or gap.get("surfaceCheck"):
             raise ValueError(f"Unresolved ground action: {key}")
-        if kind == "native_transfer":
+        if kind == "native_transfer" and link["reverse"]:
             # Short two-way transfers require two enabled mesh edges and close landings.
             # 双向短跨步的两条原生边必须都能通行，两侧站位须靠近对应边。
             t = gap["transition"]
-            if (not link["reverse"] or t["flags"] != [20, 20] or t["edge"] == t["opposite"]
+            if (t["flags"] != [20, 20] or t["edge"] == t["opposite"]
                     or abs(b[1] - a[1]) > 1 or dist(a, b) > 2.5
                     or abs(t["depart"][1] - t["arrival"][1]) > 1
                     or dist(a, t["depart"]) > 0.65 or dist(b, t["arrival"]) > 0.65):
@@ -257,7 +291,7 @@ def _ground_events(route, proof):
                         or abs(leg["rise"] - rise) > 0.011 or abs(leg["distance"] - dist(prev, end)) > 0.011):
                     raise ValueError(f"Unsupported stone step: {key}")
                 prev = end
-        else:
+        elif kind != "native_transfer":
             raise ValueError(f"Unsupported transfer: {key}")
         events.append({"kind": kind, "reverse": link["reverse"], "action": content_digest(gap)})
     return events
