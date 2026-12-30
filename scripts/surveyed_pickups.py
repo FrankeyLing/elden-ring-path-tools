@@ -243,6 +243,50 @@ def _mixed_transfers(route, links):
             raise ValueError(f"Unverified drop: {key}")
 
 
+def _outbound_seam(route, proof):
+    """Check the exact crossing point on each recorded edge. Never infer a return.
+    核对两条原始边上实际经过的位置。此项只接受有正向凭据的单向接缝。
+    """
+    key = route["id"]
+    receipt = route["receipt"]
+    if len(proof["links"]) != 1 or len(route["parts"]) != 2 or len(receipt["gaps"]) != 1:
+        raise ValueError(f"Unexpected seam count: {key}")
+    link, = proof["links"]
+    gap, = receipt["gaps"]
+    boundary = gap.get("boundary")
+    a, b = route["parts"]
+    if (not boundary or gap["reason"] != "map_edge" or link["kind"] != "map_edge"
+            or link["reverse"] is not False or link["forward"] is not True
+            or any(k in gap for k in ("mechanism", "portal", "frameOffset", "surfaceCheck", "subedge"))
+            or route.get("returnParts") or route.get("retrace")
+            or gap["end"] != a["points"][-1] or gap["start"] != b["points"][0]
+            or not dist(gap["end"], gap["start"]) < .10):
+        raise ValueError(f"Unverified outbound seam: {key}")
+    pair = sorted(boundary[side]["map"] for side in ("left", "right"))
+    record = boundary["record"]
+    if (pair[0] == pair[1] or record["pair"] != "_".join(pair) or not re.fullmatch("[0-9a-f]{64}", record["digest"])
+            or type(record["row"]) is not int or record["row"] < 0):
+        raise ValueError(f"Wrong seam record: {key}")
+    pins = []
+    for side, face, point in (("left", a["faces"][-1], gap["end"]), ("right", b["faces"][0], gap["start"])):
+        row = boundary[side]
+        u, v = row["interval"]
+        if ([row["file"], row["face"]] != face or row["digest"] != route["sources"][row["map"] + ".json.gz"]
+                or dist(u, v) <= 0):
+            raise ValueError(f"Wrong terrain at seam: {key}")
+        line = list(zip(u, v, point, strict=True))
+        t = sum((p-x)*(y-x) for x,y,p in line) / dist(u, v)**2
+        pin = [x + t*(y-x) for x,y,p in line]
+        if not (0 < t < 1 and dist(pin, point) < .05):
+            raise ValueError(f"Off-edge landing: {key}")
+        pins.append(pin)
+    # Signed one-way walks can land on a close portion of two edges that diverge elsewhere.
+    # 两条边的远端可能分开，只在实际经过的落点核对单向通行。
+    if not dist(*pins) < .10:
+        raise ValueError(f"Separated seam edges: {key}")
+    return [{"kind": "map_edge", "reverse": False, "action": content_digest(gap)}]
+
+
 def _ground_events(route, proof):
     """Validate each action against the original directed connection.
     每个动作均与原有连接凭据逐项核对方向。
@@ -253,8 +297,10 @@ def _ground_events(route, proof):
     if (not gaps or not proof["canDepart"] or not all(p["reverse"] for p in proof["parts"])
             or any(receipt.get(k) for k in ("crossMap", "approachOnly", "locks", "walls", "portcullis"))
             or len(gaps) != len(proof["links"]) or not any(
-                g["reason"] in ("native_transfer", "stone_steps") for g in gaps)):
+                g["reason"] in ("native_transfer", "stone_steps", "map_edge") for g in gaps)):
         raise ValueError(f"Unsupported ground route: {key}")
+    if any(g["reason"] == "map_edge" for g in gaps):
+        return _outbound_seam(route, proof)
     if any(link["kind"] == "native_transfer" and not link["reverse"] for link in proof["links"]):
         _mixed_transfers(route, proof["links"])
     events = []
@@ -486,7 +532,7 @@ def apply_pickup(route, stamp, proofs, row):
     for gap, link in zip(route["receipt"].get("gaps", ()), proof["links"], strict=True):
         kind = gap["reason"]
         if "groundEvents" in row:
-            allowed = kind in {"native_transfer", "stone_steps", "ladder"}
+            allowed = kind in {"native_transfer", "stone_steps", "ladder"} or (kind == "map_edge" and not link["reverse"])
         elif kind == "ladder":
             allowed = (("ladder" in row or "ladderEvents" in row) and not link["reverse"]
                        and guide["length"] == walk_meters(route["parts"]))
