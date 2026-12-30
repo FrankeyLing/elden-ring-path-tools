@@ -211,9 +211,61 @@ def _corridor(route, row, original):
     return dict(original, parts=[dict(before, anchors=anchors)])
 
 
+def _ground_events(route, proof):
+    """Validate each action against the original directed connection.
+    每个动作均与原有连接凭据逐项核对方向。
+    """
+    key = route["id"]
+    receipt = route["receipt"]
+    gaps = receipt["gaps"]
+    if (not gaps or not proof["canDepart"] or not all(p["reverse"] for p in proof["parts"])
+            or any(receipt.get(k) for k in ("crossMap", "approachOnly", "locks", "walls", "portcullis"))
+            or len(gaps) != len(proof["links"]) or not any(
+                g["reason"] in ("native_transfer", "stone_steps") for g in gaps)):
+        raise ValueError(f"Unsupported ground route: {key}")
+    events = []
+    for gap, link in zip(gaps, proof["links"], strict=True):
+        a, b, kind = gap["end"], gap["start"], gap["reason"]
+        if not link["forward"] or gap.get("frameOffset") or gap.get("surfaceCheck"):
+            raise ValueError(f"Unresolved ground action: {key}")
+        if kind == "native_transfer":
+            # Short two-way transfers require two enabled mesh edges and close landings.
+            # 双向短跨步的两条原生边必须都能通行，两侧站位须靠近对应边。
+            t = gap["transition"]
+            if (not link["reverse"] or t["flags"] != [20, 20] or t["edge"] == t["opposite"]
+                    or abs(b[1] - a[1]) > 1 or dist(a, b) > 2.5
+                    or abs(t["depart"][1] - t["arrival"][1]) > 1
+                    or dist(a, t["depart"]) > 0.65 or dist(b, t["arrival"]) > 0.65):
+                raise ValueError(f"Unverified two-way step: {key}")
+        elif kind == "ladder" and not link["reverse"]:
+            _ladder_event(gap, key)
+        elif kind == "stone_steps" and not link["reverse"]:
+            # A documented jump never grants a return path.
+            # 逐段核对石阶的起跳与落脚位置，跳跃凭据只授权去程。
+            stones = gap["stones"]
+            legs = stones["legs"]
+            if (stones.get("kind") not in ("climb", "leap") or not stones.get("part")
+                    or not re.fullmatch("[a-f0-9]{64}", stones.get("digest", ""))
+                    or stones.get("departure") != a or not legs or legs[-1]["point"] != b
+                    or not gap.get("directions")):
+                raise ValueError(f"Incomplete stone evidence: {key}")
+            prev = a
+            for leg in legs:
+                end = leg["point"]
+                rise = end[1] - prev[1]
+                if (not -2 <= rise <= 1.2 or not 0 < dist(prev, end) <= 2.5
+                        or abs(leg["rise"] - rise) > 0.011 or abs(leg["distance"] - dist(prev, end)) > 0.011):
+                    raise ValueError(f"Unsupported stone step: {key}")
+                prev = end
+        else:
+            raise ValueError(f"Unsupported transfer: {key}")
+        events.append({"kind": kind, "reverse": link["reverse"], "action": content_digest(gap)})
+    return events
+
+
 def _rebuild(route, row, original):
     key = route["id"]
-    surveys = ("landing", "ladder", "ladderEvents", "descent", "corridor")
+    surveys = ("groundEvents", "landing", "ladder", "ladderEvents", "descent", "corridor")
     if sum(name in row for name in surveys) > 1:
         raise ValueError(f"Conflicting pickup surveys: {key}")
     if "corridor" in row:
@@ -223,6 +275,11 @@ def _rebuild(route, row, original):
     if (route.get("returnParts") or route.get("retrace") or route["receipt"].get("approachOnly")
             or not gaps or len(gaps) + 1 != len(parts)):
         raise ValueError(f"Unexpected pickup structure: {key}")
+    if "groundEvents" in row:
+        if (row["guide"] != route["guide"] or row["guide"]["length"] != walk_meters(parts)
+                or row["groundEvents"] != _ground_events(route, original)):
+            raise ValueError(f"Changed ground evidence: {key}")
+        return original
     if "descent" in row:
         return _native_descent(route, row, original)
     if "ladderEvents" in row:
@@ -394,7 +451,9 @@ def apply_pickup(route, stamp, proofs, row):
     # 原有和重建的接续凭据都交给分包程序复验。步行只接入已经核实的地面衔接。
     for gap, link in zip(route["receipt"].get("gaps", ()), proof["links"], strict=True):
         kind = gap["reason"]
-        if kind == "ladder":
+        if "groundEvents" in row:
+            allowed = kind in {"native_transfer", "stone_steps", "ladder"}
+        elif kind == "ladder":
             allowed = (("ladder" in row or "ladderEvents" in row) and not link["reverse"]
                        and guide["length"] == walk_meters(route["parts"]))
         elif kind == "map_edge":
