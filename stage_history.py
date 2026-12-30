@@ -7,6 +7,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+from tempfile import TemporaryDirectory
 
 
 def _public(raw, folder):
@@ -121,12 +122,32 @@ def _copy(files, folder):
             target.write_bytes(data)
 
 
-def stage(editions, destination: Path, *, previous: Path | None = None, archive=()):
+def _write_site(destination, copies, direct, archived, headers):
+    versions = destination / "v"
+    for key, files in copies:
+        _copy(files, versions / key)
+    for key, raw in (direct | archived).items():
+        folder = versions / key
+        folder.mkdir(exist_ok=True)
+        (folder / "manifest.json").write_bytes(raw)
+    rules = [_rule(key) for key in archived]
+    if headers is not None:
+        rules.sort()
+        if _layout(destination, rules, read_back=True) != (direct, archived):
+            raise ValueError("Hosted edition set changed")
+        (destination / "_headers").write_bytes(headers)
+    (destination / "_redirects").write_text("".join(rule + "\n" for rule in rules), encoding="ascii", newline="\n")
+
+
+def stage(editions, destination: Path, *, previous: Path | None = None, archive=(), max_files: int | None = None):
+    if max_files is not None and (type(max_files) is not int or max_files < 1):
+        raise ValueError("--max-files must be a positive integer")
     verified = [archived_files(folder, receipt) for folder, receipt in editions]
     keys = {key for key, _, _ in verified}
     if not verified or len(keys) != len(verified):
         raise ValueError("Expected distinct public editions")
     prior, archived = {}, {}
+    headers = None
     if previous is not None:
         headers = (previous / "_headers").read_bytes()
         if not headers.strip():
@@ -138,14 +159,12 @@ def stage(editions, destination: Path, *, previous: Path | None = None, archive=
     if not archive <= prior.keys():
         raise ValueError("Only direct editions can move to history")
 
-    destination.mkdir()
-    versions = destination / "v"
-    pool = versions / "history"
+    copies = []
     # An incremental release serves new editions directly. Legacy archive-only calls share all files.
     # 增量发布时新版从自己的目录读取文件。沿用原来的归档命令时，各版共用文件。
     if previous is not None:
         if archived:
-            _copy(_objects(previous / "v/history"), pool)
+            copies.append(("history", _objects(previous / "v/history")))
         verified.extend((key, raw, _objects(previous / "v" / key)) for key, raw in prior.items())
     else:
         archive = keys
@@ -153,23 +172,37 @@ def stage(editions, destination: Path, *, previous: Path | None = None, archive=
     for key, raw, files in verified:
         if key in archive:
             archived[key] = raw
-            _copy(files, pool)
+            copies.append(("history", files))
         else:
             direct[key] = raw
-            _copy(files, versions / key)
-    for key, raw in (direct | archived).items():
-        folder = versions / key
-        folder.mkdir(exist_ok=True)
-        (folder / "manifest.json").write_bytes(raw)
-    rules = [_rule(key) for key in archived]
-    if previous is not None:
-        rules.sort()
-        if _layout(destination, rules, read_back=True) != (direct, archived):
-            raise ValueError("Hosted edition set changed")
-        (destination / "_headers").write_bytes(headers)
-    # A completed rules file is the last step. A failed run cannot supply working version links.
-    # 所有文件核验完才写入访问规则，未完成的目录无法解析旧版地址。
-    (destination / "_redirects").write_text("".join(rule + "\n" for rule in rules), encoding="ascii", newline="\n")
+            copies.append((key, files))
+
+    # Count destination paths before copying. Identical objects share a path only in history.
+    # 复制前按目标路径计数。只有放入共享目录的同名文件才共用一份。
+    if max_files is not None:
+        objects = {(key, path.name) for key, files in copies for path in files}
+        content = len(objects) + len(direct) + len(archived)
+        if content > max_files:
+            # Pages uploads the redirect and header rules separately from the content files.
+            # 托管程序单独上传改写规则和响应头，只有内容文件占用发布配额。
+            total = content + 1 + int(headers is not None)
+            eligible = sorted(prior.keys() - archive)
+            if eligible:
+                hint = ("Repeat --archive KEY for each approved older direct edition, then retry. "
+                        "Eligible keys: " + ", ".join(eligible))
+            else:
+                hint = "No older direct editions remain to share. Use a host with more capacity."
+            raise ValueError(f"Hosting requires {content} content files ({total} files in total), "
+                             f"exceeding --max-files {max_files} by {content - max_files}. {hint}")
+
+    # Publish the complete directory in one rename on the same volume.
+    # 在同一卷的临时目录核验全部文件，成功后一次改名交付。
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(destination)
+    with TemporaryDirectory(dir=destination.parent) as scratch:
+        pending = Path(scratch) / "site"
+        _write_site(pending, copies, direct, archived, headers)
+        pending.rename(destination)
 
 
 if __name__ == "__main__":
@@ -179,6 +212,11 @@ if __name__ == "__main__":
     parser.add_argument("--previous", type=Path, metavar="SITE", help="Carry forward this approved hosting tree")
     parser.add_argument("--archive", action="append", default=[], metavar="KEY",
                         help="Move one previous direct edition to shared storage (repeatable)")
+    parser.add_argument("--max-files", type=int, metavar="N",
+                        help="Limit content files, including manifests but excluding _headers and _redirects")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    stage(args.edition, args.out, previous=args.previous, archive=args.archive)
+    try:
+        stage(args.edition, args.out, previous=args.previous, archive=args.archive, max_files=args.max_files)
+    except ValueError as error:
+        parser.error(str(error))

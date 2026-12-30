@@ -60,7 +60,7 @@ node 工具测试/运行.mjs ../tools
 
 ## 离线安装
 
-安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a84` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
+安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a85` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
 
 ```powershell
 python -m venv .venv
@@ -103,7 +103,7 @@ $candidate = Join-Path $root $path
 已有完整地图和步行资料的安装目录可以用来制作静态分包。打包器按赐福起点分组，并把超过目标大小的单条路线独立装包。制作网页试装版时，先按[目录制作说明](catalog/)生成 `catalog.json`。打包器会核对三个输入文件的内容摘要，把目录压缩后写入清单，并登记解压后的准确字节数。
 
 ```powershell
-& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.86 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
+& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.87 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
 ```
 
 要提供折返与岔口预览，制作人员须按[路线核验说明](itineraries/)准备精选路线和连接证据。制作岔口时须输入同版的实测过点表及已核准的文件摘要，工具会核对玩家绕开障碍时经过的位置。打包器会逐条比对原路摘要、地形锚点和换层方向。
@@ -143,12 +143,16 @@ The packer measures the vertical range of a crossing over all published points. 
 增量发布时，`--previous` 指向上一版已验收的完整托管目录，目录中应有 `v/`、`_headers` 和 `_redirects`。`--edition` 后面依次填写新版公开包目录和完整回读报告。`--out` 必须指向尚不存在的目录。
 
 ```sh
-python -I -B stage_history.py --previous site-data --edition pack-new full.json --out site-next
+python -I -B stage_history.py --previous site-data --edition pack-new full.json --max-files 20000 --out site-next
 ```
 
 工具会原样保留跨域设置和已有版本的访问地址。新版默认从自己的目录读取文件。要让某个旧版改用共享文件，发布人员可以在命令中加上 `--archive`，后面填写该版在 `v/` 下的 16 位目录名。每个要转入共享目录的版本都要单独指定。未指定的直出版本会保留各自的文件。
 
-生成期间，工具会按各版清单和路线索引核对所有文件，包括只能从路线索引找到的分包。工具会重新读取输出文件并验证内容摘要，确认每个共享版本恰好有一条站内改写规则、所有直出版本都能按原路径读取文件，最后才写出 `_redirects`。只有命令成功退出后才能发布新目录。发布前应在预览站用新旧版地址核对清单和文件内容。
+`--max-files` 可以指定托管服务允许上传的内容文件数，须填写正整数。上例允许最多 20,000 个内容文件。工具会在复制前统计各版清单和文件的目标路径，共享目录中的同名文件只计一次。托管程序单独上传 `_headers` 和 `_redirects`，因此这两份文件只计入目录总数。省略此参数时，工具会跳过数量检查。
+
+如果内容文件超出上限，工具会报告内容文件数、目录总数、超额数量和可以合并的旧版目录名，并在创建输出目录前退出。发布人员可以核对这些目录名，为获准合并的每个版本追加一次 `--archive` 和对应目录名，再用原来的 `--out` 重试。
+
+增量发布时，工具会在临时目录中按各版清单和路线索引核对所有文件，包括只能从路线索引找到的分包。工具会重新读取输出文件并验证内容摘要，确认每个共享版本恰好有一条站内改写规则、所有直出版本都能按原路径读取文件，最后才写出 `_redirects`，再把完整目录改名为 `--out` 指定的目录。发布前应在预览站用新旧版地址核对清单和文件内容。
 
 首次整理历史资料时，发布人员可以直接提供各版公开包和验收报告。以下命令把全部指定版本放入共享目录。首次托管前应补齐站点的 `_headers` 跨域设置。
 
