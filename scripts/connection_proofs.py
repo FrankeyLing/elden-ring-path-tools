@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 
 from evidence.lifts import return_ride
+from scripts.pickup_approvals import CAVE_SLOPE
 from scripts.snapshot_reader import content_digest, within
 
 
@@ -166,6 +167,11 @@ def transfer(gap, left, right, *, reversible_seam=False):
         action = gap.copy()
         stamp = action.pop("returnThreshold")
         _require(content_digest([action, stamp]) in _THRESHOLD_RETURNS, "unverified doorway return")
+        reverse = True
+    if "returnSlope" in gap:
+        action = gap.copy()
+        stamp = action.pop("returnSlope")
+        _require(content_digest([action, stamp]) == CAVE_SLOPE, "unverified cave slope")
         reverse = True
     if "returnArena" in gap:
         action = gap.copy()

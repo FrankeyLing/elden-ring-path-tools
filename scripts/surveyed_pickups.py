@@ -11,7 +11,9 @@ import re
 from evidence.arenas import exit_record
 from evidence.lifts import validate_ride
 from scripts.connection_proofs import check_connection, transfer, walk_meters, walk_relief
+from scripts.pickup_descents import LANDING_SURVEYS
 from scripts.pickup_detours import _measured_crossing, rebuild_detour
+from scripts.pickup_branches import rebuild_branch
 from scripts.pickup_ground import rebuild_approach
 from scripts.snapshot_reader import content_digest
 
@@ -602,7 +604,10 @@ def _projected_crossing(route, index, gap, event):
 
 # Verified crossings can be shared by routes that land on the same two faces.
 # 只有起落地形面完全相同的路线才能复用已核验的动作。
-_STONE_SURVEYS = frozenset({
+_STONE_SURVEYS = LANDING_SURVEYS | frozenset({
+    "ca941e7aa7986d99afc459aa4fa84087a08d891fccb9112a70971dae7c108c7f",
+    "4444408d0224f1623a71767bbf55941e906eea9527ce6c8c8f08b94b011944e6",
+    "a8cfaca0b22c21a1dfa2468219c854972eb8d47d551ec974f89d577eb6f0c6bf",
     "067407f083fda0618b22c78e783a0d61431464cd9d738c497e408c98e56b06a0",
     "4e2bbdbaebcca6059a1417a28b19f62c101e0b72df1e02fe0704cb13ce40e7a6",
     "c0f3d0234fe7f76420ec71ed134ca7fc529fa9aab3ae13159f6d1a0bdc782f2e",
@@ -783,7 +788,8 @@ def _stone_survey(route, index, gap, survey):
             raise ValueError(f"Invalid intermediate landing: {key}")
         faces.insert(1, ledge["face"])
     if (gap.get("requiresMount") or gap.get("mechanism") or gap.get("trigger")
-            or stones["kind"] not in {"leap", "jump", "drop", "threshold", "climb", "hop"}
+            or (stones["kind"] not in {"leap", "jump", "drop", "threshold", "climb", "hop"}
+                and not (stones["kind"] == "seam" and "returnSlope" in gap))
             or not stones["part"] or not re.fullmatch("[a-f0-9]{64}", stones["digest"])
             or not legs or a != stones["departure"] or b != legs[-1]["point"]
             or a != left["points"][-1] or b != right["points"][0]
@@ -1367,7 +1373,7 @@ def _return_links(route, row, original):
 
 def _rebuild(route, row, original):
     key = route["id"]
-    surveys = ("stepDetour", "caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam",
+    surveys = ("branch", "stepDetour", "caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam",
                "landing", "ladder", "ladderEvents", "descent", "corridor")
     returns = row.keys() & {"returnRides", "returnClimbs"}
     if returns and (len(returns) != 1 or not row.keys() & {"ladder", "ladderEvents", "liftEvents"}):
@@ -1389,6 +1395,8 @@ def _rebuild(route, row, original):
     if (route.get("returnParts") or route.get("retrace") or route["receipt"].get("approachOnly")
             or not gaps or len(gaps) + 1 != len(parts)):
         raise ValueError(f"Unexpected pickup structure: {key}")
+    if "branch" in row:
+        return rebuild_branch(route, row, original)
     if "stepDetour" in row:
         return rebuild_detour(route, row, original, _projected_crossing, _stone_survey)
     if "caveCrossings" in row:
@@ -1516,7 +1524,7 @@ def register_pickups(records, catalog, featured, *, stationary=None):
             corridor = "corridor" in records.get(key, {})
             if site["siteId"] in selected[key] or access["level"] != ("walk" if corridor else "recorded"):
                 raise ValueError(f"Ambiguous pickup: {key}")
-            if (corridor or records.get(key, {}).keys() & {"stepDetour", "returnCoast"}) and access["meters"] != records[key]["priorMeters"]:
+            if (corridor or records.get(key, {}).keys() & {"branch", "stepDetour", "returnCoast"}) and access["meters"] != records[key]["priorMeters"]:
                 raise ValueError(f"Pickup distance changed: {key}")
             selected[key][site["siteId"]] = (source["sourceId"], access)
 
@@ -1640,8 +1648,10 @@ def apply_pickup(route, stamp, proofs, row):
         kind = gap["reason"]
         if "arenaExit" in row:
             allowed = kind == "encounter_gate" and link["reverse"] == ("returnArena" in row)
+        elif "branch" in row:
+            allowed = kind in {"native_transfer", "stone_steps", "ladder", "switch_door"} and not link["reverse"]
         elif "stepDetour" in row:
-            allowed = ((kind == "stone_steps" and link["reverse"] == ("returnLeap" in gap))
+            allowed = ((kind == "stone_steps" and link["reverse"] == ("returnLeap" in gap or "returnSlope" in gap))
                        or (kind == "native_transfer" and gap["transition"]["flags"] == [20, 20 if link["reverse"] else 52]))
         elif "caveCrossings" in row:
             allowed = kind in {"native_transfer", "stone_steps"} and not link["reverse"]
