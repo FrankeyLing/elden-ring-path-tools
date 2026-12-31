@@ -6,7 +6,7 @@ from hashlib import sha256
 from math import dist
 from pathlib import Path
 import re
-from struct import iter_unpack
+from struct import iter_unpack, pack
 from typing import NamedTuple
 
 from evidence.scene import COMMON, event_calls, read_scene, scene_point
@@ -99,8 +99,34 @@ class LiftSurvey:
         _require(sha256((events / "common_func.json").read_bytes()).hexdigest() == COMMON,
                  "Unknown lift controls")
         self.calls = list(event_calls(script))
+        self.fixed = {e["id"] for e in script["events"]
+                      if e.get("rest_behavior") == "Default" and e.get("parameters") == []}
         self.hosts = {e["id"]: e["instructions"] for e in script["events"]}
         _require(len(self.hosts) == len(script["events"]), "Duplicate event identifier")
+
+    def _initial_stop(self, flag):
+        """Recognise a one-time choice of parking floor before the drive starts.
+        升降机启动前，预加载事件可以一次性设置平台的初始停靠层。
+        """
+        boot = self.hosts.get(50, [])
+        if len(boot) != 1 or (boot[0]["bank"], boot[0]["id"]) != (2000, 0):
+            return None
+        invocation = bytes.fromhex(boot[0]["args_hex"])
+        if len(invocation) != 12:
+            return None
+        host = int.from_bytes(invocation[4:8], 'little')
+        if host != flag + 9 or invocation != pack("<3i", 0, host, 0):
+            return None
+        # The guard names its own event. A quest flag at this position is a real restriction.
+        # 这里应检查事件自身的完成标志。若检查的是剧情标志，就不能认作初始停层。
+        ops = self.hosts.get(host, [])
+        if (host not in self.fixed or 50 not in self.fixed or len(ops) != 2
+                or [(op["bank"], op["id"]) for op in ops] != [(1003, 2), (2003, 66)]
+                or bytes.fromhex(ops[0]["args_hex"]) != pack("<4Bi", 0, 1, 0, 0, host)
+                or bytes.fromhex(ops[1]["args_hex"]) not in (pack("<3i", 0, flag, 1), pack("<3i", 0, flag, 0))
+                or sum(kind == 0 and args[1] == host for _, _, kind, args in self.calls) != 1):
+            return None
+        return host
 
     def _controls(self, stations):
         host, index, _, drive = _single(
@@ -116,7 +142,10 @@ class LiftSurvey:
         devices = set(drive[2:4] + drive[5:14])
         _require(all((e, i) in {(0, start), (host, index)} or not devices.intersection(args[2:])
                      for e, i, _, args in self.calls), "Additional lift controls")
-        for instructions in self.hosts.values():
+        parked = self._initial_stop(drive[2])
+        for event, instructions in self.hosts.items():
+            if event == parked:
+                continue
             initial = False
             for op in instructions:
                 if (op["bank"], op["id"]) == (1003, 2) and op["args_hex"].lower() == "0001020000000000":

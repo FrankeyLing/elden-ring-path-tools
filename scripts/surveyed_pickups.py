@@ -1472,9 +1472,39 @@ def _return_links(route, row, original):
     return dict(original, links=links)
 
 
+# Only the approach from the push side is surveyed. The door flag records its state, not a key requirement.
+# 只登记从可推开的一侧进门的走法。门的状态标记记录是否开门，进门不需要钥匙。
+_OPENING_SIDE = "a060fef7b1198364c3714043fd7c1aa38077830dee8e5bd98e63c9adc1ca078a"
+
+
+def _opening_side(route, row, proof):
+    receipt, parts, key = route["receipt"], route["parts"], route["id"]
+    if (set(row) != {"original", "origin", "sites", "guide", "openingSide"}
+            or len(parts) != 2 or len(proof["links"]) != 1 or len(proof["parts"]) != 2
+            or not proof["canDepart"] or not all(p["reverse"] for p in proof["parts"])
+            or any(receipt.get(k) for k in ("variant", "crossMap", "locks", "trigger", "walls", "portcullis"))
+            or row["guide"] != route["guide"] or row["guide"]["length"] != walk_meters(parts)):
+        raise ValueError(f"Unexpected doorway approach: {key}")
+    gap, = receipt["gaps"]
+    link, = proof["links"]
+    outside, inside = parts
+    door = gap["mechanism"]
+    cue, = [step for step in row["guide"]["steps"] if step[-1] == "衔接"]
+    faces = [outside["faces"][-1], inside["faces"][0]]
+    anchors = [proof["parts"][0]["anchors"][-1], proof["parts"][1]["anchors"][0]]
+    stamp = content_digest([route["origin"], route["sources"], faces, anchors, gap, proof["links"]])
+    if (stamp != _OPENING_SIDE or door["kind"] != "opening_side" or link["reverse"]
+            or receipt["map"] != door["map"] or receipt["endMap"] != door["map"]
+            or outside["points"][-1] != gap["end"] or inside["points"][0] != gap["start"]
+            or cue[:2] != [0, len(outside["points"]) - 1] or cue[4:6] != [gap["detail"], gap["cue"]]
+            or row["openingSide"] != {"door": door["gate"]["entity"], "flag": door["flag"], "evidence": stamp}):
+        raise ValueError(f"Changed doorway crossing: {key}")
+    return proof
+
+
 def _rebuild(route, row, original):
     key = route["id"]
-    surveys = ("passagePrefix", "branch", "stepDetour", "caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam",
+    surveys = ("openingSide", "passagePrefix", "branch", "stepDetour", "caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam",
                "landing", "ladder", "ladderEvents", "descent", "corridor")
     returns = row.keys() & {"returnRides", "returnClimbs"}
     if returns and (len(returns) != 1 or not row.keys() & {"ladder", "ladderEvents", "liftEvents"}):
@@ -1496,6 +1526,8 @@ def _rebuild(route, row, original):
     if (route.get("returnParts") or route.get("retrace") or route["receipt"].get("approachOnly")
             or not gaps or len(gaps) + 1 != len(parts)):
         raise ValueError(f"Unexpected pickup structure: {key}")
+    if "openingSide" in row:
+        return _opening_side(route, row, original)
     if "passagePrefix" in row:
         return _passage_prefix(route, row, original)
     if "branch" in row:
@@ -1617,6 +1649,9 @@ def register_pickups(records, catalog, featured, *, stationary=None):
     stationary = {} if stationary is None else stationary
     if records.keys() & stationary.keys():
         raise ValueError("Conflicting pickup reviews")
+    openings = {key: row for key, row in records.items() if "openingSide" in row}
+    if openings and content_digest(openings) != "fe237fd5e95064654d832fe18c5923727d105ab2b597e1d4876e9241d9e84779":
+        raise ValueError("Changed pickup roster through opening side")
     shared = {key: row for key, row in records.items() if "passagePrefix" in row}
     if shared and content_digest(shared) != "69dd4bc64f83d05d92cefd74f8ecfd969f94b4939fb3344b194224d52849859d":
         raise ValueError("Changed pickup roster on shared passages")
@@ -1757,6 +1792,8 @@ def apply_pickup(route, stamp, proofs, row):
         kind = gap["reason"]
         if "arenaExit" in row:
             allowed = kind == "encounter_gate" and link["reverse"] == ("returnArena" in row)
+        elif "openingSide" in row:
+            allowed = kind == "switch_door" and not link["reverse"]
         elif "passagePrefix" in row:
             allowed = kind in {"native_transfer", "stone_steps"}
         elif "branch" in row:

@@ -14,6 +14,8 @@
 
 同一赐福下的大批单向路线可以共用绕行索引。制包时会核对整组路线的取物凭据、位面和通行条件。如果路线发生变化或新增门禁，制包程序就会停止，提示重新核对这组路线。
 
+玛努斯·美特大教堂的三条取物路线共用正门。玩家从赐福走到门外就能推门进入。制包程序会核对开门侧、门内外的落脚点和通行方向，以免把进门路线反向用于返程。
+
 玩家可以从花园一侧推开螺旋塔的大门。制包时会逐段检查取物路线，记录哪些路段需要从塔内向外穿过这扇门。
 
 从沉水礼拜堂通往保藏库内区和礼树暗道的路线共用教区排水条件。从礼树暗道返回时，玩家必须提前从礼拜堂一侧开门。
@@ -64,7 +66,7 @@ node 工具测试/运行.mjs ../tools
 
 ## 离线安装
 
-安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a102` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
+安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a103` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
 
 ```powershell
 python -m venv .venv
@@ -107,7 +109,7 @@ $candidate = Join-Path $root $path
 已有完整地图和步行资料的安装目录可以用来制作静态分包。打包器按赐福起点分组，并把超过目标大小的单条路线独立装包。制作网页试装版时，先按[目录制作说明](catalog/)生成 `catalog.json`。打包器会核对三个输入文件的内容摘要，把目录压缩后写入清单，并登记解压后的准确字节数。
 
 ```powershell
-& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.104 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
+& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.105 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
 ```
 
 要提供折返与岔口预览，制作人员须按[路线核验说明](itineraries/)准备精选路线和连接证据。制作岔口时须输入同版的实测过点表及已核准的文件摘要，工具会核对玩家绕开障碍时经过的位置。打包器会逐条比对原路摘要、地形锚点和换层方向。
