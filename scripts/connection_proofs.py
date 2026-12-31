@@ -102,6 +102,7 @@ _LEDGE_RETURNS = {
 # Both crypt approaches share a doorway but carry different instructions.
 # 两条墓道共用同一扇门，指引不同，所以要分别核对原始动作。
 _THRESHOLD_RETURNS = {
+    "8380b2157113011ddc218ed6c4ddc5ff677cea74da7bdd819ba6fa743e6df97f",
     "3588475b11e2cc6535c65a95b46597140e94659325fa6b765f391865ffce266e",
     "4e7fde57783645c56d252fc119189aa6a9f977070cf06f55725aaeebf8757659",
     "6a24816615137fd8b9f48055a5dda11acb509a37a3029216dee3be0c0ddd57b9",

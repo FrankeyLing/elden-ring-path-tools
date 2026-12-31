@@ -10,7 +10,7 @@ import re
 
 from evidence.arenas import exit_record
 from evidence.lifts import validate_ride
-from scripts.connection_proofs import check_connection, transfer, walk_meters, walk_relief
+from scripts.connection_proofs import check_connection, return_climb, transfer, walk_meters, walk_relief
 from scripts.pickup_descents import LANDING_SURVEYS
 from scripts.pickup_detours import _measured_crossing, rebuild_detour
 from scripts.pickup_branches import rebuild_branch
@@ -1111,7 +1111,15 @@ def _lift_stop(route, row, proof):
 
 # Each approved sequence binds all landings and directions, including the intervening walks.
 # 每份实测记录要同时核对各段步行两端的落脚点及经过机关的方向。
+_TIMED_DROPS = {
+    "m30_07_00_00": (2, -10.111, "520d700712c6d7d7ad007f00f3077b48570f7cdba6d090ab912b3240aa2f6e36"),
+}
+
+
 _PLATFORM_SEQUENCES = frozenset({
+    "3a03975d3f0d965e3a7259cce9af4d3037fdbadd836fa0f27848e1b7a282fbf0",
+    "37a1a6c7c73e1ae38ef956aa0d96fe8bfaabb20cdf8d7a8f398af5b3a0923519",
+    "990b18d7b0e556de68d3dd14502e1254ecc1a7feb0215fcf6e2999397da19c72",
     "102e8a2fa5d4d391f0a6f426ab65b44abe28dc9b4a7cd1a8ad817bc55fca0df5",
     "11cc387b7648aca24c16db8f6fc53c0e80e01708358efd48049d052f714dc481",
     "36222f1e5da8b33f19cbf3fbcb9ac13dd9093c35cd018f559f5f10af2fbe3c84",
@@ -1157,7 +1165,7 @@ def _check_lifts(route, proof, row):
             or not proof["canDepart"] or not all(p["reverse"] for p in proof["parts"])
             or any(receipt.get(k) for k in ("crossMap", "locks", "walls", "portcullis"))):
         raise ValueError(f"Unverified lift walk: {key}")
-    if "platformSequence" in row or any("platformStep" in event for event in row["liftEvents"]):
+    if "platformSequence" in row or any("platformStep" in e or "compositeStop" in e or "timedDrop" in e for e in row["liftEvents"]):
         _platform_sequence(route, proof, row)
     rides = 0
     for i, (gap, link, cue, record) in enumerate(zip(
@@ -1173,6 +1181,25 @@ def _check_lifts(route, proof, row):
         elif gap["reason"] == "map_edge":
             if record != _lift_seam(route, i, gap) or cue[4] != gap["detail"]:
                 raise ValueError(f"Changed seam before or after lift: {key}")
+        elif "timedDrop" in record:
+            # Only the surveyed descent is valid once the moving surface clears the landing.
+            # 待活动平台离开落点上方后，玩家只能沿实测方向下落。
+            stamp = content_digest(gap)
+            if (_TIMED_DROPS.get(receipt["map"]) != (i, link["rise"], stamp)
+                    or record != {"timedDrop": stamp} or gap["reason"] != "native_transfer"
+                    or gap["transition"]["flags"] != [20, 52] or not gap["surfaceCheck"]
+                    or gap["end"] != route["parts"][i]["points"][-1] or gap["start"] != route["parts"][i + 1]["points"][0]
+                    or cue[3:7] != gap["directions"]):
+                raise ValueError(f"Changed timed descent: {key}")
+        elif "compositeStop" in record:
+            # Only the top and middle boxes of this specific shared shaft match this controller.
+            # 此处只登记共用竖井的上站和中站，底层轿厢使用另一组触发区。
+            if (i != 0 or receipt["map"] != "m30_18_00_00" or cue[3] != "乘升降机下行"
+                    or gap["reason"] != "paired_lift" or gap["height"] != -79.98
+                    or content_digest(gap) != "6471bd4a4720d0786bc4bab3951a5f9bb9f7fc94e210928ecf3f715393e9f800"
+                    or record != {"compositeStop": "d6f33911174586e552752a05d60f5423d42fa20a5d90644c1e7fd61ebc532f33"}):
+                raise ValueError(f"Changed shared lift station: {key}")
+            rides += 1
         elif "platformStep" in record:
             if (gap["reason"] not in {"event_lift", "stone_steps"} or record != {"platformStep": content_digest(gap)}
                     or gap["end"] != route["parts"][i]["points"][-1] or gap["start"] != route["parts"][i + 1]["points"][0]
@@ -1638,9 +1665,35 @@ def _opening_side(route, row, proof):
     return proof
 
 
+def _well_door(route, row, original):
+    # A confirmed climb grants access to the shaft. The key gate guards only the next crossing.
+    # 核准井梯只允许上下井，进入毒沼时单独核对铁门。
+    key = route["id"]
+    spans, receipt = route["parts"], route["receipt"]
+    if (set(row) != {"original", "origin", "sites", "guide", "wellDoor"}
+            or len(spans) != 3 or len(original["links"]) != 2 or not original["canDepart"]
+            or not all(p["reverse"] and p["floor"] == "m20_00_00_00" for p in original["parts"])
+            or receipt["map"] != "m20_00_00_00" or receipt["endMap"] != receipt["map"]
+            or receipt["variant"] or row["guide"] != route["guide"]):
+        raise ValueError(f"Changed well approach: {key}")
+    survey = row["wellDoor"]
+    climb, door = receipt["gaps"]
+    above, shaft, bank = original["parts"]
+    anchors = [above["anchors"][-1], shaft["anchors"][0], shaft["anchors"][-1], bank["anchors"][0]]
+    faces = [spans[0]["faces"][-1], spans[1]["faces"][0], spans[1]["faces"][-1], spans[2]["faces"][0]]
+    record, stamp = survey["climb"]
+    evidence = content_digest([route["origin"], route["sources"], anchors, faces, [climb, door],
+                               record, survey["threshold"], original["links"]])
+    if (evidence != "e7f66de790f121570053530bb6bfc54e5c02281883caee88a70f4698283c6e5a"
+            or evidence != survey["evidence"] or stamp != return_climb(receipt["map"], climb, record)):
+        raise ValueError(f"Unverified well ladder or gate: {key}")
+    receipt["gaps"] = [dict(climb, returnClimb=survey["climb"]), dict(door, returnThreshold=survey["threshold"])]
+    return dict(original, links=[dict(link, reverse=True) for link in original["links"]])
+
+
 def _rebuild(route, row, original):
     key = route["id"]
-    surveys = ("openingSide", "passagePrefix", "branch", "stepDetour", "caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam",
+    surveys = ("wellDoor", "openingSide", "passagePrefix", "branch", "stepDetour", "caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam",
                "landing", "ladder", "ladderEvents", "descent", "corridor")
     returns = row.keys() & {"returnRides", "returnClimbs"}
     if returns and (len(returns) != 1 or not row.keys() & {"ladder", "ladderEvents", "liftEvents"}):
@@ -1662,6 +1715,8 @@ def _rebuild(route, row, original):
     if (route.get("returnParts") or route.get("retrace") or route["receipt"].get("approachOnly")
             or not gaps or len(gaps) + 1 != len(parts)):
         raise ValueError(f"Unexpected pickup structure: {key}")
+    if "wellDoor" in row:
+        return _well_door(route, row, original)
     if "openingSide" in row:
         return _opening_side(route, row, original)
     if "passagePrefix" in row:
@@ -1794,11 +1849,21 @@ def register_pickups(records, catalog, featured, *, stationary=None):
     if exits and content_digest(exits) != "40faecf5176f73008227da0aa93ebfc629a2b03533096aeb55bc57d0407ef53c":
         raise ValueError("Changed moving platform roster")
     sequences = {key: row for key, row in records.items() if "platformSequence" in row}
-    if sequences and content_digest(sequences) != "6cfe3990fdc98cd28625b7e21c5e14f18df35e5256f571595aaed11966c38869":
+    rosters = {
+        26: "fc21b2a77430ad219c3140d4be19e6907e4f8d6964de545425f72ddf240b6f86",
+        85: "6cfe3990fdc98cd28625b7e21c5e14f18df35e5256f571595aaed11966c38869",
+        111: "e72bb90f68e300eec56a9f34a5a4094c8503da333271a0edf2016a6d6bb09b5e",
+        9: "af7df71d2520af064b403424820467cf028a3ee450da769429a04ff4213a4f43",
+        120: "007045adb9442fef8856e407da28cecaa3dceb4ff88e0c099462139ee049002b",
+    }
+    if sequences and content_digest(sequences) != rosters.get(len(sequences)):
         raise ValueError("Changed platform sequence roster")
     stops = {key: row for key, row in records.items() if "liftLanding" in row}
     if stops and content_digest(stops) != "db3fffa720021aaaaba7f230edbdeb5e5c5b725b1b5055d2c2ca22aeb34f792f":
         raise ValueError("Changed lift stop survey")
+    wells = {key: row for key, row in records.items() if "wellDoor" in row}
+    if wells and content_digest(wells) != "6fff6a7dd0f98cbd29d81cf15add669439ff8bb1292516aba66a5eca9d79654d":
+        raise ValueError("Changed well survey")
     openings = {key: row for key, row in records.items() if "openingSide" in row}
     if openings and content_digest(openings) != "fe237fd5e95064654d832fe18c5923727d105ab2b597e1d4876e9241d9e84779":
         raise ValueError("Changed pickup roster through opening side")
@@ -1942,6 +2007,8 @@ def apply_pickup(route, stamp, proofs, row):
         kind = gap["reason"]
         if "arenaExit" in row:
             allowed = kind == "encounter_gate" and link["reverse"] == ("returnArena" in row)
+        elif "wellDoor" in row:
+            allowed = kind in {"ladder", "switch_door"} and link["reverse"]
         elif "openingSide" in row:
             allowed = kind == "switch_door" and not link["reverse"]
         elif "passagePrefix" in row:
@@ -1956,7 +2023,7 @@ def apply_pickup(route, stamp, proofs, row):
             allowed = kind in {"native_transfer", "stone_steps"} and not link["reverse"]
         elif "liftEvents" in row:
             allowed = (kind in {"paired_lift", "event_lift", "ladder", "map_edge"}
-                       or (kind == "stone_steps" and "platformSequence" in row and not link["reverse"]))
+                       or (kind in {"stone_steps", "native_transfer"} and "platformSequence" in row and not link["reverse"]))
         elif "groundEvents" in row:
             allowed = kind in {"native_transfer", "stone_steps", "ladder"} or (
                 kind == "map_edge" and (not link["reverse"] or
