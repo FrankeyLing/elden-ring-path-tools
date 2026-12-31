@@ -54,7 +54,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "3e28cfc546875468d1594a59b70402271e149b304be32e50ce7502e28605cd21"
+REVIEW_DIGEST = "18916d45a111031b03c3481552401bfdf515d334a249d6a5de93274837305256"
 
 
 def _vector(values):
@@ -177,6 +177,16 @@ def _collect_conditions(route, restrictions, review, required=()):
             thresholds.extend(([gate, end - 1, end], [gate, end, end - 1]))
             if "opened" in stamp:
                 thresholds.append([f"flag:{stamp['opened']}", end, end - 1])
+    exit_stamp = review.pickups.get(key, {}).get("openedExit")
+    if exit_stamp:
+        # The door can be pushed from outside. A return inside the nave need not cross it.
+        # 玩家可以从门外推门。教堂内的行程只在朝外跨过正门时检查开门记录。
+        gap, = route["receipt"]["gaps"]
+        if (gap.get("returnThreshold") != exit_stamp or exit_stamp["opened"] != 2051458560
+                or gap.get("mechanism", {}).get("flag") != exit_stamp["opened"]):
+            raise ValueError(f"Unbound cathedral exit: {key}")
+        end = len(route["parts"][0]["points"])
+        thresholds.append([f"flag:{exit_stamp['opened']}", end, end - 1])
     well = review.pickups.get(key, {}).get("wellDoor")
     if well:
         # A trip between two swamp sites can stay on the same side of the locked door.
@@ -449,6 +459,41 @@ def _shared_threshold(origin, record, walks, limited, rules, proofs):
     return keys, [approved, record["paths"]]
 
 
+def _path_groups(groups):
+    """Keep a grace's walking network and each portal landing in separate review scopes.
+    分别审核赐福周围的步道和每个传送落点的步道。
+    """
+    if not isinstance(groups, dict):
+        raise ValueError("Invalid shared pickup groups")
+    slots = {}
+    for origin, records in groups.items():
+        if not isinstance(records, list):
+            records = [records]
+        if not records:
+            raise ValueError(f"Empty shared pickup group: {origin}")
+        for record in records:
+            if not isinstance(record, dict):
+                raise ValueError(f"Invalid shared pickup group: {origin}")
+            landing = record.get("landing") if record.get("scope") == "landing" else None
+            if record.get("scope") == "landing" and (not isinstance(landing, str) or not landing):
+                raise ValueError(f"Invalid landing roster: {origin}")
+            if (origin, landing) in slots:
+                raise ValueError(f"Duplicate shared pickup group: {origin}")
+            slots[origin, landing] = record
+    return slots
+
+
+def _append_paths(result, origin, keys, rows):
+    # Rebase local indices only after validation. No helper may reference another scene.
+    # 每组单独验收后再按前组长度调整编号，避免岔路索引指向其他场景。
+    entry = result.setdefault(origin, {"keys": [], "paths": []})
+    if set(keys).intersection(entry["keys"]):
+        raise ValueError(f"Overlapping shared pickup groups: {origin}")
+    offset = len(entry["keys"])
+    entry["keys"].extend(keys)
+    entry["paths"].extend([[offset + n for n in refs] for refs in rows])
+
+
 def register_landings(review, catalog, proofs):
     """Bind the last walkable floor after a portal without granting a walk from its grace.
     登记传送后可步行的最后一层，原赐福不接入这一层的步道。
@@ -456,11 +501,9 @@ def register_landings(review, catalog, proofs):
     groups = review.shared_paths
     if groups is None:
         return
-    if not isinstance(groups, dict) or not all(isinstance(row, dict) for row in groups.values()):
-        raise ValueError("Invalid shared pickup groups")
     selected = {}
     blocked = review.pickups.keys() | review.stationary.keys() | review.departures.keys()
-    for origin, row in groups.items():
+    for (origin, _), row in _path_groups(groups).items():
         if row.get("scope") != "landing":
             continue
         keys = row.get("keys")
@@ -508,37 +551,36 @@ def _shared_paths(review, catalog, rules, *, proofs=None, outlets=None):
     groups = review.shared_paths
     if groups is None:
         return {}
-    if not isinstance(groups, dict):
-        raise ValueError("Invalid shared pickup groups")
-    if not groups:
-        return {}
-    by_origin = {origin: {} for origin in groups}
+    slots = _path_groups(groups)
+    walks_by_group = {slot: {} for slot in slots}
     landings = {}
     for source in catalog["sources"]:
         for site in source["sites"]:
             access = site["access"]
-            if access["origin"] not in by_origin:
+            origin = access["origin"]
+            if origin not in groups or access["level"] not in ("walk", "local"):
                 continue
-            group = groups[access["origin"]]
-            landing = isinstance(group, dict) and group.get("scope") == "landing"
-            if access["level"] == ("local" if landing else "walk"):
-                if landing and access.get("landing") != group["landing"]:
+            slot = (origin, access.get("landing"))
+            if access["level"] == "local":
+                if not slot[1] or slot not in slots:
                     raise ValueError("Mismatched pickup landing")
-                if landing:
-                    landings.setdefault(access["origin"], []).append([source["sourceId"], site])
-                by_origin[access["origin"]][access["routeId"]] = site["position"]["layer"]
+                landings.setdefault(slot, []).append([source["sourceId"], site])
+            elif slot[1] is not None:
+                raise ValueError("Unreviewed local pickup")
+            elif slot not in slots:
+                continue
+            walks_by_group[slot][access["routeId"]] = site["position"]["layer"]
     result = {}
     one_way = set(rules["oneWay"])
     via = rules.get("returnVia", {})
     limited = set(rules["gates"]) | rules["terrain"].keys() | rules.get("thresholds", {}).keys()
-    for origin, record in groups.items():
+    for slot, record in slots.items():
+        origin, _ = slot
         # A changed helper, new one-way branch or conditional path needs a fresh survey.
         # 辅助路线发生变化、新增单向支路或出现门禁时，必须重新复核整组。
-        walks = by_origin[origin]
+        walks = walks_by_group[slot]
         starts = one_way.intersection(walks)
         helpers = set().union(*(via.get(k, ()) for k in starts))
-        if not isinstance(record, dict):
-            raise ValueError(f"Invalid shared pickup group: {origin}")
         if record.get("scope") == "landing":
             # The signed record covers the whole trace. Only the last reversible span is indexed.
             # 审核记录绑定整条轨迹，索引只引用最后一段双向地面。
@@ -546,17 +588,27 @@ def _shared_paths(review, catalog, rules, *, proofs=None, outlets=None):
             if (not keys or keys != record["keys"] or starts or limited.intersection(keys)
                     or via.keys() & walks.keys() or rules["returns"].keys() & walks.keys()):
                 raise ValueError(f"Invalid local pickup group: {origin}")
-            bindings = sorted(landings[origin], key=lambda pair: pair[1]["siteId"])
+            bindings = sorted(landings[slot], key=lambda pair: pair[1]["siteId"])
             approved = [bindings, [proofs[k] for k in keys], record["paths"]]
         elif record.get("scope") == "threshold":
             if starts:
                 raise ValueError(f"One-way pickup at threshold: {origin}")
             keys, approved = _shared_threshold(origin, record, walks, limited, rules, proofs)
-        elif record.get("scope") == "reversible":
-            # The group has no gated path or outlet. Every selected span must work both ways.
-            # 组内仅收录无条件双向取物路，逐段核对往返权限。
+        elif record.get("scope") in ("reversible", "openedExit"):
+            # A door with a working handle outside grants an exit only after it has opened.
+            # 正门只能从外面推开，向外跨过门槛时必须核对开门记录。
             keys = sorted(walks)
-            if (not keys or starts or limited.intersection(keys) or via.keys() & walks.keys()
+            exits = {k for k in keys if "openedExit" in review.pickups.get(k, {})}
+            if record["scope"] == "openedExit":
+                rows = {k: review.pickups[k] for k in sorted(exits)}
+                if (content_digest(rows) != "4cd181d724f1ef997446a36fef1052822f5c0fee2d918aea82a32e763c37280a"
+                        or rules["returns"].keys() & walks.keys()
+                        or (rules["terrain"].keys() | rules["gates"].keys()) & walks.keys()
+                        or any(rules["thresholds"].get(k) != [["flag:2051458560", 3, 2]] for k in exits)):
+                    raise ValueError(f"Changed cathedral exit: {origin}")
+            elif exits:
+                raise ValueError(f"Missing exit policy: {origin}")
+            if (not keys or starts or limited.intersection(keys) != exits or via.keys() & walks.keys()
                     or set(record) != {"paths", "evidence", "scope"} or not proofs
                     or not walks.keys() <= proofs.keys()):
                 raise ValueError(f"Invalid reversible pickup group: {origin}")
@@ -567,9 +619,12 @@ def _shared_paths(review, catalog, rules, *, proofs=None, outlets=None):
                         or not all(p["forward"] and p["reverse"] for p in proof["links"])):
                     raise ValueError(f"Incomplete reversible pickup proof: {key}")
             approved = [[[k, proofs[k], review.pickups.get(k)] for k in keys], record["paths"]]
+            if exits:
+                for row in approved[0]:
+                    row.append(rules["thresholds"].get(row[0]))
         elif limited.intersection(walks) or not starts or not helpers:
             raise ValueError(f"Invalid shared pickup group: {origin}")
-        elif record.get("scope") in ("catalog", "outlet"):
+        elif record.get("scope") in ("catalog", "outlet", "guardedOutlet"):
             # A complete group includes ordinary two-way paths and landings with no way out.
             # Bind each to its rebuilt proof, any changed survey and the exact return policy.
             # 整组索引包含普通双向路和无出口站位。逐条绑定重建凭据、复测记录和返程规则。
@@ -578,11 +633,12 @@ def _shared_paths(review, catalog, rules, *, proofs=None, outlets=None):
                     or any(proofs[k]["routeId"] != k for k in keys)):
                 raise ValueError(f"Incomplete pickup proofs: {origin}")
             approved = [[k, proofs[k], review.pickups.get(k), k in starts, via.get(k)] for k in keys]
-            if record["scope"] == "outlet":
+            if record["scope"] in ("outlet", "guardedOutlet"):
                 # A crossing remains a one-way exit. Only pickup tracks may be branch helpers.
                 # 赐福通道仍是单向出口，岔路索引只能引用取物轨迹。
                 pins = (outlets or {}).get(origin, {})
-                if not helpers <= _PICKUP_OUTLETS.keys() or helpers & limited:
+                guarded = record["scope"] == "guardedOutlet"
+                if not helpers <= _PICKUP_OUTLETS.keys() or (not guarded and helpers & limited):
                     raise ValueError(f"Invalid shared pickup outlet: {origin}")
                 for key in starts:
                     reachable = {ref for pin, _ in _return_anchors(proofs[key], leaving=True)
@@ -590,6 +646,15 @@ def _shared_paths(review, catalog, rules, *, proofs=None, outlets=None):
                     if reachable != set(via.get(key, ())):
                         raise ValueError(f"Unmatched pickup outlet: {key}")
                 signed = [[k, _PICKUP_OUTLETS[k]] for k in sorted(helpers)]
+                if guarded:
+                    # The arena exit stays closed until its fight is won. Bind the whole route and its gate together.
+                    # 战斗结束前不得借用战场出口。单向赐福路线和通行条件须同时与凭据吻合。
+                    if (helpers != {"grace-3fcfa9d8593b75"} or origin != "grace_nokron_eternal_city"
+                            or starts != {"walk-e8e24b0de237a9"} or any(
+                                rules["gates"].get(k) != ["flag:12020850"] or k in rules["terrain"]
+                                or k in rules.get("thresholds", {}) or k in rules.get("returns", {}) for k in helpers)):
+                        raise ValueError(f"Invalid guarded outlet: {origin}")
+                    signed = [[k, stamp, rules["gates"][k]] for k, stamp in signed]
                 approved = [approved, signed, record["paths"]]
             elif not helpers.issubset(walks):
                 raise ValueError(f"Invalid shared pickup group: {origin}")
@@ -608,7 +673,7 @@ def _shared_paths(review, catalog, rules, *, proofs=None, outlets=None):
             if (not isinstance(refs, list) or any(type(n) is not int or not 0 <= n < len(keys) for n in refs)
                     or refs != sorted(set(refs)) or index in refs):
                 raise ValueError(f"Invalid pickup helper: {keys[index]}")
-        result[origin] = {"keys": keys, "paths": rows}
+        _append_paths(result, origin, keys, rows)
     return result
 
 

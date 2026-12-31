@@ -124,6 +124,19 @@ def _return_bypass(route, row, prior, steps):
     if "returnLeap" in new:
         # Only the two measured jumps are reversible. The original cliff remains a one-way drop.
         # 只有经踏石的两次实测跳跃能往返，原断崖仍然只能向下跳。
+        if old["reason"] == "stone_steps":
+            prior, rubble = old["stones"], new["stones"]
+            # The original leap stays one-way. Only the new pair of measured faces supports a return.
+            # 原碎石堆的跳法保留单向限制。往返只允许使用新测的两处地形面。
+            if (route["origin"] != "grace_nokron_eternal_city" or row["stepDetour"]["adjoining"]
+                    or prior["map"] != "m12_07_00_00" or rubble["map"] != prior["map"]
+                    or prior["part"] != "AEG230_748_1001" or rubble["part"] != prior["part"]
+                    or prior["kind"] != "leap" or rubble["kind"] != "leap"
+                    or prior["faces"] != [5393, 6172] or rubble["faces"] != [6834, 6978]
+                    or old["end"] != [831.4551, -583.3477, 1217.0015] or old["start"] != [831.2175, -583.582, 1214.5193]
+                    or new["end"] != [832.0273, -583.234, 1216.6516] or new["start"] != [830.9205, -583.582, 1214.1718]):
+                raise ValueError(f"Invalid rubble bypass: {key}")
+            return True
         edge, stone = old["transition"], new["stones"]
         if edge["map"] == "m60_36_54_00":
             # Follow the two measured jumps over the western rock. The cliff keeps its one-way flag.
@@ -378,17 +391,20 @@ def rebuild_detour(route, row, original, check_stances, check_stone):
     steps, parts = detour["steps"], detour["parts"]
     sluice = "sluice" in detour
     jump = any(g["reason"] == "stone_steps" for g in steps)
+    rubble = jump and len(prior) == len(steps) == 1 and prior[0]["reason"] == "stone_steps"
+    if rubble and not ("returnLeap" in steps[0] and _return_bypass(route, row, prior, steps)):
+        raise ValueError(f"Unreviewed replacement leap: {key}")
     if (not original["canDepart"] or not all(link["forward"] for link in original["links"])
             or not all(p["reverse"] for p in original["parts"]) or not prior or not steps
             or len(steps) + 1 != len(parts) or len(parts) != len(detour["anchors"])
-            or (not sluice and any(g["reason"] != "native_transfer" for g in (prior if jump else prior + steps)))
+            or (not sluice and not rubble and any(g["reason"] != "native_transfer" for g in (prior if jump else prior + steps)))
             or not (_sluice_trigger(route, row) if sluice else _cave_encounter(route, row))
             or any(receipt.get(k) for k in ("walls", "locks", "portcullis", "crossMap", "approachOnly"))
             or route["guide"]["length"] != row["priorMeters"] or route.get("fieldVerified")
             or route.get("returnParts") or route.get("retrace")):
         raise ValueError(f"Unregistered low crossing: {key}")
 
-    bypass = _rampart_bypass(route, row, prior, steps) or _return_bypass(route, row, prior, steps)
+    bypass = rubble or _rampart_bypass(route, row, prior, steps) or _return_bypass(route, row, prior, steps)
     sources = route["sources"] if jump or bypass else _verified_sources(route, row, prior, steps)
     floors = []
     for part, anchors in zip(parts, detour["anchors"], strict=True):

@@ -245,6 +245,21 @@ def return_ride(tile, gap, record):
     """Bind a second ride to the same driver and both original stations.
     将返程绑定到同一套升降机驱动事件以及原有的两处站位。
     """
+    if "compositeStop" in record or "platformStep" in record:
+        # Both cabins use the same shaft. Each pair of landings has its own trigger boxes.
+        # 两部轿厢共用一座竖井，每对停靠点都要核对各自的触发区。
+        _require(content_digest([tile, gap, record]) in {
+            "84c9a5523c4851614297daf3ad5e52d6639be27cc49d42771dda05be9ece409b",
+            "6bac064d216bc735d52737878a04ae039663dc34fc4062b22d77d42b962dd5d2",
+            "c8656daf82b68a58521cb161154595c06408994431b35fba6a9af1440ce7c5f8",
+        }, "Unverified cabin stop")
+        back = dict(gap, end=gap["start"], start=gap["end"], height=-gap["height"])
+        if gap["reason"] == "paired_lift":
+            back["landmarks"] = gap["landmarks"][::-1]
+        else:
+            back["mechanism"] = dict(gap["mechanism"], reverse=True)
+        controller = "52168a8d57872c18a13d70f0e19d305eaffe5276a04e55a324e6f72daba0c965"
+        return content_digest([tile, gap, back, record, controller])
     validate_ride(tile, gap, record)
     action = gap.get("mechanism") or {}
     _require(not any(key in source for source in (gap, action)

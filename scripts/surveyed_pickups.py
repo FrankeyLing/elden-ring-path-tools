@@ -609,6 +609,7 @@ def _projected_crossing(route, index, gap, event):
 # Verified crossings can be shared by routes that land on the same two faces.
 # 只有起落地形面完全相同的路线才能复用已核验的动作。
 _STONE_SURVEYS = LANDING_SURVEYS | frozenset({
+    "df644b0b73e763728a19434c30e7a55d6a3d59d79736ab40672cee4e9e919a7e",
     "6228ba768a43d598310ec1315dbbd8dd2fc18fc5ce53e5e5177ec3600f79b39e",
     "551afd660abf09e6a3607f26c7ae55ad763b543ef4d6340135c9209dc218caf3",
     "0e6c1c12bf8113856c66d0a2a9a1c9186a67a3fc112df74f8209741fe21cc0eb",
@@ -1198,6 +1199,21 @@ _PLATFORM_SEQUENCES = frozenset({
 })
 
 
+def _cabin_departure(row):
+    """Keep the outward sequence intact when adding separately verified upward rides.
+    返程凭据单独核对，原有去程的每一步都须保留。
+    """
+    if "returnRides" not in row:
+        return row
+    if row.get("platformSequence") not in {
+        "8c0712ae8791f4c44cbad2ef9ebac38b390eef032efbb7038747887f7d7cccf0",
+        "37a1a6c7c73e1ae38ef956aa0d96fe8bfaabb20cdf8d7a8f398af5b3a0923519",
+        "990b18d7b0e556de68d3dd14502e1254ecc1a7feb0215fcf6e2999397da19c72",
+    }:
+        raise ValueError("Unverified cabin sequence")
+    return {k: v for k, v in row.items() if k != "returnRides"}
+
+
 def _platform_sequence(route, proof, row):
     key, receipt, parts = route["id"], route["receipt"], proof["parts"]
     anchors = [[a["anchors"][-1], b["anchors"][0]] for a, b in zip(parts, parts[1:])]
@@ -1293,7 +1309,7 @@ def _check_lifts(route, proof, row):
             or any(receipt.get(k) for k in ("crossMap", "locks", "walls", "portcullis"))):
         raise ValueError(f"Unverified lift walk: {key}")
     if "platformSequence" in row or any("platformStep" in e or "compositeStop" in e or "timedDrop" in e for e in row["liftEvents"]):
-        _platform_sequence(route, proof, row)
+        _platform_sequence(route, proof, _cabin_departure(row))
     rides = 0
     for i, (gap, link, cue, record) in enumerate(zip(
             receipt["gaps"], proof["links"], steps, row["liftEvents"], strict=True)):
@@ -1866,14 +1882,14 @@ def _return_links(route, row, original):
     return dict(original, links=links)
 
 
-# Only the approach from the push side is surveyed. The door flag records its state, not a key requirement.
-# 只登记从可推开的一侧进门的走法。门的状态标记记录是否开门，进门不需要钥匙。
+# Only the outside has a working handle. Check the opened state on the way out.
+# 玩家只能从门外推开正门，离开时要核对这扇门的开启记录。
 _OPENING_SIDE = "a060fef7b1198364c3714043fd7c1aa38077830dee8e5bd98e63c9adc1ca078a"
 
 
 def _opening_side(route, row, proof):
     receipt, parts, key = route["receipt"], route["parts"], route["id"]
-    if (set(row) != {"original", "origin", "sites", "guide", "openingSide"}
+    if (set(row) - {"openedExit"} != {"original", "origin", "sites", "guide", "openingSide"}
             or len(parts) != 2 or len(proof["links"]) != 1 or len(proof["parts"]) != 2
             or not proof["canDepart"] or not all(p["reverse"] for p in proof["parts"])
             or any(receipt.get(k) for k in ("variant", "crossMap", "locks", "trigger", "walls", "portcullis"))
@@ -1893,7 +1909,14 @@ def _opening_side(route, row, proof):
             or cue[:2] != [0, len(outside["points"]) - 1] or cue[4:6] != [gap["detail"], gap["cue"]]
             or row["openingSide"] != {"door": door["gate"]["entity"], "flag": door["flag"], "evidence": stamp}):
         raise ValueError(f"Changed doorway crossing: {key}")
-    return proof
+    if "openedExit" not in row:
+        return proof
+    exit_stamp = row["openedExit"]
+    if exit_stamp != {"door": door["gate"]["entity"], "opened": door["flag"],
+                     "evidence": "b79025ebc5c4c4ce35b34510695e71535447e4abbd8eba980ecce3f4799bd546"}:
+        raise ValueError(f"Changed exit latch: {key}")
+    receipt["gaps"] = [dict(gap, returnThreshold=exit_stamp)]
+    return dict(proof, links=[dict(link, reverse=True)])
 
 
 # The cellar exists on two terrain sheets. Each has its own faces and event archive.
@@ -1961,6 +1984,8 @@ def _rebuild(route, row, original):
     returns = row.keys() & {"returnRides", "returnClimbs"}
     if returns and (len(returns) != 1 or not row.keys() & {"ladder", "ladderEvents", "liftEvents"}):
         raise ValueError(f"Missing return evidence: {key}")
+    if "openedExit" in row and "openingSide" not in row:
+        raise ValueError(f"Missing opening-side survey: {key}")
     if "returnCoast" in row and "alignedSeam" not in row:
         raise ValueError(f"Missing original coast seam: {key}")
     if "returnArena" in row and "arenaExit" not in row:
@@ -2133,6 +2158,11 @@ def register_pickups(records, catalog, featured, *, stationary=None):
     if measured and content_digest(measured) != "36429091e3995713779016dcf282d81a3e8150ce9a1909bfe745cbbd7afb2a41":
         raise ValueError("Changed measured pickup roster")
     sequences = {key: row for key, row in records.items() if "platformSequence" in row}
+    cabins = {key: row for key, row in sequences.items() if "returnRides" in row}
+    if cabins:
+        if content_digest(cabins) != "2ba3da80ce88e39537641c500baecebb7bfc75f5f171a53c6851d378ed6805d7":
+            raise ValueError("Changed upper cabin returns")
+        sequences.update({key: _cabin_departure(row) for key, row in cabins.items()})
     rosters = {
         26: "fc21b2a77430ad219c3140d4be19e6907e4f8d6964de545425f72ddf240b6f86",
         85: "6cfe3990fdc98cd28625b7e21c5e14f18df35e5256f571595aaed11966c38869",
@@ -2163,7 +2193,10 @@ def register_pickups(records, catalog, featured, *, stationary=None):
     if grotto and content_digest(grotto) != "7d7209c9100a33b706abea14cb9bfdbc57d080268e44233ffd45e409ac8c3aca":
         raise ValueError("Changed grotto pickup roster")
     openings = {key: row for key, row in records.items() if "openingSide" in row}
-    if openings and content_digest(openings) != "fe237fd5e95064654d832fe18c5923727d105ab2b597e1d4876e9241d9e84779":
+    if openings and content_digest(openings) not in {
+        "fe237fd5e95064654d832fe18c5923727d105ab2b597e1d4876e9241d9e84779",
+        "4cd181d724f1ef997446a36fef1052822f5c0fee2d918aea82a32e763c37280a",
+    }:
         raise ValueError("Changed pickup roster through opening side")
     shared = {key: row for key, row in records.items() if "passagePrefix" in row}
     if shared and content_digest(shared) != "69dd4bc64f83d05d92cefd74f8ecfd969f94b4939fb3344b194224d52849859d":
@@ -2331,7 +2364,7 @@ def apply_pickup(route, stamp, proofs, row):
         elif "wellDoor" in row:
             allowed = kind in {"ladder", "switch_door"} and link["reverse"]
         elif "openingSide" in row:
-            allowed = kind == "switch_door" and not link["reverse"]
+            allowed = kind == "switch_door" and link["reverse"] == ("openedExit" in row)
         elif "passagePrefix" in row:
             allowed = kind in {"native_transfer", "stone_steps"}
         elif "branch" in row:
