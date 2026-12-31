@@ -13,7 +13,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "95fc082cade5ee1c0ef470adc8393814a9480f296a85d992c692bc13bf12e072"
+REVIEW_DIGEST = "0a319e7df181148b3ecfc8a6fc4043ac02acc7ed66927da68f028492d6737ddf"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -473,12 +473,16 @@ def register_approaches(records, registries, proofs, frames, *, pickups=None):
 # A one-way crossing can receive a pickup only on the signed downhill span.
 # 取物路线只能在通过核验的下坡路段接入单向通道。
 _PICKUP_OUTLETS = {
+    "grace-494730aab532fa": "c8ebb55a372d510fcf6d2674e467dd8e249c02adade579f974f4f4984bba6dce",
+    "grace-68fe3e44c9ad4f": "6d244936cb77e85b624e7ca01361b7c201e425954128b772bbf877f80a7c8317",
+    "grace-a05bf539342577": "0ec7e3cce57f9346e996003a0a3709c8b000fcd203274f5ab0a187f51158f658",
+    "grace-bf0fcc058bf38e": "38bb4519d22f5d581af1d882cc99f6b1deef0346c83c9bf8512da4c36c394ff2",
     "grace-9c80130937db58": "a2e765b65e4c3c7d4b0a1bf8cfcf15ee0c2b66c990b2d3509f1cc254229f5295",
     "grace-2dec7740edfc10": "5f0d9db3ec9651c6b7feb58cfc7d1edb7337cad806433266e4a3a09a34b56884",
-    "grace-31c2820694c092": "0e0662976355cd8eb90d40356c2e568e4efb28f7bdc2a2f47d59b7a6752ddc5d",
+    "grace-31c2820694c092": "849b83349210682b232adac5683af94cb19ee6a736f144c2d29f496edec33cdc",
     "grace-3dd26440e1a362": "2ed61bb2f60c5d970119076f64840c58a6cec17035881027a9915cbd94289d96",
     "grace-3fcfa9d8593b75": "131fccab626455d091200db89491d888b5754f36bd00b3fe0035ffdd5ac245db",
-    "grace-42bd89eb900728": "1d4ec66be991f0248daf2c44636d218e40531864f910b72c1931f010ac63ee96",
+    "grace-42bd89eb900728": "01710089381d793cffd829413bebead7d8a23e57e2cbba986c066f3a24739da0",
     "grace-5b98d2d871902d": "2eb70e6b433d2f6ba25781ce9af82c423a6cd3037ebf2ebd36a4f9e3455f1a82",
     "grace-606ceafffe5b70": "98596dd44d63e641d61611eb4b2a909a2ee9998ce5441bffd1214d9c94de64a2",
     "grace-6dd0de1bf8eae1": "fa23253d129681c28e3ac061ee3158aec7cfdc434c3dc618139eb33563fbd828",

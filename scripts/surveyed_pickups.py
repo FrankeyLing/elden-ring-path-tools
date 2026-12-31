@@ -817,6 +817,45 @@ def _stone_survey(route, index, gap, survey):
     return survey
 
 
+# Each signature covers the shared approach through the first footfall after a jump.
+# 每份签名都覆盖两条路线的共同路段，直到分岔前最后一次跨越的落脚点。
+_PASSAGE_PREFIXES = frozenset({
+    "e9b7a5729561eea9a00ee075a85eb3004078c2f19ee3be594092f4f698fa4cc5",
+    "eff67ba81145b5fec931182ad179e2b7854242eba2e92270ad08c0f4ca4a9386",
+    "01c2b4ee3d98cbb5187aaf6238b27b17c812cf7e26833bf7eec42aa9955913fc",
+    "df5584ac2d344de24160160a8ce26979f9845e9dc6508ffe23fdb6a8709b0e1c",
+    "25790e4787e8d25f3e6a258f8fb87441a1bfdb4aa81d69e65316a449b43085a6",
+    "ab19346a13809132cef0386ddf1c82940a9c567419ac461406508dea4eba449e",
+    "e5e9810a257c916d5a5cb62f74dcf72e97475a4557e184e6fdc29b7f6c980261",
+    "2e63f74639abcdd8f91796e223aa62d3d90b70f7e20e68bc5a8dfb40ea11b6b4",
+    "c3fd25731a89b2d91a570d0ded348feddb89a1d32b50d8ce576757d7e2c83855",
+    "3d43df93f355fd3795348abb6c59404f6939eba87c044d53a90fa3f5962fafed",
+    "ade08accff4410b5b0cf4c421406cbf20c839551e399191a63ac17636bdc503f",
+    "7b9cd401fe175672d528a9ef24097ce36f0a6d7e4999c554d3471c0fb0c48a37",
+    "804f8f5ff1e6588fca61bf934e54a6e75aa05e3fccb009f92e9f041c554f74ee",
+    "c48dce1776e64d6e431a4307de5ec68b30c1ef94c9a9bec1f1c0901f7feb9c45",
+})
+
+
+def _passage_prefix(route, row, proof):
+    key, parts, receipt = route["id"], route["parts"], route["receipt"]
+    if (not proof["canDepart"] or not all(p["reverse"] for p in proof["parts"])
+            or not any(not step["reverse"] for step in proof["links"])
+            or any(receipt.get(name) for name in ("crossMap", "locks", "trigger", "walls", "portcullis"))
+            or row["guide"] != route["guide"] or row["guide"]["length"] != walk_meters(parts)):
+        raise ValueError(f"Invalid passage pickup: {key}")
+    # Wording can differ between guides. Bind actual movement and both permitted directions.
+    # 取物与赐福指引的措辞可能不同，核对时以动作数据和双向通行许可为准。
+    actions = [{k: v for k, v in gap.items() if k not in ("detail", "directions", "cue", "forwardOnly")}
+               for gap in receipt["gaps"]]
+    last, floor = parts[-1], proof["parts"][-1]
+    stamp = content_digest([row["passagePrefix"], route["origin"], parts[:-1], actions, proof["links"],
+                            last["faces"][0], last["points"][0], floor["floor"], floor["anchors"][0]])
+    if stamp not in _PASSAGE_PREFIXES:
+        raise ValueError(f"Changed pickup junction: {key}")
+    return proof
+
+
 def _ground_events(route, proof, surveyed=()):
     """Validate each action against the original directed connection.
     每个动作均与原有连接凭据逐项核对方向。
@@ -1418,7 +1457,7 @@ def _return_links(route, row, original):
 
 def _rebuild(route, row, original):
     key = route["id"]
-    surveys = ("branch", "stepDetour", "caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam",
+    surveys = ("passagePrefix", "branch", "stepDetour", "caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam",
                "landing", "ladder", "ladderEvents", "descent", "corridor")
     returns = row.keys() & {"returnRides", "returnClimbs"}
     if returns and (len(returns) != 1 or not row.keys() & {"ladder", "ladderEvents", "liftEvents"}):
@@ -1440,6 +1479,8 @@ def _rebuild(route, row, original):
     if (route.get("returnParts") or route.get("retrace") or route["receipt"].get("approachOnly")
             or not gaps or len(gaps) + 1 != len(parts)):
         raise ValueError(f"Unexpected pickup structure: {key}")
+    if "passagePrefix" in row:
+        return _passage_prefix(route, row, original)
     if "branch" in row:
         return rebuild_branch(route, row, original)
     if "stepDetour" in row:
@@ -1559,6 +1600,9 @@ def register_pickups(records, catalog, featured, *, stationary=None):
     stationary = {} if stationary is None else stationary
     if records.keys() & stationary.keys():
         raise ValueError("Conflicting pickup reviews")
+    shared = {key: row for key, row in records.items() if "passagePrefix" in row}
+    if shared and content_digest(shared) != "69dd4bc64f83d05d92cefd74f8ecfd969f94b4939fb3344b194224d52849859d":
+        raise ValueError("Changed pickup roster on shared passages")
     selected = defaultdict(dict)
     for source in catalog["sources"]:
         for site in source["sites"]:
@@ -1693,6 +1737,8 @@ def apply_pickup(route, stamp, proofs, row):
         kind = gap["reason"]
         if "arenaExit" in row:
             allowed = kind == "encounter_gate" and link["reverse"] == ("returnArena" in row)
+        elif "passagePrefix" in row:
+            allowed = kind in {"native_transfer", "stone_steps"}
         elif "branch" in row:
             allowed = kind in {"native_transfer", "stone_steps", "ladder", "switch_door"} and not link["reverse"]
         elif "stepDetour" in row:
