@@ -85,6 +85,13 @@ def _check_stands(gap, departure, landing, *, destination_frame=False):
 # Each digest covers one exact gap and its independent return sweep on both collision layers.
 # 每份摘要锁定一次跳跃及其反向轨迹在两档碰撞模型上的复测结果。
 _LEDGE_RETURNS = {
+    "5ed6c6e34c922ddb79697890501bb2afac35523de61f3c12c2b54dbddaddc4ba",
+    "81485f1f9cd855c4e227a2a4ecc9eeed0fb97f042f17267f3ef89f50eecbc6a5",
+    "97bdd14327f8e5b886f727a7f1331d905627477fcbfb7d8e3558c0be928fbb93",
+    "f065c41edb3184533d866345bb8844be8fe90d651ebf086229feebc75276da93",
+    "6c74a910c5b5d183d84ee80afefc5d8e89cdedcca11f7a6a26c58e7622423fef",
+    "84ce6a2aac9d973d464f1a97fb0196709311082a79e3a221429738f494334d3e",
+    "afe9cf47a5334853c6025f9bc92240343383b9d5fe3e7a5fc26295b75be0b2cc",
     "9612e6798f0eb34ee6955ee8aa954abb0c75bdcfbe8c887ca6c60f4be4707b2c",
     "d9366ba908a8d58d0544b986f3cf78c84b6f0c458e47b9a0c9c312e6abf3609a",
     "1f9fe7983c52cca5c5d1e4f054cb3a68f305ead7226f58ee4a8699b5c1c48ac7",
@@ -99,6 +106,16 @@ _THRESHOLD_RETURNS = {
     "a77d2a0c13353463512f8d30de79cbcd48884535bb67909a9ae88c4aee746b9c",
     "c2ba26c4adf3ce07863b4b346141a46e30ea62c63cb044139e21a5116b304f10",
     "ea69893b63711a64dae0f72c8ba1739b9d594d135162a33771d657954e2a1e5f",
+}
+
+
+# Each signature pairs a complete outward crossing with its return survey and victory event.
+# 每份摘要同时绑定去程穿门动作、返程测量和战斗胜利事件。
+_ARENA_RETURNS = {
+    "3f5efa37bcaf6577cf4c2b1fec52edd359a4e8a6fbaafa66910128e6bb8587de",
+    "83713700fe6cbff4c6c59bd540ae803b1f0b454228dc8e27ec0e5a5edf411ab0",
+    "8f3ab369cda2aea872970099be87bd63fa7c612f91f45c234fde2f0fd2c25d8a",
+    "a46edc962976ee7d71c9349eb295e7078ae0142131d239937148864c13863b28",
 }
 
 
@@ -149,6 +166,11 @@ def transfer(gap, left, right, *, reversible_seam=False):
         action = gap.copy()
         stamp = action.pop("returnThreshold")
         _require(content_digest([action, stamp]) in _THRESHOLD_RETURNS, "unverified doorway return")
+        reverse = True
+    if "returnArena" in gap:
+        action = gap.copy()
+        stamp = action.pop("returnArena")
+        _require(content_digest([action, stamp]) in _ARENA_RETURNS, "unverified arena return")
         reverse = True
     row = {"kind": kind, "forward": kind not in ("different_level", "separate_floor"),
            "reverse": reverse, "meters": 0, "rise": rise}

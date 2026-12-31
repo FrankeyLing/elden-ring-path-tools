@@ -1029,25 +1029,78 @@ _LEDGE_JUMPS = frozenset({
 })
 
 
+# Bind each uphill approach to a separately swept return over the same rock.
+# 每条上跳路线都绑定同一处岩沿的独立返程测量。
+_PAIRED_JUMPS = frozenset({
+    "32e4797763b61e3b292fc7cfb5ad284c0a3d16fd07ad35ac903493a92aa9a8a4",
+    "46b41a1f7d934d06dfc3c52c042e9cddb0fb4c2b1b761925f37be3500b27ab48",
+    "5338447a1c8fe9e3419366f8ce8df1b18ebd97f438355af584a518360d3365da",
+    "6c105bdd51b1ce9747cbc29916df1f2ca0b63978c470cb83272784cbfda7401e",
+    "6ca6b4f7e18e4155509a366a584c4119fb3bc289b529ae7d89debeedffbeb5be",
+    "91c801ef05c49c41d293665ed478ff72c5c073fe048acd266bdd9f6fb473c937",
+    "9e7f97698ecf2fb0732c20ee504b435d165381f4922a79f547e482cbeabf41cb",
+    "04252382f309102f34d2f675100cc22c2297f6b30955aa3f8d1ba5fcc53a02dc",
+    "064932b9e92b34abd896f2302c7ca3d83cb0a199292e080247d79057fb01321e",
+    "0bade319524afda149595197798c0fc16722bca3105b7a1e645da8192547e48d",
+    "11efa185cbf6563a971ee38ac03bc056020da8ce9a81e1c6c432341a1ce492e9",
+    "1bce490fece126ca2a326c71bd6c985dfeda1107b59109836fa33b95e85145cf",
+    "1cc9af2d2089882cd25e68e11f030e5096184d79f3a8d986a8bf391d7f87aebb",
+    "1cf5b167dd101d15ab4e2a214822648550805b3a2fa1c69247901874a9463e3a",
+    "1f2791805d186ab2a4355ff3bdaaafa601614922955b57faa3fcad70772c7616",
+    "33d6218c9b3765210604c4927818358a52bce093dd233a70ca377a536f8c80d1",
+    "34fbf2facf045ce54e796c0a67bdb30051f2dac33074936209091eb03d79385f",
+    "3ca74a804b3a5b10e8ed0d53b29edc56f29e8943cde3c90d279e73f8c6031966",
+    "3f08762ebe80c9c6de6526d311e742d472eb07e00ae97e45cacc17348a986b45",
+    "3f0a4779e98927da0fd4a1a3e69dd52653ba6f8cd28bbe4d249f68c9a1ef7c54",
+    "4d099445e48a08e482fa26aa5be034f4f8e161b8052c35f3b73711dafee2d752",
+    "521cea1c1c01a232b3144bc79478145e48128769ca7a7afbf2725c59d1476908",
+    "524fa316aa61177fac17c708b9cb96c7e9b706d6005e70e959d2f60d4d76f3a7",
+    "629832f1c36c7c948d8b1ed25a8e8344ab024c13d7575141b67d406930c5d29a",
+    "66dc9d6548a010b324d3463e138e33a7a2936463ab94e9b6d25120d79c8bd2a0",
+    "730db4d564f810e24f6cb06894e810f5a86022a952fd461895226f9c06275bdb",
+    "76236a048bb11c25160d66c09c40070c6fa9d5dd5a90a26da0d40a1a33ca68cb",
+    "7ba90df94ba054f9f9726ca601e307c48b562b2d5b87a338e7025cf93bc8e376",
+    "80307de1799bffc455a3cd9a7ce13467137828d6ccd6058d7370be57c07d113e",
+    "851bce3fb984d487b30a36808ea1c013c82cf1dd754da0223177f31715623f97",
+    "9002f9c322ccf44b925a45548ba1f5838b10c23f46848e437ec3346cc4de0bd1",
+    "9109d2f28b0573ea6e14543473a8c18c4c772770c84d3148b0445b4b2b5010a5",
+    "9966af275a61c97e1ceabfa4f9cbf2da6c5b81afb8f123d9a6ca2418d31d2284",
+    "b36e176d850b75cd70f7105e188ecb421a0cc1c90f34a5f1d61ba8ade81fd201",
+    "c29a75aa595fc572daa90c6663d4a8e7c0c4f5826d20ba9a44f1051a7c1db9a3",
+    "c7e1f429919885d42082a184b226465a6950f16d7a4647ab50b8c8b924080e55",
+    "d6bef2ffb3e89ce42ae523f252f9ca486738b6acd09996455ccb5116d47ebcd2",
+    "d72b97bd13ca4318d444c603f5be42498d6c3b025879e27dea2cba4996b4e3f0",
+    "dbe2d107b74f21703cda139933ddd70890c52c459815ab5aadc24be70024d66c",
+    "f0a99897df0c3a2e8eaf29dacda7a84fba0ab6833bbdc109232b5c8922fe6816",
+    "f92c63b7f7a0ad56e3a8078613136fbd5ccbeb0ad3677c6cff80bbe50c433af3",
+    "fcad85a0c7878a67f0fa1d5f5cccf918ec577a805eff83840c067cf9073d46d1",
+})
+
+
 def _ledge_jump(route, prior, steps, detour, row, check_stone):
     key = route["id"]
     seal = content_digest([key, row["original"], row["guide"], detour])
-    if (seal not in _LEDGE_JUMPS or len(prior) != 1 or len(steps) != 1 or detour.get("adjoining") != {}
-            or prior[0]["transition"]["flags"] != [20, 52] or len(detour["surveys"]) != 1):
+    paired = seal in _PAIRED_JUMPS
+    if ((not paired and seal not in _LEDGE_JUMPS) or len(prior) != 1 or len(steps) != 1
+            or detour.get("adjoining") != {} or len(detour["surveys"]) != 1
+            or prior[0]["transition"]["flags"] != [20, 20 if paired else 52]
+            or ("returnLeap" in steps[0]) != paired):
         raise ValueError(f"Unreviewed ledge approach: {key}")
     old = prior[0]["transition"]
     gap = steps[0]
     stone = gap["stones"]
     if (gap["reason"] != "stone_steps" or gap.get("landmarks") or stone["kind"] != "leap"
             or stone["map"] != old["map"] or route["sources"].get(old["map"] + ".json.gz") != old["digest"]
-            or len(stone["legs"]) != 1 or stone["legs"][0]["rise"] >= 0):
+            or len(stone["legs"]) != 1 or (not paired and stone["legs"][0]["rise"] >= 0)):
         raise ValueError(f"Wrong ledge or direction: {key}")
     # The signed stone survey binds the contact meshes and both ends of the jump.
     # 岩台测量凭据绑定碰撞面、起跳点和落点。
     check_stone(route, 0, gap, detour["surveys"][0])
     a, b = route["parts"]
     link = transfer(gap, a["points"][-1], b["points"][0])
-    if not link["forward"] or link["reverse"]:
+    if paired and not (0 < link["rise"] <= 1 and 2.5 < dist(gap["end"][::2], gap["start"][::2]) <= 3):
+        raise ValueError(f"Invalid uphill approach: {key}")
+    if not link["forward"] or link["reverse"] != paired:
         raise ValueError(f"Invalid ledge return: {key}")
     return [link]
 

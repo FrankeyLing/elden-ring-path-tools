@@ -3,6 +3,7 @@
 """
 
 from collections import defaultdict
+from copy import deepcopy
 from itertools import pairwise
 from math import dist
 import re
@@ -10,7 +11,7 @@ import re
 from evidence.arenas import exit_record
 from evidence.lifts import validate_ride
 from scripts.connection_proofs import check_connection, transfer, walk_meters, walk_relief
-from scripts.pickup_detours import rebuild_detour
+from scripts.pickup_detours import _measured_crossing, rebuild_detour
 from scripts.snapshot_reader import content_digest
 
 
@@ -49,6 +50,15 @@ def _ladder_event(gap, key):
             or not rise or action.get("up") is not (rise > 0)):
         raise ValueError(f"Invalid ladder event: {key}")
     return {field: action[field] for field in ("entity", "registration", "scene", "up")}
+
+
+# Bind the placements, model markers, registration and constructor call to the exact descent.
+# 按下梯站位核对梯子摆放、模型标记、登记事件和初始化调用。
+_DESCENT_RETURNS = {
+    "364b16d422b1afcf2a62a11d8803e528790d8dc32cd4ba67f65032ab270dea96",
+    "4ec0aedd06a3f7ed6e9313664bffc0d03c00200b35d6a46848ec78a65724d089",
+    "7d637b80bd4a53b04292b75963b9f797b8a1ff93567a3515f5126f9e10e1ffd4",
+}
 
 
 def _ladder_descent(route, patch):
@@ -592,6 +602,13 @@ def _projected_crossing(route, index, gap, event):
 # Verified crossings can be shared by routes that land on the same two faces.
 # 只有起落地形面完全相同的路线才能复用已核验的动作。
 _STONE_SURVEYS = frozenset({
+    "067407f083fda0618b22c78e783a0d61431464cd9d738c497e408c98e56b06a0",
+    "4e2bbdbaebcca6059a1417a28b19f62c101e0b72df1e02fe0704cb13ce40e7a6",
+    "c0f3d0234fe7f76420ec71ed134ca7fc529fa9aab3ae13159f6d1a0bdc782f2e",
+    "d1d9f669a2686146e95b73ad8a482b3efd18b0d8f48804ebdf495505c84668a3",
+    "2c0db67d6e89703f4068bd2726334768b8adb01f681f08caf6c06b8bcd950a06",
+    "5059e19492598fe7820d0bb6f60f673aebf4dcda6db2bf8a34f793a8722bb17c",
+    "692c282647b14dda8a8206f0c5534f34581ea6bb9f4fa21a17e53691baf747fa",
     "065deed461809fda9845bd51f0d702e77569561a73d201a2a154475afe034160",
     "603565bf06acbf98e116656a8ac0efab05db4b248fc18bf444abb7219e068c4c",
     "23d56d35ef05470828dfe30ee9d4361576785c8969833bdf88683207713514b1",
@@ -966,6 +983,132 @@ def _surveyed_leap(route, row, original):
     return dict(original, links=[dict(link, reverse=False), *links[1:]])
 
 
+# Bind the old approach and its replacement to the same route and rewards.
+# 每份摘要都绑定原有走法、新站位、路线编号和沿线奖励。
+_STEP_RETURNS = {
+    "0303c84ac35578ce84d88e666d5731291cc171f6d2527da6fab40925d22412a5",
+    "09e4fb61fd81f4f14d074ab5f2215c34d8e4a5b3b10876b1bef0651ef209f076",
+    "0ad26be8b05a16c9a3301eb39fde4cca1432ee306f0c3e0a8001283ad3aafb66",
+    "0b039b084142aef77886f63ca9c9fe84fc2ccad702c25509eeb6eb2b3f43f32c",
+    "23c76864ac16c617f5590908cad57f1ebe0a97965aa987cb8452bfa73f104bc5",
+    "29429b2f39ab0588d52d0bfb5428d9af6d4746426a0e9bccd6d61ab3a49169d3",
+    "35ed351ed29f4da9395eee3d08ab8bba922091ce543ddc8d690cf956a9724798",
+    "3788623b9f085cf8428c321aaf633f970aaf849e3e8e013668a05b1332d38a1d",
+    "379d1e54da9bb63c7ba886398946dd9a9dc76539e3fb5bb338b1f496771312a5",
+    "3d23cac16b9cc598b4d627c23d70df5cc0cca8f05ed7048c711e70dd67f47864",
+    "3fd38122e75ee240eaaad061b82d7333212a455fb1b7dd3f1ed0d3bd133c9e36",
+    "45c33a2bcafd5b0e34bcf692581dfa0a5c2e6d906bd0f21173c1de64cab477b3",
+    "4eb43cdf2f9e06e16cdad613db8f8e954c6d0f8b94f6bee504e71ee9b265de25",
+    "54c3a568d8d9b36af3ac6030f0231d1dfc2ad4120f4dd69d0033134f7c6ddba9",
+    "5763dac1d883092a75c0d1b09fea61f361417de30b9ecef8bdd6bdb4ca9e8dd2",
+    "630858b2a53c32e90ee64abecac698d1b4b1f3d505d0546c35cdb4c8bb166817",
+    "6d0b4cb578600f00d25b17d366c019ef71d7852d19f824bdd84c2dc9289f15ca",
+    "714f5f470d671ead38e54214c07d1ef50eb8a905103214ef56b1d6b11ee55844",
+    "75ce16aca03919ad5abf83b0d2ee30ddadd131c2ee4e29bd47a933ceba175f6b",
+    "775f02a3a7673fedbe3552aaa1e5e5ea587fa257f71cc4690451492bc6d46e9a",
+    "882553548218808a3ae0e7cabcd5ebb81e8e9f145733a2d6f5aa9b74f49e259f",
+    "93dd8a5359798d69b02a5b5f0fdbde0257a0f96a31cd59ad66c43bcdd096686a",
+    "9474d929dcf657eae1a36ac30a65ac2c070a64bee05cc4a52771100b53ab0b4b",
+    "9686ea63fd0c56cbf92a288e712142a4601775c79c292df8553c7e8ecf9918d6",
+    "9cc88d23133432f38c99134e9e320881e90c1fd92537c4e19f30d2aa5ccb21e0",
+    "a4f0d3434b5fcef2da79354c226a095db5dae3bb483bd3aa5c9700161f01810b",
+    "a9fd16c3559a1967a44355232ce54a2cb4b6cc3354e2a1c1d3f6670932be20ae",
+    "c5b790664a1d28c9ae3bbf43f0c19ef0f113ca2a5badc7b5932cb9836deb7a35",
+    "ca8e17dc302963e76495bab03e2ac09b4394b6159112ead639e3ececea8e674a",
+    "cc5500a1e6c707208141b783c8881abfcf74dbed2dbf7a2f0b68d2a208a6aea3",
+    "cfcb6ebcdb072c71cb9fa9130a8627279ff406606a93d4dd39ed350fba13e8aa",
+    "d60ea76fb7210f605a80eafc01d7b438d26d9ddd4cbe62224793e31b607a68cd",
+    "df1a05b3573df1fd576a7ca2f7e3f54cfa2eb633f9fdefa793a134143fd9bbce",
+    "e7a93c7fdd8827c675cb795339c3891d2493b69cc19da98f2e2df3c92eb8b284",
+    "eca3702f15bd59ef1eef1842e19183a24d0e9cab0aaeb4faebef16d298c6aa76",
+    "f0a90d0e168cbfce2d95d6e93761489e7b01f360ac3fa75b9f7725178c4722e5",
+    "fc30ad0d453505ee971906590bf1dec2f3f1e674e7b1c4d5d376cf83d9d2e368",
+}
+
+
+def _return_step(route, row, original):
+    """Switch to the surveyed two-way edge between the same two faces.
+    在原有两块地形面之间改走已经测量的双向边。
+    """
+    key = route["id"]
+    if content_digest([key, row]) not in _STEP_RETURNS:
+        raise ValueError(f"Changed step survey: {key}")
+    record = row["returnStep"]
+    prior = _rebuild(route, dict(row, guide=record["guide"]), original)
+    old, = route["receipt"]["gaps"]
+    gap = record["gap"]
+    before, after = old["transition"], gap["transition"]
+    if (not prior["canDepart"] or not all(part["reverse"] for part in prior["parts"])
+            or prior["links"][0]["reverse"] or before["flags"] != [20, 52] or after["flags"] != [20, 20]
+            or any(before[k] != after[k] for k in ("map", "digest", "fromFace", "toFace"))
+            or any(before[k] == after[k] for k in ("edge", "opposite"))):
+        raise ValueError(f"Missing adjacent return: {key}")
+
+    # The first pass can reuse the archived points. Copy them before moving either endpoint.
+    # 初次复核可能会直接引用归档坐标，改动两端站位前先复制这两段路。
+    route["parts"] = deepcopy(route["parts"])
+    guide = route["guide"] = row["guide"]
+    route["receipt"]["gaps"] = [gap]
+    left, right = route["parts"]
+    left["points"][-1] = left["trace"][-1] = gap["end"]
+    right["points"][0] = right["trace"][0] = gap["start"]
+    link = _measured_crossing(route, 0, gap, record["survey"], _projected_crossing)
+    if (not link["reverse"] or guide["length"] != walk_meters(route["parts"])
+            or guide["relief"] != walk_relief(route["parts"], [link])):
+        raise ValueError(f"Changed return crossing: {key}")
+    parts = deepcopy(prior["parts"])
+    parts[0]["anchors"][-1], parts[1]["anchors"][0] = record["anchors"]
+    return dict(prior, parts=parts, links=[link])
+
+
+def _coast_return(route, proof, row):
+    """Rejoin the old shoreline walk through the neighbouring pair of boundary edges.
+    经相邻的一对地块边返回，再接上原来的海岸路线。
+    """
+    key = route["id"]
+    survey = row["returnCoast"]
+    if (content_digest(survey) != "a0e8286b70979b575f638cc56d2b00c713481ea413b8afc30538b90d7f80d071"
+            or proof["links"][0]["reverse"] or route["guide"]["length"] != row["priorMeters"]
+            or route["origin"] != "grace_gravesite_plain_cerulean_coast_cerulean_coast_west"):
+        raise ValueError(f"Changed coast survey: {key}")
+
+    # Both states must agree on the unmodified ends. Replace only the short approach to row 95.
+    # 两端保留原路线，只替换第 95 处接缝附近的短段。
+    a, b = route["parts"]
+    old, = route["receipt"]["gaps"]
+    gap, left, right = survey["gap"], survey["left"], survey["right"]
+    seam = gap["boundary"]
+    x, y = seam["left"]["file"], seam["right"]["file"]
+    if (old["boundary"]["record"] != dict(seam["record"], row=67)
+            or a["faces"][-4:] != [[x, i] for i in (1662, 1661, 10613, 6460)] or a["joins"]
+            or b["faces"][0] != [y, 11789] or any(p.get("frame") for p in (a, b))
+            or not all(_on_walkable_face(face, pair) for face, pair in
+                       zip(survey["panels"], (left, right[:2], right[1:]), strict=True))):
+        raise ValueError(f"Wrong coast approach: {key}")
+    a["faces"][-3:] = [[x, 12639]]
+    b["faces"][:0] = [[y, 10498], [y, 3262]]
+    b["joins"] = [i + 2 for i in b["joins"]]
+    a["trace"][-4:] = a["points"][-2:] = left
+    b["trace"][:1] = b["points"][:1] = right
+    route["receipt"]["gaps"] = [gap]
+    west, east = survey["anchors"]
+    first, last = proof["parts"]
+    links = [transfer(gap, left[-1], right[0], reversible_seam=True)]
+    guide = row["guide"]
+    if (walk_meters(route["parts"]) != guide["length"]
+            or walk_relief(route["parts"], links) != guide["relief"]
+            or len(guide["steps"]) != len(route["guide"]["steps"])):
+        raise ValueError(f"Changed coast guide: {key}")
+    for old_step, step in zip(route["guide"]["steps"], guide["steps"], strict=True):
+        part, index, level = old_step[:3]
+        if step[:3] != [part, index + (2 if part and index else 0), level]:
+            raise ValueError(f"Changed coast stop: {key}")
+    return dict(proof, links=links, parts=[
+        dict(first, anchors=first["anchors"][:-2] + west),
+        dict(last, anchors=east + last["anchors"][1:]),
+    ])
+
+
 def _align_seam(route, proof, row):
     """Move only the two stations at one surveyed tile boundary.
     只在已核准的同一条地形接缝上调整两侧站位。
@@ -1181,8 +1324,12 @@ def _rebuild(route, row, original):
     surveys = ("stepDetour", "caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam",
                "landing", "ladder", "ladderEvents", "descent", "corridor")
     returns = row.keys() & {"returnRides", "returnClimbs"}
-    if returns and (len(returns) != 1 or not row.keys() & {"ladderEvents", "liftEvents"}):
+    if returns and (len(returns) != 1 or not row.keys() & {"ladder", "ladderEvents", "liftEvents"}):
         raise ValueError(f"Missing return evidence: {key}")
+    if "returnCoast" in row and "alignedSeam" not in row:
+        raise ValueError(f"Missing original coast seam: {key}")
+    if "returnArena" in row and "arenaExit" not in row:
+        raise ValueError(f"Missing arena survey: {key}")
     if "returnThreshold" in row and "groundEvents" not in row:
         raise ValueError(f"Missing doorway survey: {key}")
     if "returnLeaps" in row and "surveyedLeap" not in row:
@@ -1201,6 +1348,9 @@ def _rebuild(route, row, original):
     if "caveCrossings" in row:
         return _cave_crossings(route, row, original)
     if "alignedSeam" in row:
+        if "returnCoast" in row:
+            prior = _align_seam(route, original, dict(row, guide=route["guide"]))
+            return _coast_return(route, prior, row)
         return _align_seam(route, original, row)
     if "arenaExit" in row:
         gap, = gaps
@@ -1215,6 +1365,19 @@ def _rebuild(route, row, original):
                 or cue[:2] != [0, len(parts[0]["points"]) - 1] or cue[4:6] != [gap["detail"], gap["cue"]]
                 or row["guide"] != route["guide"] or row["guide"]["length"] != walk_meters(parts)):
             raise ValueError(f"Changed arena exit: {key}")
+        if "returnArena" in row:
+            # The existing victory flag guards both directions at this exact threshold.
+            # 原有的胜利条件在门槛两侧都生效，返程只能穿过同一道门。
+            stamp = row["returnArena"]
+            if (any(stamp[field] != row["arenaExit"][field] for field in ("flag", "gate"))
+                    or any(part.get("frame") for part in parts) or receipt.get("approachOnly")):
+                raise ValueError(f"Changed arena threshold: {key}")
+            crossing = dict(gap, returnArena=stamp)
+            permit = transfer(crossing, crossing["end"], crossing["start"])
+            if not permit["reverse"] or permit != dict(link, reverse=True):
+                raise ValueError(f"Changed arena return: {key}")
+            gaps[0] = crossing
+            return dict(original, links=[permit])
         return original
     if "liftEvents" in row:
         _check_lifts(route, original, row)
@@ -1249,7 +1412,17 @@ def _rebuild(route, row, original):
             raise ValueError(f"Inconsistent ladder survey: {key}")
         return _return_links(route, row, original) if returns else original
     if "ladder" in row:
-        return _ladder_descent(route, row["ladder"])
+        prior = _ladder_descent(route, row["ladder"])
+        if not returns:
+            return prior
+        gap, = route["receipt"]["gaps"]
+        if (returns != {"returnClimbs"} or route["receipt"].get("trigger")
+                or len(row["returnClimbs"]) != 1 or len(row["returnClimbs"][0]) != 2
+                or row["returnClimbs"][0][1] not in _DESCENT_RETURNS or prior["links"][0]["reverse"]
+                or any(p.get("frame") for p in route["parts"])):
+            raise ValueError(f"Unverified ladder descent: {key}")
+        route["receipt"]["gaps"] = [gap]
+        return _return_links(route, row, prior)
     proof = original
     if revision := row.get("landing"):
         points, updated = revision["points"], revision["gaps"]
@@ -1297,7 +1470,7 @@ def register_pickups(records, catalog, featured, *, stationary=None):
             corridor = "corridor" in records.get(key, {})
             if site["siteId"] in selected[key] or access["level"] != ("walk" if corridor else "recorded"):
                 raise ValueError(f"Ambiguous pickup: {key}")
-            if (corridor or "stepDetour" in records.get(key, {})) and access["meters"] != records[key]["priorMeters"]:
+            if (corridor or records.get(key, {}).keys() & {"stepDetour", "returnCoast"}) and access["meters"] != records[key]["priorMeters"]:
                 raise ValueError(f"Pickup distance changed: {key}")
             selected[key][site["siteId"]] = (source["sourceId"], access)
 
@@ -1398,7 +1571,8 @@ def apply_pickup(route, stamp, proofs, row):
     if stamp != row["original"] or route["origin"] != row["origin"]:
         raise ValueError(f"Pickup source changed: {key}")
 
-    proof = _rebuild(route, row, proofs[key])
+    rebuild = _return_step if "returnStep" in row else _rebuild
+    proof = rebuild(route, row, proofs[key])
     guide = row["guide"]
     steps = guide["steps"]
     if (not steps or len(guide["labels"]) != len(steps)
@@ -1410,9 +1584,9 @@ def apply_pickup(route, stamp, proofs, row):
     for gap, link in zip(route["receipt"].get("gaps", ()), proof["links"], strict=True):
         kind = gap["reason"]
         if "arenaExit" in row:
-            allowed = kind == "encounter_gate" and not link["reverse"]
+            allowed = kind == "encounter_gate" and link["reverse"] == ("returnArena" in row)
         elif "stepDetour" in row:
-            allowed = ((kind == "stone_steps" and not link["reverse"])
+            allowed = ((kind == "stone_steps" and link["reverse"] == ("returnLeap" in gap))
                        or (kind == "native_transfer" and gap["transition"]["flags"] == [20, 20 if link["reverse"] else 52]))
         elif "caveCrossings" in row:
             allowed = kind in {"native_transfer", "stone_steps"} and not link["reverse"]
@@ -1430,6 +1604,8 @@ def apply_pickup(route, stamp, proofs, row):
             allowed = (("ladder" in row or "ladderEvents" in row)
                        and link["reverse"] == ("returnClimb" in gap)
                        and guide["length"] == walk_meters(route["parts"]))
+        elif "returnStep" in row:
+            allowed = kind == "native_transfer" and link["reverse"] and gap["transition"]["flags"] == [20, 20]
         elif kind == "map_edge":
             allowed = (link["reverse"] or "alignedSeam" in row) and dist(gap["end"], gap["start"]) < .10
         else:
