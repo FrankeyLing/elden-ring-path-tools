@@ -22,6 +22,8 @@
 
 从石棺大洞到深紫花园的四段下行路线各自保留了落脚点。制作人员只在从大洞深处进入花园的末段登记融泥骑士的击败条件。玩家走到大洞深处时就能按原路查看前三段。
 
+地底拷问所的 11 条支路沿赐福路线跳到第一处斜坡，再分别通往原来的取物点。制图工具会核对共用路段和落脚点，逐条检查各取物点的站位。玩家从第一处斜坡继续往下走就能前往洞底，穿过战场时须先击败掳人少女人偶。
+
 从龙洞入口通往终点的路线经过古龙人的战场。坑内的坠落保护只适用于向下跳的步骤，这条路线因此单独登记下行方向。青蓝海岸与十字记号之间的草坡已经分别核对了往返两个方向。
 
 玩家包中的 `footholds` 按行走顺序列出两段地面之间的落脚点。两端的坐标系必须相同，末点也必须与下一段的起点重合。地图会按这些坐标补全脚下的路线。
@@ -66,7 +68,7 @@ node 工具测试/运行.mjs ../tools
 
 ## 离线安装
 
-安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a116` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
+安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a117` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
 
 ```powershell
 python -m venv .venv
@@ -115,7 +117,7 @@ $candidate = Join-Path $root $path
 已有完整地图和步行资料的安装目录可以用来制作静态分包。打包器按赐福起点分组，并把超过目标大小的单条路线独立装包。制作网页试装版时，先按[目录制作说明](catalog/)生成 `catalog.json`。打包器会核对三个输入文件的内容摘要，把目录压缩后写入清单，并登记解压后的准确字节数。
 
 ```powershell
-& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.118 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
+& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.119 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
 ```
 
 要提供折返与岔口预览，制作人员须按[路线核验说明](itineraries/)准备精选路线和连接证据。制作岔口时须输入同版的实测过点表及已核准的文件摘要，工具会核对玩家绕开障碍时经过的位置。打包器会逐条比对原路摘要、地形锚点和换层方向。

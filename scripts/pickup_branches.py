@@ -123,7 +123,11 @@ _APPROACH = {
 
 # A turn borrows the exact approach to a signed landing. The final span stays on its floor.
 # 取物支路沿原赐福路线抵达已核准的落脚点，从此处到终点始终走在同一片地面上。
+_CHAMBER = "grace-a05bf539342577"
 _PASSAGE_TURNS = {
+    _CHAMBER: ("m16_00_00_00", {
+        1: "54ec7ee177428446e7cdf2647f96e75b965516f33b0f08bf49e0f46951a4416b",
+    }),
     "grace-73ac17329dcb8c": ("m22_00_00_00", {
         5: "34500ba23829d36003664a194e8111464fbbe363eb057ee2ba8b82bc8571fb8e",
         7: "1e5738d5c833b4e3dcac47359526884d6350dadf45dcc28fb81d88d5e44ca404",
@@ -134,24 +138,34 @@ _PASSAGE_TURNS = {
 }
 _PASSAGE_BRANCHES = frozenset({
     "015c33f5d9ba82e5be31678593b4ccc296671969699bff8880be735594b4af6e",
+    "0ae374d08af54a96f82192d259281473c7b6aaa12efb6d5d5b14d947c86a3c88",
     "0ae77dee13abef90d954707866b271d9708002b9f7eca10f743b7d1e4259ea88",
     "0cebaaa0458721c37f092f29b0b33af09fc7f5eb1c9b7c472a5ca5d06c2da940",
     "113e67223dc43e13d89495c58e61efe1954cb87ba5ab078b257fbec20febae93",
     "1174ff8e17ec8c2085a3df65060f539fd0232687f805a95b2aa08c0c8904c01b",
+    "1212b8c0d4fd85dcac794a0e1fb61d3a0f893793c11031362c05b6ddc716fd06",
     "12df071a8e4916997b72ce4582f84227053b0730417af7a72a0b971d71fef62e",
     "1753a4e0a6d125da8dfd96021273e824ef1cd346ccb94272e23def272938a3fb",
+    "1a1a1d03917b6578be4e0cb7330b8c547315cb74f60d985669d720c0465f0baf",
     "1ef491562e1a6ea20410ac87123f899141c1a06d0f2cbf2669938a9637a999cb",
     "20aca1d092bcfb7311c75e96282249b9ae14477e3cd147fa2673b05d13c91f6b",
     "2ec63abe8ebd1a6ce2cc1badbd9c5d6d066b5fb0cb318fcb8096e70e2ce316be",
+    "31deac436a510388459b48cb34a15e9c0a243ee42a254252bc9c056c5c3b1191",
+    "331067bb7669b6cbd57f8336d6f2118d85368cb7f4d5c1f05e27a0b4b62d25d0",
     "36df5c1f7bc1aeeaec7aee00468d3efbbedff1899e520794eaf3a09fed13b6fa",
     "4e86d407a8f4fe2a4838a9446905f67508a937c40d2a0144d4c8b2e6985a5f52",
     "4f455d646538dc34ea814b183aef4cea87e231a2e2b261f7786775cf5f101d7c",
+    "54d270f370d3cd7d7a99d5ac24d469a82c9ece11b3f44e0a05ea7b3feea4e42d",
+    "55252bce01d0974e66c6196852550e5898c2ebcb3972d43479575c6f0968b317",
     "601c19467c9c56df6bdcf6e3505b708207c9e9129d259f8d157c3e9e63f109ca",
     "77782bb20822e3f81a8db846aa268ef452d43c0ec876e2b3ee7bea557b8b3ed3",
     "7d4b1b6f8527246fd843f70600905bfdca33ee35842481e6e494ed23c6bd4bff",
+    "8048a7bbefe1bcec0279eab83c4b1f7f30680f48efe30281cdbf76e1192b8950",
     "89c1c311d4878ce72301f69e44b8c3d532e28eb7bad9256b3f2cfc88a762ec3a",
     "92b1cdd3c1bb33dc19e1d319383a2facf1fb6b75fe0a25d471f8e119ce20894a",
+    "9a0623bba32f68ae478c58db0fb7a081c035c193193c881a2d950f2031956ab6",
     "a21971bdb9f44af3cc072b953320bd8fd4a0f67e4f67310b7697f837a5bfa029",
+    "a476268778be2f9838e7ccd418c33a540366b8a3b8216436c4662c0a676864e9",
     "a9c34ec358afd6bbe87bc30eb9faf71659cd19e0e88c2333d01d26ebb2c81668",
     "af08ad327db9c696f994d9a3a8a0ea3172885a84cfffe7892b7bb8c67f984f68",
     "b13490bec95b06840e044687c184cb075cc5925bb7ba231b594dfbba5473e928",
@@ -160,6 +174,7 @@ _PASSAGE_BRANCHES = frozenset({
     "b87d8ec0cc830d555140cd430755235acfe053b7fa435812939b13d7f47d1849",
     "befed2c2ac64360cc6e5152b4af463794fea430605b7720873327a8e942e634f",
     "c77ae33258e6ae0981c614d3b09cdcf2d8bc3e8747f3237b9599b5d01b17bc59",
+    "c8df3b298b8a2544a3f4616e9d7aebe3650621882432cf81d14a4cde8f21f1a1",
     "d81b1837634f6eca20a073c11c932a53ee57c4017485539793b9f25a176d8a03",
     "ded8a8baf76d62040de99096a60d65b0b249b59c2a6649bb13c987a4462b2461",
     "e335c450ed150f8f5108cd54426db67f861728fe29d0fdfed84cbf53842d1012",
@@ -273,18 +288,21 @@ def outlet_evidence(projected, connection, outlet):
 
 
 def index_outlets(records, catalog, rules):
-    """Keep helper routes scoped to the same unrestricted one-way approaches.
-    辅助轨迹只在同一起点、没有额外门槛的单向取物路线中查找。
+    """Verify each one-way pickup branch and the gates on its exit.
+    逐段核对单向取物支路和出口的通行条件。
     """
+    gates = rules.get("gates", {})
     for key, row in records.items():
         passage = row.get("branch", {}).get("passage")
         if not passage:
             continue
-        # Keep the exit conditional on an exact turn. Never manufacture a reverse jump.
-        # 出口必须匹配已核准的转向点，不能把跳落反向当作上行。
+        # The arena lies beyond the chamber pickups. Only the exact exit turn requires victory.
+        # 拷问所的战场在取物点之后，只有沿核准的出口离开时才核对战斗记录。
+        expected = ["flag:16000860"] if passage == _CHAMBER else ()
         if (rules.get("returnVia", {}).get(key) != [passage] or key not in rules["oneWay"]
+                or key in gates or gates.get(passage, ()) != expected
                 or any(name in rules.get(kind, {}) for name in (key, passage)
-                       for kind in ("gates", "terrain", "thresholds", "returns"))):
+                       for kind in ("terrain", "thresholds", "returns"))):
             raise ValueError(f"Changed pickup passage exit: {key}")
     outlets = [(key, row["outlet"]["via"]) for key, row in records.items() if "outlet" in row]
     if not outlets:

@@ -13,7 +13,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "27222ec236000cc9f3c42291177f93aaa80f632eb7b7c34abfe69a4fbf9e21b0"
+REVIEW_DIGEST = "fdb9f04579d70f52c70c0fc563c676c22e1172c6bcd9ab30533068b4af12f375"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -500,7 +500,7 @@ def register_approaches(records, registries, proofs, frames, *, pickups=None):
 _PICKUP_OUTLETS = {
     "grace-494730aab532fa": "c8ebb55a372d510fcf6d2674e467dd8e249c02adade579f974f4f4984bba6dce",
     "grace-68fe3e44c9ad4f": "6d244936cb77e85b624e7ca01361b7c201e425954128b772bbf877f80a7c8317",
-    "grace-a05bf539342577": "0ec7e3cce57f9346e996003a0a3709c8b000fcd203274f5ab0a187f51158f658",
+    "grace-a05bf539342577": "2fa9ba01637f3c212bade4feca2cbd56e38eb0858c01c0ffec31152ff1164602",
     "grace-bf0fcc058bf38e": "38bb4519d22f5d581af1d882cc99f6b1deef0346c83c9bf8512da4c36c394ff2",
     "grace-9c80130937db58": "a2e765b65e4c3c7d4b0a1bf8cfcf15ee0c2b66c990b2d3509f1cc254229f5295",
     "grace-2dec7740edfc10": "5f0d9db3ec9651c6b7feb58cfc7d1edb7337cad806433266e4a3a09a34b56884",
