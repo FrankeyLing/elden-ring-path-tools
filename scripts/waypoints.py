@@ -13,7 +13,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "0ddd83bc33a66dbb15e8a9b3da1eb7e1bb3b6cff653d7906b7951431dca19215"
+REVIEW_DIGEST = "95fc082cade5ee1c0ef470adc8393814a9480f296a85d992c692bc13bf12e072"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -473,6 +473,7 @@ def register_approaches(records, registries, proofs, frames, *, pickups=None):
 # A one-way crossing can receive a pickup only on the signed downhill span.
 # 取物路线只能在通过核验的下坡路段接入单向通道。
 _PICKUP_OUTLETS = {
+    "grace-9c80130937db58": "a2e765b65e4c3c7d4b0a1bf8cfcf15ee0c2b66c990b2d3509f1cc254229f5295",
     "grace-2dec7740edfc10": "5f0d9db3ec9651c6b7feb58cfc7d1edb7337cad806433266e4a3a09a34b56884",
     "grace-31c2820694c092": "0e0662976355cd8eb90d40356c2e568e4efb28f7bdc2a2f47d59b7a6752ddc5d",
     "grace-3dd26440e1a362": "2ed61bb2f60c5d970119076f64840c58a6cec17035881027a9915cbd94289d96",
@@ -665,6 +666,22 @@ def bind_trails(book, starts, proofs, graces):
             trails[side] = public
 
 
+def _mounted_return(book, key, start, end):
+    # This bearing crosses the same multiplayer barrier, then climbs the wing on Torrent.
+    # 返程也要穿过联机雾墙，随后须骑灵马跃上龙翼。核对整条指引及两端，禁止用裸边代替。
+    references = book["waypoints"]
+    rules = book["restrictions"]
+    if (key != "grace-8995290d8aae1c" or book["pairs"].get(start, {}).get(end) != key
+            or start in book["pairs"].get(end, {}) or any((p, q) == (end, start) for p, q in references["edges"])
+            or rules["gates"].get(key) != ["session:solo-play"]
+            or key in book["crater"] or key in rules["returns"]):
+        return False
+    rows = [row for row in _instructions(references) if row[:2] == [end, start]]
+    # Pin the direction, two mandatory checks, unmounted trail endpoints and the riding instructions.
+    # 只接受核定方向、两项前提、步行段的端点及骑乘走法全部吻合的记录。
+    return len(rows) == 1 and content_digest(rows[0]) == "7ce9594abbaf421f440cef5dee21b8c3dbb10db1f9bdeec06fbb2710108c8984"
+
+
 def check_waypoint_conflicts(book: dict):
     # A reference must never stand in for a closed passage, including the reverse of a gated walk.
     # 地点提示不能替代未开放的通路，反向经过封印或地形变化处也须检查。
@@ -673,5 +690,8 @@ def check_waypoint_conflicts(book: dict):
     pairs.update((a, b) for a, b, *_ in _instructions(book["waypoints"]))
     for key, (a, b, *_) in book["routes"].items():
         constrained = key in book["crater"] or key in restrictions["gates"] or key in restrictions["returns"]
-        if (a, b) in pairs or (constrained and (b, a) in pairs):
+        if key == "grace-8995290d8aae1c":
+            if (a, b) in pairs or not _mounted_return(book, key, a, b):
+                raise ValueError(f"Invalid mounted return: {key}")
+        elif (a, b) in pairs or (constrained and (b, a) in pairs):
             raise ValueError(f"Waypoint overlaps a registered walk: {key}")

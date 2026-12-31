@@ -923,6 +923,48 @@ def _lift_seam(route, index, gap):
     return {"seam": content_digest(gap)}
 
 
+# Each signature includes the original classroom walk, its item sources and its boarding record.
+# 每个签名都包含校舍原路线、取物来源和登车记录。
+_WHEEL_PICKUPS = frozenset({
+    "816eca1c78c97890b18973931783dba498e7cdb551ac1bd4ed0159fdda9147b4",
+    "722074f5930a2c238bcd29f804fcd59272d8b658f028e08083a171549735cded",
+    "67b78be17f6ef077331c1a45f781f1b8fb6029651496f6f1a9ae6adf1acd9da2",
+    "0a2c51dfb2bb98f248917c3ee9417ccfbd5df31188ef5780f8614602b9e4cb6a",
+    "094c9389861a665a767823b8dc7a3caf113757909d1fd0127ed10d71a15ce07e",
+    "05a171309f25064ad08412f3ddfa0cc8a908744cfc169440d598fd6cacac3539",
+    "97208a81e13c69d955a10d05747a66b096f946458a61338572bd6bf22711d52c",
+    "3e6fd790a6a25789e231366a78ed84649e6c8d6e5d56595b5660c333ef91a954",
+    "2889b6c16bb343a8d5b68b06ebfcc88bae46751660efa389fe4f90d6b85dc610",
+    "9eee03206bd6900b7fc39832c3488ce50937719386d27c5c0e1f1a548ed65ea7",
+    "36d720c3d2607474ef53c12e9eba2880ea07bed2ef985a4a3f3a7dadeaf2c18d",
+    "23a0b747131176b59486739edbb000ee58da45a125f1452217861796aa71ffdd",
+    "62cf18c81e038ecc86bb9016e77ec30804f887040f776d72a09b3a3b7878735e",
+    "5671a83a97bd6bf7e7071f7f73502ba96113489cded8195c9ff3fbdb65710752",
+    "bd01bc9f5da76ed1efb42d11a30a8775980e9a14c2f26ea436021bf6c4a49e6c",
+    "b4a563694424d315afcb590c270c068df82f509f0fef880869d799504fdd6b9f",
+    "a4a77cd7ecb87609d5ac17f7565a3f6851b8606a0e718365d5c9f62f63e2f478",
+    "5866f91773391f6a0db82fcb7214115838c08de9adba363581ed921a28966e8d",
+    "b19a50904e802be0d63a85930e8215563e9efba7c15c92426e08de78f54ece5b",
+    "3140c129758b733b160af664964dcbe2af00201ed1efab3e577bcd65e07c5f63",
+    "b1910c450f7fd0f528711c6e58f8a3d7855315f592f82d4089b995ce5deef1a6",
+    "51e310424a70fc0b2d8f025bedb7d0918013bdba06c396320f275c44c923db38",
+    "f635d02d9e6175c1939183f2f08504bfbbc643bf0a7bfff1702fbc8320e6d441",
+})
+
+
+def _check_wheel(route, proof, row, gap, cue):
+    """The paddle only descends. The cemetery exit uses a separate grace walk.
+    这块踏板只供下行。墓地出口借用通往杜鹃教堂的另一段步道。
+    """
+    key = route["id"]
+    if (content_digest([key, row]) not in _WHEEL_PICKUPS
+            or row["liftEvents"] != [{"wheel": content_digest(gap)}]
+            or gap["reason"] != "event_lift" or gap["mechanism"]["frames"] != [170, 836]
+            or proof["parts"][1]["anchors"][0] != "d74fb9b6afa06ee2ccb97af6"
+            or cue[3:6] != ["乘大水车到北侧墓地", gap["detail"], gap["cue"]]):
+        raise ValueError(f"Unverified cemetery paddle: {key}")
+
+
 def _check_lifts(route, proof, row):
     """Check the outbound proof before considering a separately surveyed return.
     先核实原始去程凭据，再单独检查返程登记。
@@ -948,6 +990,9 @@ def _check_lifts(route, proof, row):
         elif gap["reason"] == "map_edge":
             if record != _lift_seam(route, i, gap) or cue[4] != gap["detail"]:
                 raise ValueError(f"Changed seam before or after lift: {key}")
+        elif gap.get("mechanism", {}).get("kind") == "wheel":
+            _check_wheel(route, proof, row, gap, cue)
+            rides += 1
         else:
             if "升降机" not in cue[3]:
                 raise ValueError(f"Invalid lift cue: {key}")
