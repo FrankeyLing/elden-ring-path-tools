@@ -14,6 +14,7 @@ from scripts.connection_proofs import check_connection, return_climb, transfer, 
 from scripts.pickup_descents import LANDING_SURVEYS
 from scripts.pickup_detours import _measured_crossing, rebuild_detour
 from scripts.pickup_branches import rebuild_branch
+from scripts.pickup_floors import rebuild_floor
 from scripts.pickup_ground import rebuild_approach
 from scripts.snapshot_reader import content_digest
 
@@ -58,6 +59,8 @@ def _ladder_event(gap, key):
 # Bind the placements, model markers, registration and constructor call to the exact descent.
 # 按下梯站位核对梯子摆放、模型标记、登记事件和初始化调用。
 _DESCENT_RETURNS = {
+    "a218bc892c880958ea811aa2ef895cab414a035dc73e8ec799e4012f279b5d33",
+    "ab173209068269670d8916b82d64245515db641928df0ebdf109594381a93d9d",
     "364b16d422b1afcf2a62a11d8803e528790d8dc32cd4ba67f65032ab270dea96",
     "4ec0aedd06a3f7ed6e9313664bffc0d03c00200b35d6a46848ec78a65724d089",
     "7d637b80bd4a53b04292b75963b9f797b8a1ff93567a3515f5126f9e10e1ffd4",
@@ -605,6 +608,8 @@ def _projected_crossing(route, index, gap, event):
 # Verified crossings can be shared by routes that land on the same two faces.
 # 只有起落地形面完全相同的路线才能复用已核验的动作。
 _STONE_SURVEYS = LANDING_SURVEYS | frozenset({
+    "07ac672ad7cf64d8b84c4421d111c8a01bc85c5956128bad426b2178043edcc1",
+    "c24f6afc2d5e909d985fab0df031590dc74f06e2e46b065dbba57df5d46e192e",
     "3c78d8ef26ac47940d1f9cb642ace5530c6fc074b72da52122c7f3ec3e5fd048",
     "c367dc3d908fdf7f4873dd7aa39247648b742a58261c5868b2b18c66d373c6d8",
     "db6fa19b6fdfc3c4e8a3cb7a3be5b4839b734b4fb33dcd59a465ca67bb321c14",
@@ -1862,7 +1867,7 @@ def _well_door(route, row, original):
 def _rebuild(route, row, original):
     key = route["id"]
     surveys = ("battlePassage", "wellDoor", "openingSide", "passagePrefix", "branch", "stepDetour", "caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam", "returnSeam",
-               "landing", "ladder", "ladderEvents", "descent", "corridor")
+               "landing", "ladder", "ladderEvents", "descent", "corridor", "measuredFloor")
     returns = row.keys() & {"returnRides", "returnClimbs"}
     if returns and (len(returns) != 1 or not row.keys() & {"ladder", "ladderEvents", "liftEvents"}):
         raise ValueError(f"Missing return evidence: {key}")
@@ -1876,6 +1881,8 @@ def _rebuild(route, row, original):
         raise ValueError(f"Missing ledge survey: {key}")
     if sum(name in row for name in surveys) > 1:
         raise ValueError(f"Conflicting pickup surveys: {key}")
+    if "measuredFloor" in row:
+        return rebuild_floor(route, row, original)
     if "corridor" in row:
         return _corridor(route, row, original)
     parts = route["parts"]
@@ -2025,6 +2032,9 @@ def register_pickups(records, catalog, featured, *, stationary=None):
              if any("movingExit" in event for event in row.get("liftEvents", ()))}
     if exits and content_digest(exits) != "40faecf5176f73008227da0aa93ebfc629a2b03533096aeb55bc57d0407ef53c":
         raise ValueError("Changed moving platform roster")
+    measured = {key: row for key, row in records.items() if "measuredFloor" in row}
+    if measured and content_digest(measured) != "36429091e3995713779016dcf282d81a3e8150ce9a1909bfe745cbbd7afb2a41":
+        raise ValueError("Changed measured pickup roster")
     sequences = {key: row for key, row in records.items() if "platformSequence" in row}
     rosters = {
         26: "fc21b2a77430ad219c3140d4be19e6907e4f8d6964de545425f72ddf240b6f86",
@@ -2067,7 +2077,7 @@ def register_pickups(records, catalog, featured, *, stationary=None):
             corridor = "corridor" in records.get(key, {})
             if site["siteId"] in selected[key] or access["level"] != ("walk" if corridor else "recorded"):
                 raise ValueError(f"Ambiguous pickup: {key}")
-            if (corridor or records.get(key, {}).keys() & {"branch", "stepDetour", "returnSeam", "returnCoast", "liftLanding", "stairDescent"}) and access["meters"] != records[key]["priorMeters"]:
+            if (corridor or records.get(key, {}).keys() & {"branch", "stepDetour", "returnSeam", "returnCoast", "liftLanding", "stairDescent", "measuredFloor"}) and access["meters"] != records[key]["priorMeters"]:
                 raise ValueError(f"Pickup distance changed: {key}")
             selected[key][site["siteId"]] = (source["sourceId"], access)
 
@@ -2189,7 +2199,9 @@ def apply_pickup(route, stamp, proofs, row):
     # 原有和重建的接续凭据都交给分包程序复验。步行只接入已经核实的地面衔接。
     for gap, link in zip(route["receipt"].get("gaps", ()), proof["links"], strict=True):
         kind = gap["reason"]
-        if "arenaExit" in row:
+        if "measuredFloor" in row:
+            allowed = kind == "stone_steps" and not link["reverse"] and not proof["canDepart"]
+        elif "arenaExit" in row:
             allowed = kind == "encounter_gate" and link["reverse"] == ("returnArena" in row)
         elif "battlePassage" in row:
             allowed = kind in {"encounter_gate", "switch_door"} and link["reverse"]

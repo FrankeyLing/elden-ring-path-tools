@@ -61,6 +61,20 @@ def _return_bypass(route, row, prior, steps):
         return False
     old, = prior
     new, = steps
+    if "returnLeap" in new:
+        # Only the two measured jumps are reversible. The original cliff remains a one-way drop.
+        # 只有经踏石的两次实测跳跃能往返，原断崖仍然只能向下跳。
+        edge, stone = old["transition"], new["stones"]
+        if (edge["map"] not in ("m61_47_45_00", "m61_47_45_10") or edge["flags"] != [20, 52]
+                or (edge["edge"], edge["opposite"]) != (65968, 65970)
+                or (edge["fromFace"], edge["toFace"]) != (12891, 5647)
+                or stone["map"] != edge["map"] or stone["faces"] != [12891, 12717]
+                or route["sources"].get(edge["map"] + ".json.gz") != edge["digest"]
+                or row["stepDetour"]["adjoining"] or stone["part"] != "AEG050_000_6107"
+                or stone["kind"] != "drop" or len(stone["legs"]) != 2
+                or any(not (-1.2 <= leg["rise"] < 0 and 1 < leg["run"] < 2) for leg in stone["legs"])):
+            raise ValueError(f"Invalid stepping stone bypass: {key}")
+        return True
     if "returnSlope" in new:
         # The alternate route follows the cave. The cliff is still a one-way drop.
         # 绕行走洞底缓坡，原来的断崖仍然只能向下跳。

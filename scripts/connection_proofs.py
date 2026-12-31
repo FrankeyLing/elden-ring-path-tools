@@ -86,6 +86,8 @@ def _check_stands(gap, departure, landing, *, destination_frame=False):
 # Each digest covers one exact gap and its independent return sweep on both collision layers.
 # 每份摘要锁定一次跳跃及其反向轨迹在两档碰撞模型上的复测结果。
 _LEDGE_RETURNS = {
+    "debf333b9e331bbd2d3b83ebd826a19f5a708c0fc92641bcc7c811168fdac6ca",
+    "f39c91259e4bcc63f3e3840623f67bc51be13a55f5710493a0f6c6c84ceccaeb",
     "084f37a11cf9b773549a41114eeea45f25c47c5bf99eda871d3c3ff2e38164ca",
     "3e76fa9c76ade834b2a856871256cdd7479380714c37bb0b0631cf6119278e8e",
     "f054248152cd6c332d84ecff587f82e66e312e092f2f69deab56925cfad8e01e",
@@ -227,7 +229,67 @@ def ladder_tile(route, index):
     _require(re.match(r"n[0-9]{2}(?:_[0-9]{2}){3}(?=[_.])", first)
              and first[:12] == last[:12] and space(first) == space(route["receipt"]["map"]),
              "mismatched ladder tiles")
+    # Resolve a shared mesh name only when the active scene and its sources match the walk.
+    # 只有当期场景和地形原件都与路线相符，才允许使用两期共用的地面名称。
+    key, receipt = route.get("id"), route["receipt"]
+    if key in _SHARED_MESH_LADDERS:
+        tile, signature, seal = _SHARED_MESH_LADDERS[key]
+        passage = receipt["gaps"][index]
+        record = [receipt["map"], receipt["variant"], route["sources"],
+                  left["faces"][-1], right["faces"][0], passage["ladder"]]
+        _require(index == 0 and content_digest(record) == signature, "changed ladder scene terrain")
+        if "returnClimb" in passage:
+            event = passage["returnClimb"]
+            _require(isinstance(event, list) and len(event) == 2 and event[1] == seal,
+                     "changed ladder scene registration")
+        return tile
     return "m" + first[1:12]
+
+
+# Bind each checkpoint visit to the pair of approach maps used by that pickup.
+# 同一架梯子的各条取物路线可能途经不同地块，逐条绑定当期实际用到的地形。
+_SHARED_MESH_LADDERS = {
+    **dict.fromkeys(("walk-079975f2776687", "walk-57251c489db486", "walk-8e0449093b068b",), (
+        "m61_47_44_00", "37731f856e91b8fd7a7d6e89a51b685d4d9e629b76d57d263293cf50c89933d3",
+        "ab173209068269670d8916b82d64245515db641928df0ebdf109594381a93d9d",
+    )),
+    **dict.fromkeys(("walk-ac5d55bfdaf992", "walk-ca3308bf256ebd",), (
+        "m61_47_44_00", "4bacc23785f32a2713b2bd690d56f0ede0f44f6165ddcce96b931d5f047a2d6d",
+        "ab173209068269670d8916b82d64245515db641928df0ebdf109594381a93d9d",
+    )),
+    **dict.fromkeys(("walk-abff764e0ab671",), (
+        "m61_47_44_00", "4e9e9478e7312d7febdca366b4c159cb2585a6cd07b30a6944ed8b78419c4dc8",
+        "81faa33ff912ffff85ed1d90356220534458dbcc3474455617bdb1bc6464090c",
+    )),
+    **dict.fromkeys(("walk-26728a4cceecc8", "walk-50a58b10a0dec1", "walk-7b73a60b36affe",), (
+        "m61_47_44_00", "ed9ad5812c740fedc4a5134bccbc8fbda7035dd837a220398bc45fd02a895302",
+        "985b21de3b8b4ef7ac15ed65e244de8474ad7a4b59323016d0189973f9522cd4",
+    )),
+    **dict.fromkeys(("walk-92e70066613f50",), (
+        "m61_47_44_10", "55bcd22d92b119d4e36c1f3f0a3ab0a58496f593f3cf44293796d0eb85ac1f7e",
+        "41defc8fce3514a2085da3da9650bcd2bb3d3eb5bb174192c70461edcc118608",
+    )),
+    **dict.fromkeys(("walk-2b56b204f89006", "walk-4243a9a532ac7c", "walk-b55c62add6527d",), (
+        "m61_47_44_10", "7e710723001a56413b80d79c92550500dc005562086e25ed6fbfa4fd1cfa022e",
+        "8e269f1ab41fa4df8953eba675c2dbe1f590ac626aa494dec7193ae77040bb4e",
+    )),
+    **dict.fromkeys(("walk-b12a7f040b5374",), (
+        "m61_47_44_10", "ccd6775dd82aff3c3bcae3135af9345d3d2ef6a342d71ad78d73fdb10675873a",
+        "a218bc892c880958ea811aa2ef895cab414a035dc73e8ec799e4012f279b5d33",
+    )),
+    **dict.fromkeys(("walk-08b559bd421600", "walk-70ab4a8fb48974", "walk-90f5c0d0decc3b",), (
+        "m61_47_44_10", "ea3d25631b5740d6c15c03070129af0736552660c91f45ebc72748cfc025e85d",
+        "a218bc892c880958ea811aa2ef895cab414a035dc73e8ec799e4012f279b5d33",
+    )),
+    "walk-6d6f7a7da5ccf4": (
+        "m60_46_36_00", "22b94e7fa2990b0a0af23eef88870ddd70837a91cc0f7d4850f3dcf7b2982604",
+        "d7edb8f76f340b8e2cee58108064d8ecf7d898cdf3dc43d4f1681c246d8b9c1a",
+    ),
+    "walk-b604e2ebfcc98a": (
+        "m60_46_36_10", "b335362edd068f74c95ded71e7e4db751131d4c2474db0e0f1aa3fbdd43a17a1",
+        "5fc92440a0a7047581ff6e4c8c1d0a7ac99866dd4c431c1293a7ccbf472d8811",
+    ),
+}
 
 
 def _owns_ladder(tile, actor):
@@ -269,6 +331,42 @@ def return_climb(tile, gap, survey):
     return content_digest([tile, gap, survey])
 
 
+def survey_parts(interaction):
+    """Keep each jump separate and retain every intermediate footstep on the ground.
+    跳跃单独分段，地面行走保留沿途每个站位。
+    """
+    start = interaction["start"]
+    runs = [[start]]
+    for leg in interaction["support"]["floors"]:
+        _require(leg["from"] == runs[-1][-1], "discontinuous measured floor")
+        if leg["kind"] == "jump":
+            _require(not leg["via"], "intermediate walk in jump")
+            runs.append([leg["to"]])
+        else:
+            _require(leg["kind"] == "walk", "unknown measured step")
+            runs[-1].extend([*leg["via"], leg["to"]])
+    _require(runs[-1][-1] == interaction["stand"], "wrong measured stance")
+    return runs
+
+
+def _check_surface(route, proof, index):
+    """The measured surface has no mesh index, junction or certified way back.
+    实测落脚面没有导航面编号、换路点或返程许可。
+    """
+    key = route["id"]
+    part = route["parts"][index]
+    receipt = route["receipt"]
+    action = receipt["interaction"]
+    record = proof["parts"][index]
+    grounded = survey_parts(action)
+    _require(0 < index < len(grounded) and not proof["canDepart"] and action["kind"] == "measuredFloors"
+             and part.keys() == {"points", "surface"} and part["surface"] == action["support"]["survey"]
+             and not action["support"].get("access")
+             and part["points"] == grounded[index]
+             and record == {"floor": action["mapId"], "reverse": False,
+                            "anchors": [None] * len(part["points"])}, f"invalid measured surface {key}")
+
+
 def check_connection(proof, digest, route):
     key = route["id"]
     parts = route["parts"]
@@ -277,6 +375,9 @@ def check_connection(proof, digest, route):
     _require(type(proof["canDepart"]) is bool and len(proof["links"]) + 1 == len(proof["parts"]) == len(parts),
              f"invalid part count {key}")
     for i, (part, row) in enumerate(zip(parts, proof["parts"])):
+        if "surface" in part:
+            _check_surface(route, proof, i)
+            continue
         file = part["faces"][0][0]
         floor = row["floor"]
         _require(row.keys() == {"floor", "anchors", "reverse"} and type(row["reverse"]) is bool
