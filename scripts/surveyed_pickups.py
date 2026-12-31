@@ -287,7 +287,59 @@ def _outbound_seam(route, proof):
     return [{"kind": "map_edge", "reverse": False, "action": content_digest(gap)}]
 
 
-def _ground_events(route, proof):
+def _on_walkable_face(vertices, points):
+    """Verify a whole approach on one convex, nearly planar ground face.
+    核对站位和跨步点之间的整段路都落在同一块近似平坦的凸地形面内。
+    """
+    from math import isfinite
+    if (len(vertices) < 3 or any(len(p) != 3 or not all(map(isfinite, p)) for p in vertices + points)):
+        return False
+
+    def cross(u, v, p):
+        return (v[0]-u[0])*(p[2]-u[2]) - (p[0]-u[0])*(v[2]-u[2])
+
+    # Use the widest fan triangle so short edges cannot amplify rounding errors in the height.
+    # 用扇形剖分中面积最大的三角形复算高度，避免短边放大舍入误差。
+    u = vertices[0]
+    v, w = max(pairwise(vertices[1:]), key=lambda edge: abs(cross(u, *edge)))
+    area = cross(u, v, w)
+    if abs(area) < 0.01:
+        return False
+    sign = 1 if area > 0 else -1
+    for p in vertices + points:
+        height = (u[1]*cross(p, v, w) + v[1]*cross(p, w, u) + w[1]*cross(p, u, v)) / area
+        if abs(p[1]-height) > 0.05:
+            return False
+        for a, b in pairwise(vertices + vertices[:1]):
+            length = dist(a[::2], b[::2])
+            if length == 0 or sign*cross(a, b, p) < -0.0001*length:
+                return False
+    return True
+
+
+def _approach(route, gap, faces):
+    """Measure the step between paired native edges, with both approaches checked separately.
+    在原生边之间测量跨距，分别核验抵达起步点和离开落脚点的两段地面。
+    """
+    t = gap["transition"]
+    a, b = gap["end"], gap["start"]
+    start, end = t["depart"], t["arrival"]
+    left, right = route["parts"]
+    file, face = left["faces"][-1]
+    if (len(faces) != 2 or right["faces"][0] != [file, t["toFace"]] or face != t["fromFace"]
+            or face == t["toFace"] or route["sources"][t["map"] + ".json.gz"] != t["digest"]
+            or a != left["points"][-1] or b != right["points"][0]
+            or not 0.1 < dist(start, end) <= 2.5
+            or max(dist(a, start), dist(end, b)) > 2.5
+            or abs(gap["distance"] - dist(a, b)) >= 0.01
+            or abs(gap["height"] - (b[1]-a[1])) >= 0.01
+            or abs(gap["horizontal"] - dist(a[::2], b[::2])) >= 0.01
+            or not _on_walkable_face(faces[0], [a, start])
+            or not _on_walkable_face(faces[1], [end, b])):
+        raise ValueError(f"Unverified approach: {route['id']}")
+
+
+def _ground_events(route, proof, surveyed=()):
     """Validate each action against the original directed connection.
     每个动作均与原有连接凭据逐项核对方向。
     """
@@ -306,6 +358,7 @@ def _ground_events(route, proof):
     events = []
     for gap, link in zip(gaps, proof["links"], strict=True):
         a, b, kind = gap["end"], gap["start"], gap["reason"]
+        event = {"kind": kind, "reverse": link["reverse"], "action": content_digest(gap)}
         if link["kind"] != kind or not link["forward"] or gap.get("frameOffset") or gap.get("surfaceCheck"):
             raise ValueError(f"Unresolved ground action: {key}")
         if kind == "native_transfer" and link["reverse"]:
@@ -313,10 +366,13 @@ def _ground_events(route, proof):
             # 双向短跨步的两条原生边必须都能通行，两侧站位须靠近对应边。
             t = gap["transition"]
             if (t["flags"] != [20, 20] or t["edge"] == t["opposite"]
-                    or abs(b[1] - a[1]) > 1 or dist(a, b) > 2.5
-                    or abs(t["depart"][1] - t["arrival"][1]) > 1
-                    or dist(a, t["depart"]) > 0.65 or dist(b, t["arrival"]) > 0.65):
+                    or abs(b[1] - a[1]) > 1 or abs(t["depart"][1] - t["arrival"][1]) > 1):
                 raise ValueError(f"Unverified two-way step: {key}")
+            if dist(a, b) > 2.5 or dist(a, t["depart"]) > 0.65 or dist(b, t["arrival"]) > 0.65:
+                if len(gaps) != 1 or len(surveyed) != 1 or not surveyed[0].get("faces"):
+                    raise ValueError(f"Unverified two-way step: {key}")
+                _approach(route, gap, surveyed[0]["faces"])
+                event["faces"] = surveyed[0]["faces"]
         elif kind == "ladder" and not link["reverse"]:
             _ladder_event(gap, key)
         elif kind == "stone_steps" and not link["reverse"]:
@@ -339,7 +395,7 @@ def _ground_events(route, proof):
                 prev = end
         elif kind != "native_transfer":
             raise ValueError(f"Unsupported transfer: {key}")
-        events.append({"kind": kind, "reverse": link["reverse"], "action": content_digest(gap)})
+        events.append(event)
     return events
 
 
@@ -357,7 +413,7 @@ def _rebuild(route, row, original):
         raise ValueError(f"Unexpected pickup structure: {key}")
     if "groundEvents" in row:
         if (row["guide"] != route["guide"] or row["guide"]["length"] != walk_meters(parts)
-                or row["groundEvents"] != _ground_events(route, original)):
+                or row["groundEvents"] != _ground_events(route, original, row["groundEvents"])):
             raise ValueError(f"Changed ground evidence: {key}")
         return original
     if "descent" in row:
