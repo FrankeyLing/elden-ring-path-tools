@@ -50,7 +50,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "5808a146e3170737f10892fffc5bf0d4114f6d5592531a00c1fffe524c2e28f4"
+REVIEW_DIGEST = "0986eb23921f3ad6510c7da9d06e5cc8edf092903e59d1a72bc57b344f6d87c9"
 
 
 def _vector(values):
