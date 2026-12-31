@@ -12,6 +12,7 @@ from evidence.arenas import exit_record
 from evidence.lifts import validate_ride
 from scripts.connection_proofs import check_connection, transfer, walk_meters, walk_relief
 from scripts.pickup_detours import _measured_crossing, rebuild_detour
+from scripts.pickup_ground import rebuild_approach
 from scripts.snapshot_reader import content_digest
 
 
@@ -719,6 +720,32 @@ _STONE_SURVEYS = frozenset({
     "fa000901ba30c9a57f6f1a2fd6cc924120a2b7fcfaf4efdb95d11816781d6949",
     "fd3dc263a53d8427bf7d0cad299eaa63c13d115f893f68cfea1b6690156f9c3d",
     "fd614dfb40c87e46944ce5dc5d2503489986ce2e634a6526025efd2585115b77",
+    "015112e4aa83655e573ec00ad376d326cdcd57d64f922538c45856874f5c52a8",
+    "0d7b4cfb44ab8e8bb9024416f69f124008329051b774c3a0cebd1aafc9750667",
+    "15f8c291d79468e30ce5aa189a3ba294d3cb88f178ca722432f8e21df3e2b1bc",
+    "1d5a9f7495fee6457176fee3970e6ba6fc73c38804e2179cf861997605189826",
+    "2e0f6ee0dbd5de6c9600df0ba5deaca5092972359a6eaa22f74187223ea521c5",
+    "2fd5dd696080bd9049d15f64f391f64ad4ed28968b1b8ace7530c6fe7e9a6609",
+    "30cab683c13a0894d530816bb12a29d09f7489d64f6df39797e6dfce4e52c61a",
+    "32605ed943b4213fde5f70ca52a4ad486a400f53c2fe5b25639561b532ab1691",
+    "342d83fe998de47e40b51336b82e0241a300cebd7d207e97c0390258655abffb",
+    "36de1a97497a7957dbdc7f05d62c98de5af1ecb9167527f570ecb5c0880fadf0",
+    "43291b9987da54e5e3842dcff4e214b326b27b108527682b1a9e2398fd26f687",
+    "4d03bd6a74191f48a8b9b2baf4491a450c7fcb698e54dbfa379b5faf4eca9da7",
+    "50f09755e6b705ce333a7059a54137fc108b17da80bae96571400ffad76bf26f",
+    "53ec09ea4a8e5a9f160e6fb8fa97cd80acf62f12fd2e7311d00afb3599809bea",
+    "7eed694ea8ed9bd08f1420637ed7267f5549b0f6816fcd69c681b8dd9dd85e34",
+    "87b86378f5bd903545b2d51097727244041f47fce799c3f83d29d91352e9992d",
+    "8c4cdf50428f858cc70f9b46b3d13a45be543f2ce945ddbd809d246be27e5b7a",
+    "a6c283603617488343dbeeecb1128247b9ad13a19d349162f36af36922ee90bc",
+    "b06fd21734b17d3fa5596d2e9dfe79c4af0ad4a69c7f50c6d21a8c960b4c03f0",
+    "c0e873b64370c56c707884f279d5e3e0ce7b51db0e180f07d7c56c71f1bf8701",
+    "c35312589a1e17cfe1384612eef5f40717b7f6ec09b15d06afcffd4e8a4a02e3",
+    "c5a3c764e5b4f667f9e34d5d86ea1dd49239ec9f19960c4020f65c20b6d712ad",
+    "c885921bcfbd49211c0e2f20fbbe62e410049816c5defb875babb9022e441c76",
+    "d5b7975e73e62750059eaa78f7c2bdce47508e07aec56c2b847c81611bf580c9",
+    "d94f4c6d45f9f62e6387015a3cc3320003692215d6fdc2bfa6bfd9ffeef190a1",
+    "ddd75063cca3365c0a1566ae28056e484ae6784bcc8aa3feb0f81334c596f68b",
 })
 
 
@@ -736,15 +763,34 @@ def _stone_survey(route, index, gap, survey):
     a, b = gap["end"], gap["start"]
     legs = stones["legs"]
     cue, = [s for s in route["guide"]["steps"] if s[0] == index and s[-1] == "衔接"]
+    # Some guides derive their wording from the gap. Seal that wording with its original measurements.
+    # 部分提示由断口记录生成。提示原文和原始测量须一并核验。
+    directions = gap.get("directions")
+    if "directions" not in gap:
+        directions = survey.get("instructions")
+        if cue[4:6] != [gap["detail"], gap["cue"]]:
+            raise ValueError(f"Changed landing instructions: {key}")
+    elif "instructions" in survey:
+        raise ValueError(f"Duplicate landing instructions: {key}")
+
+    faces = [face + n for (_, face), n in zip(ends, offsets, strict=True)]
+    # A two-stage descent can touch a prop without a mesh face. It never creates a new stop.
+    # 连续落下时可能踩到没有导航面的场景物件。中途落脚点不单独接入路网。
+    if "ledge" in survey:
+        ledge = survey["ledge"]
+        if (stones["kind"] != "drop" or len(legs) != 2 or any(leg["rise"] >= 0 for leg in legs)
+                or ledge["point"] != legs[0]["point"]):
+            raise ValueError(f"Invalid intermediate landing: {key}")
+        faces.insert(1, ledge["face"])
     if (gap.get("requiresMount") or gap.get("mechanism") or gap.get("trigger")
             or stones["kind"] not in {"leap", "jump", "drop", "threshold", "climb", "hop"}
             or not stones["part"] or not re.fullmatch("[a-f0-9]{64}", stones["digest"])
             or not legs or a != stones["departure"] or b != legs[-1]["point"]
             or a != left["points"][-1] or b != right["points"][0]
-            or gap["directions"] != cue[3:7] or not cue[4] or not cue[5]
+            or directions != cue[3:7] or not cue[4] or not cue[5]
             or any(type(n) is not int or n < 0 for n in offsets)
             or any("m" + name[1:12] != tile for name, _ in ends)
-            or [face + n for (_, face), n in zip(ends, offsets, strict=True)] != stones["faces"]):
+            or faces != stones["faces"]):
         raise ValueError(f"Invalid stone landing: {key}")
     length = 0
     for leg in legs:
@@ -1493,6 +1539,11 @@ def register_pickups(records, catalog, featured, *, stationary=None):
         elif fixed:
             raise ValueError(f"Featured pickup binding changed: {key}")
         for _, access in sites.values():
+            if "groundApproach" in row:
+                if (access["origin"] != row["priorOrigin"] or access["meters"] != row["priorMeters"]
+                        or "survey" not in row):
+                    raise ValueError(f"Pickup departure changed: {key}")
+                access["origin"] = row["origin"]
             if access["origin"] != row["origin"]:
                 raise ValueError(f"Pickup origin changed: {key}")
             if key in stationary:
@@ -1568,11 +1619,15 @@ def apply_pickup(route, stamp, proofs, row):
     """
     key = route["id"]
     check_connection(proofs[key], stamp, route)
-    if stamp != row["original"] or route["origin"] != row["origin"]:
+    prior = row["priorOrigin"] if "groundApproach" in row else row["origin"]
+    if stamp != row["original"] or route["origin"] != prior:
         raise ValueError(f"Pickup source changed: {key}")
 
-    rebuild = _return_step if "returnStep" in row else _rebuild
-    proof = rebuild(route, row, proofs[key])
+    if "groundApproach" in row:
+        proof = rebuild_approach(route, row, proofs[key])
+    else:
+        rebuild = _return_step if "returnStep" in row else _rebuild
+        proof = rebuild(route, row, proofs[key])
     guide = row["guide"]
     steps = guide["steps"]
     if (not steps or len(guide["labels"]) != len(steps)

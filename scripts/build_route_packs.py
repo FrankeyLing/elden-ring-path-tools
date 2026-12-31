@@ -18,6 +18,7 @@ from scripts.editions import TOOL_VERSION
 from scripts.featured import describe_pickups, load_featured
 from scripts.grace_policy import bind_grace_policies, map_audit
 from scripts.map_calibration import route_frames
+from scripts.pickup_ground import rebind_origins
 from scripts.player_projection import player_registries, player_starts, player_trace, project_placements
 from scripts.snapshot_reader import (
     active_artifact_path_from_manifest, canonical_bytes, load_active_artifact_manifest, within,
@@ -121,15 +122,21 @@ def iter_walks(root: Path, starts: dict, guides: dict, snapshot: str, expected=N
         raise ValueError("Missing reviewed pickup departure")
     for key in sorted(starts, key=lambda k: (starts[k], k)):
         origin = starts[key]
+        # Read the frozen route under its old grace, then pack the new approach with its true neighbours.
+        # 按原赐福核对冻结路线，再按新赐福将同一入口的步道放入同一分包。
+        pickup = restrictions.review.pickups.get(key, {}) if restrictions else {}
+        source_origin = pickup["priorOrigin"] if "groundApproach" in pickup else origin
         raw = canonical_bytes(crossings[key]) if crossings and key in crossings else read_walk(
-            root, key, origin, snapshot, guides)
+            root, key, source_origin, snapshot, guides)
         if expected is not None and key in expected and digest(raw) != expected[key]:
             raise ValueError(f"Audited walk changed: {key}")
         if frames is not None:
             route = json.loads(raw)
             if restrictions is not None:
                 if key in restrictions.review.pickups:
-                    apply_pickup(route, digest(raw), restrictions.proofs, restrictions.review.pickups[key])
+                    apply_pickup(route, digest(raw), restrictions.proofs, pickup)
+                    if route["origin"] != origin:
+                        raise ValueError(f"Unbound pickup origin: {key}")
                     raw = canonical_bytes(route)
                 restrictions.collect(route)
             projected = player_trace(route, frames)
@@ -318,6 +325,7 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
         frames = route_frames(registries["player-sources"]["sites"].values())
         crossings = register_crossings(paths.crossings, registries, proofs, frames)
         register_pickups(review.pickups, directory, featured, stationary=review.stationary)
+        rebind_origins(review.pickups, starts, registries["grace-walks"]["routes"], registries["walk-index"]["notices"])
         starts.update({key: trace["origin"] for key, trace in crossings.items()})
         fragments = register_approaches(paths.approaches, registries, proofs, frames, pickups=review.pickups)
         if starts.keys() & fragments.keys():
