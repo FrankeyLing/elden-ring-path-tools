@@ -7,6 +7,7 @@ from math import cos, dist, isfinite, radians, sin
 from pathlib import Path
 from typing import NamedTuple
 
+from scripts.pickup_branches import index_outlets
 from scripts.pickup_ground import bind_ground
 from scripts.snapshot_reader import DIGEST, content_digest, read_manifest
 from scripts.surveyed_pickups import bind_descents
@@ -52,7 +53,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "b115447c9426105c27054e9267534817f7639bc87b5774a347c1d54b8f092fa5"
+REVIEW_DIGEST = "3f014b14a0d00f6079059e63538b6a9f05baec49f50e92d1f0546c1ab25802a0"
 
 
 def _vector(values):
@@ -308,6 +309,31 @@ def _outlet_index(book, proofs):
     return by_origin
 
 
+def _shared_outlets(tails, direct, routes, conditions):
+    """Reach a signed outlet by following one other pickup's reversible tail.
+    沿另一条取物路线可折返的末段接入已核验的出口。
+    """
+    # Both turns must follow the last one-way step. Keep existing returns and use
+    # at most one helper. The player rechecks each stop and direction.
+    # 两处交接点都须在最后一次单向动作之后。只借用一条支路，保留原返程。
+    # 玩家选点后，规划器会重新核对每个交接点和通行方向。
+    def unrestricted(key):
+        return not any(conditions.get(group, {}).get(key) for group in ("gates", "terrain", "thresholds"))
+
+    available = {key for key in direct if unrestricted(key) and all(map(unrestricted, routes[key]))}
+    choices = {}
+    for group in tails.values():
+        witness = min(((steps, key) for key, steps in group if key in available), default=None)
+        if witness is None:
+            continue
+        offset, helper = witness
+        for key, steps in group:
+            if key not in routes and unrestricted(key):
+                score = steps + offset, helper
+                choices[key] = min(score, choices.get(key, score))
+    return {key: [helper] for key, (_, helper) in choices.items()}
+
+
 def _return_via(catalog, proofs, one_way, conditions, *, outlets=None):
     """Index candidate detours without granting permission to traverse them.
     索引只标明可供核对的绕行路线。玩家选点后才逐步核验通行许可。
@@ -348,13 +374,17 @@ def _return_via(catalog, proofs, one_way, conditions, *, outlets=None):
         # A one-way crossing does not need a reversible prefix. The pickup must reach
         # the exact junction without undoing any drop. The player checks the active edge.
         # 单向通道从交接点往前走。取物后须能走回交接点且不逆跳，播放器会核对出口是否开放。
+        direct = set()
         for pin, helpers in (outlets or {}).get(origin, {}).items():
             for key, _ in tails.get(pin, ()):
                 result[key] = sorted(helpers.union(result.get(key, ())))
+                direct.add(key)
+        if direct:
+            result.update(_shared_outlets(tails, direct, result, conditions))
     return result
 
 
-def _shared_paths(review, catalog, rules):
+def _shared_paths(review, catalog, rules, *, proofs=None):
     """Bind a compact path index to the original walks and their complete access policy.
     逐条核对共用路线索引引用的取物轨迹和通行条件。
     """
@@ -381,14 +411,26 @@ def _shared_paths(review, catalog, rules):
         walks = by_origin[origin]
         starts = one_way.intersection(walks)
         helpers = set().union(*(via.get(k, ()) for k in starts))
-        keys = sorted(starts | helpers)
-        if not isinstance(record, dict) or set(record) != {"paths", "evidence"}:
+        if not isinstance(record, dict) or not starts or not helpers or not helpers.issubset(walks):
             raise ValueError(f"Invalid shared pickup group: {origin}")
+        if record.get("scope") == "catalog":
+            # A complete group includes ordinary two-way paths and landings with no way out.
+            # Bind each to its rebuilt proof, any changed survey and the exact return policy.
+            # 整组索引包含普通双向路和无出口站位。逐条绑定重建凭据、复测记录和返程规则。
+            keys = sorted(walks)
+            if (set(record) != {"paths", "evidence", "scope"} or not proofs or not walks.keys() <= proofs.keys()
+                    or any(proofs[k]["routeId"] != k for k in keys)):
+                raise ValueError(f"Incomplete pickup proofs: {origin}")
+            approved = [[k, proofs[k], review.pickups.get(k), k in starts, via.get(k)] for k in keys]
+        else:
+            if set(record) != {"paths", "evidence"} or not starts.issubset(via) or helpers & starts:
+                raise ValueError(f"Invalid shared pickup group: {origin}")
+            keys = sorted(starts | helpers)
+            approved = [[k, review.pickups[k]] for k in keys]
         rows = record["paths"]
-        if (not starts or not helpers or not starts.issubset(via) or not helpers.issubset(walks)
-                or helpers & starts or limited.intersection(walks) or len({walks[k] for k in keys}) != 1
+        if (limited.intersection(walks) or len({walks[k] for k in keys}) != 1
                 or not isinstance(rows, list) or len(keys) != len(rows)
-                or content_digest([[k, review.pickups[k]] for k in keys]) != record["evidence"]):
+                or content_digest(approved) != record["evidence"]):
             raise ValueError(f"Shared pickup paths changed: {origin}")
         for index, refs in enumerate(rows):
             if (not isinstance(refs, list) or any(type(n) is not int or not 0 <= n < len(keys) for n in refs)
@@ -432,6 +474,17 @@ class WalkRestrictions:
         key = route["id"]
         _collect_conditions(route, self.conditions, self.review, self.pending.pop(key, ()))
         self.pending_encounters.discard(key)
+        outlet = self.review.pickups.get(key, {}).get("outlet")
+        if outlet:
+            # Splitting a line into door actions must not hide a gate on the original corridor.
+            # 拆出推门动作时，也要检查原走廊穿过的全部门槛。
+            walk = outlet["raw"]
+            continuous = dict(walk, parts=outlet["continuous"], receipt={"map": walk["receipt"]["map"]})
+            for path in (continuous, walk):
+                policy = {"gates": {}, "terrain": {}}
+                _collect_conditions(path, policy, self.review, ())
+                if any(policy.values()):
+                    raise ValueError(f"Conditional pickup outlet: {key}")
         # Index possible detours without downloading every nearby trace. The reader still
         # checks each step against the original proof in the selected direction.
         # 标出可能需要绕行的路线，避免下载附近的全部轨迹。读取时仍按原始凭据逐步核对方向。
@@ -470,6 +523,7 @@ class WalkRestrictions:
         outlets = _outlet_index(self.book, self.proofs)
         if via := _return_via(catalog, self.proofs, one_way, self.conditions, outlets=outlets):
             rules["returnVia"] = via
-        if shared := _shared_paths(self.review, catalog, rules):
+        index_outlets(self.review.pickups, catalog, rules)
+        if shared := _shared_paths(self.review, catalog, rules, proofs=self.proofs):
             rules["sharedPaths"] = shared
         return rules

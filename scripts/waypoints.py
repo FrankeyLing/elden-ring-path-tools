@@ -13,7 +13,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "3e13b52392c506827f482424625468e81b6afe6c04fa378734ed64c912558f1e"
+REVIEW_DIGEST = "0ddd83bc33a66dbb15e8a9b3da1eb7e1bb3b6cff653d7906b7951431dca19215"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -473,6 +473,22 @@ def register_approaches(records, registries, proofs, frames, *, pickups=None):
 # A one-way crossing can receive a pickup only on the signed downhill span.
 # 取物路线只能在通过核验的下坡路段接入单向通道。
 _PICKUP_OUTLETS = {
+    "grace-2dec7740edfc10": "5f0d9db3ec9651c6b7feb58cfc7d1edb7337cad806433266e4a3a09a34b56884",
+    "grace-31c2820694c092": "0e0662976355cd8eb90d40356c2e568e4efb28f7bdc2a2f47d59b7a6752ddc5d",
+    "grace-3dd26440e1a362": "2ed61bb2f60c5d970119076f64840c58a6cec17035881027a9915cbd94289d96",
+    "grace-3fcfa9d8593b75": "131fccab626455d091200db89491d888b5754f36bd00b3fe0035ffdd5ac245db",
+    "grace-42bd89eb900728": "1d4ec66be991f0248daf2c44636d218e40531864f910b72c1931f010ac63ee96",
+    "grace-5b98d2d871902d": "2eb70e6b433d2f6ba25781ce9af82c423a6cd3037ebf2ebd36a4f9e3455f1a82",
+    "grace-606ceafffe5b70": "98596dd44d63e641d61611eb4b2a909a2ee9998ce5441bffd1214d9c94de64a2",
+    "grace-6dd0de1bf8eae1": "fa23253d129681c28e3ac061ee3158aec7cfdc434c3dc618139eb33563fbd828",
+    "grace-73ac17329dcb8c": "4f01dddc976628ca10eecd4d0d431b652518208c31b6d7d19426aadc33b0810d",
+    "grace-87c3b75f7a4fa5": "5952ba10a8d0abf07d25cb73ef48f4265dd5fea06ad3b0875d1448b7cd307c25",
+    "grace-88fc42c297429f": "d7c8baed4adf2466c7de7f688c9d9f371d45b294b7adef8f34c0126c2a28051d",
+    "grace-8d486782b5cedb": "fc2d8036ed49fe85159b05d33596a9eaae24b1d2ad4fd0351b7317df8aa172fe",
+    "grace-8de5e8035dcc01": "d83bbbbf6099923df2af7cd0771c0b251fcd4b0763523b3124383b5a295d0d07",
+    "grace-92692f4071affc": "8bf0df6cd37a0d27ae8cf76104d2c5ef3dce74aafaee045ef71496b460af0061",
+    "grace-e1230084145947": "fe920addeba8c26c7eb20cb5458e06e318a3af69ebd3b491e033c5ab28bd21b3",
+    "grace-f03fca504db062": "5cd32e813ae259c1c8cda55b4c96dbb1c352a0d77db2e78f7969d97cd6993a95",
     "grace-9383645e57b2ff": "18d165528ee5082a50f9135eea03ee61ddf52df3cc2b2c16349ee97d6fec6ccc",
 }
 
@@ -483,10 +499,18 @@ def _bind_outlet(record, proof):
     if expected is None and "outlet" not in record:
         return
     outlet = record.get("outlet")
-    if (not outlet or content_digest([record["trace"], record["destination"], outlet]) != expected
-            or record.get("requires")):
+    # Bind every selected span and its entry conditions to the original walk.
+    # 将所有可转向路段及通行条件一起绑定到原路线。旧版的单段记录不含门槛。
+    evidence = [record["trace"], record["destination"], outlet]
+    flags = record.get("requires") or []
+    if isinstance(outlet, list):
+        evidence.append(flags)
+    elif flags:
         raise ValueError(f"Unverified pickup outlet: {key}")
-    proof["parts"][outlet["part"]]["anchors"] = outlet["anchors"].copy()
+    if not outlet or content_digest(evidence) != expected:
+        raise ValueError(f"Unverified pickup outlet: {key}")
+    for span in outlet if isinstance(outlet, list) else [outlet]:
+        proof["parts"][span["part"]]["anchors"] = span["anchors"].copy()
 
 
 def register_crossings(records, registries, proofs, frames):

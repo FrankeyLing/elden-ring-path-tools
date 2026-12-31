@@ -1,7 +1,7 @@
 """Rebuild pickup branches from approved actions on two connecting grace walks.
 按相接的赐福路线中已核准的动作，重建取物分支。
 """
-from scripts.connection_proofs import transfer, walk_meters, walk_relief
+from scripts.connection_proofs import check_connection, transfer, walk_meters, walk_relief
 from scripts.snapshot_reader import content_digest
 
 
@@ -47,7 +47,7 @@ _SEWER = frozenset({
     "b60c8685b809b44b9d6fa1e3f6eb135fa903989fe36646b9cf7b1d5abfef3de0",
     "c413f95312860160a6d4fe1c50e4fc9ec1e42e54bccfa412c7b00044c24b786b",
     "cc8f8d8003285e3181e138771fe5595ff7d7a9eaa772bf0a0f12d53f6da8baf3",
-    "0109e8e01349c04db9c4e79b098e2c239b6529f8fd403c831411be709a6977fa",
+    "e8b0e806341c4389ea75106b0094c65d470052b88ed2eb9938cb4450e2e5520f",
     "01544fb4fbd2abe27f3b4e973e3b48cf612e0ae3f3c883ff145f88eadcd54b05",
     "05de5fa4f465881e6f57aeccf402e9ba3dfed12e2f55efce38aaa8b70fd2d6b9",
     "061ac23648bc81d784e9931642c87340f21dcb63133593ebab8ff88786071aa9",
@@ -184,3 +184,50 @@ def rebuild_branch(route, row, original):
     route.pop("terrain", None)
     route.pop("contours", None)
     return dict(original, parts=floors, links=links)
+
+
+def outlet_evidence(projected, connection, outlet):
+    """Bind a return to two entry points on a signed pickup branch.
+    将返程的两个入口绑定到已核准的取物轨迹。
+    """
+    raw, proof = outlet["raw"], outlet["proof"]
+    check_connection(proof, content_digest(raw), raw)
+    if (projected["origin"] != _ROADSIDE or raw["origin"] != _ROADSIDE or raw["version"] != projected["version"]
+            or raw["id"] != projected["id"] + "-exit" or proof["canDepart"]
+            or any(not link["forward"] or link["reverse"] for link in proof["links"])
+            or tuple(map(_action, raw["receipt"]["gaps"])) != (35001562, 35001588, 35001542)):
+        raise ValueError("Invalid pipe outlet direction")
+
+    # Keep the complete measured path, but only join at the pipe, the ladder head and the grace.
+    # 保留完整实测路线，只在下层管道、梯顶和赐福接续，避免沿途反复换线。
+    floors = [dict(part, anchors=[None] * len(part["anchors"])) for part in proof["parts"]]
+    for i, j, point in ((0, 14, 0), (2, 8, 0), (3, 0, -1)):
+        src, dst = proof["parts"][i], connection["parts"][j]
+        anchor = src["anchors"][point]
+        if (not anchor or anchor != dst["anchors"][0] or src["floor"] != dst["floor"]
+                or raw["parts"][i]["points"][point] != projected["parts"][j]["points"][0]):
+            raise ValueError("Shifted pipe outlet anchor")
+        floors[i]["anchors"][point] = anchor
+    return dict(proof, parts=floors)
+
+
+def index_outlets(records, catalog, rules):
+    """Keep helper routes scoped to the same unrestricted one-way approaches.
+    辅助轨迹只在同一起点、没有额外门槛的单向取物路线中查找。
+    """
+    outlets = [(key, row["outlet"]["via"]) for key, row in records.items() if "outlet" in row]
+    if not outlets:
+        return
+    eligible = {s["access"]["routeId"] for row in catalog["sources"] for s in row["sites"]
+                if s["access"]["level"] == "walk" and s["access"]["origin"] == _ROADSIDE}
+    eligible.intersection_update(rules["oneWay"])
+    for name in ("gates", "terrain", "thresholds"):
+        eligible.difference_update(rules.get(name, {}))
+    index = rules.setdefault("returnVia", {})
+    for owner, via in outlets:
+        members = set(via) | {owner}
+        if (owner in via or not members <= eligible or members.intersection(index)
+                or any(owner not in refs or key in refs or refs != sorted(set(refs)) or not set(refs) <= members
+                       for key, refs in via.items())):
+            raise ValueError("Unbound pipe return route")
+        index.update(via)

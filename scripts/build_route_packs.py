@@ -18,6 +18,7 @@ from scripts.editions import TOOL_VERSION
 from scripts.featured import describe_pickups, load_featured
 from scripts.grace_policy import bind_grace_policies, map_audit
 from scripts.map_calibration import route_frames
+from scripts.pickup_branches import outlet_evidence
 from scripts.pickup_ground import rebind_origins
 from scripts.player_projection import player_registries, player_starts, player_trace, project_placements
 from scripts.snapshot_reader import (
@@ -140,6 +141,10 @@ def iter_walks(root: Path, starts: dict, guides: dict, snapshot: str, expected=N
                     raw = canonical_bytes(route)
                 restrictions.collect(route)
             projected = player_trace(route, frames)
+            if "outlet" in pickup:
+                outlet = pickup["outlet"]
+                evidence = outlet_evidence(projected, restrictions.proofs[key], outlet)
+                projected["outlet"] = dict(trace=player_trace(outlet["raw"]), evidence=evidence)
             if restrictions is not None and key in restrictions.review.stationary:
                 project_stops(projected, digest(raw), restrictions.review.stationary[key])
             if key in departures:
