@@ -11,7 +11,8 @@ import numpy as np
 import orjson
 import shapely as sh
 
-BAND_HEIGHT = 12
+from .hypsometry import BAND_HEIGHT, samples
+
 CONTOUR_INTERVAL = 2
 
 
@@ -36,7 +37,21 @@ def contour_lines(vertices, count):
     k = pair[:-1][np.diff(pair) == 2]
     ends = pt[order[np.c_[k, k + 1]]]
     valid = np.linalg.norm(ends[:, 0] - ends[:, 1], axis=1) > 0.001
-    return f[k[valid]], ends[valid].round(3)
+    return f[k[valid]], ends[valid].round(3), h[order[k[valid]]]
+
+
+def _line_levels(segments, altitudes, strokes):
+    # Match every vertex retained by simplification. A shared point may span several floors.
+    # 简化后保留的顶点须共同指向同一高度。同一投影点可能落在多个楼层。
+    heights = {}
+    for (a, b), height in zip(segments.tolist(), altitudes.tolist(), strict=True):
+        for point in (a, b):
+            heights.setdefault(tuple(point), set()).add(height)
+    values = []
+    for line in strokes:
+        common = set.intersection(*(heights[tuple(p)] for p in line))
+        values.append(common.pop() if len(common) == 1 else None)
+    return values
 
 
 def _rings(polygons, step=None):
@@ -47,7 +62,7 @@ def _rings(polygons, step=None):
     return [sh.get_coordinates(r).round(3).tolist() for r in sh.get_rings(sh.get_parts(surface))]
 
 
-def surface(flat, counts, centers):
+def surface(flat, counts, centers, *, relief=False):
     if (counts.ndim != 1 or counts.dtype.kind not in "iu" or not counts.size or counts.min() < 3
             or flat.shape != (counts.sum(), 3)
             or centers.shape != (len(counts), 3) or not np.isfinite(flat).all()
@@ -64,7 +79,8 @@ def surface(flat, counts, centers):
     indices = np.repeat(np.arange(len(counts)), counts)
     polygons = sh.polygons(sh.linearrings(local[:, [0, 2]], indices=indices))
     valid = sh.is_valid(polygons) & (sh.area(polygons) > 1e-6)
-    face, cuts = contour_lines(local, counts)
+    face, cuts, altitudes = contour_lines(local, counts)
+    elevations = []
     layers, repaired = [], []
     for h in np.unique(levels):
         match = (levels == h) & valid
@@ -85,7 +101,13 @@ def surface(flat, counts, centers):
             strokes = [sh.get_coordinates(p).round(3).tolist()
                        for p in sh.simplify(lines[sh.length(lines) > 1.2], .12)]
         layers.append([height, rings, strokes])
-    return {"origin": origin.tolist(), "layers": layers}, repaired
+        if relief:
+            elevations.append(_line_levels(cuts[keep], altitudes[keep], strokes))
+    geometry = {"origin": origin.tolist(), "layers": layers}
+    if relief:
+        grids = samples(local, counts, levels, valid, [row[0] for row in layers])
+        geometry["relief"] = list(zip(grids, elevations, strict=True))
+    return geometry, repaired
 
 
 def render(path: Path, expected: dict, source_digest: str):
@@ -94,12 +116,21 @@ def render(path: Path, expected: dict, source_digest: str):
         source = str(mesh["digest"])
     if source != source_digest or len(counts) != expected["faces"] or path.stem != expected["tile"]:
         raise ValueError(f"Unexpected mesh: {path.stem}")
-    geometry, repaired = surface(flat, counts, centers)
+    field = path.stem.startswith(("m60_", "m61_", "m12_"))
+    geometry, repaired = surface(flat, counts, centers, relief=field)
+    # Reproduce the sealed outlines byte for byte before attaching the height samples.
+    # 添加高度样本之前，先逐字节复现封存的地面轮廓。
+    relief = geometry.pop("relief", None)
     packed = gzip.compress(orjson.dumps(geometry), compresslevel=6, mtime=0)
     digest = sha256(packed).hexdigest()
     if (digest != expected["hashAll"] or len(packed) != expected["both"]
             or len(geometry["layers"]) != expected["layers"] or repaired != expected.get("fixed", [])):
         raise ValueError(f"Geometry mismatch: {path.stem} {digest} {len(packed)}")
-    metadata = dict(id=path.stem, sha256=digest, size=len(packed), origin=geometry["origin"],
+    outline = (digest, len(packed))
+    if relief is not None:
+        geometry["relief"] = relief
+        packed = gzip.compress(orjson.dumps(geometry), compresslevel=6, mtime=0)
+        digest = sha256(packed).hexdigest()
+    metadata = dict(id=path.stem, outline=outline, sha256=digest, size=len(packed), origin=geometry["origin"],
                     low=flat.min(axis=0).tolist(), high=flat.max(axis=0).tolist())
     return metadata, packed

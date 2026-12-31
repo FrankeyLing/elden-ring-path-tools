@@ -341,6 +341,67 @@ def _approach(route, gap, faces):
         raise ValueError(f"Unverified approach: {route['id']}")
 
 
+# The native edge pair and both surveyed surfaces are signed together.
+# 原生边对与两侧实测地形面共用同一份摘要。
+_DROP_SURVEYS = frozenset({
+    "494e8a14986d27e53b4477ba9de516752ea8533bf2cb9ecbbb6403e7011b279c",
+    "901d8b86eb21319280fbf3867de594b093b264762bdf7bf89f1703adad28cf4c",
+    "bd70be2e49320c91bff7512047b59f9a4767c51dd313497090f14c78ff76444b",
+    "fd960b6166d657e2f0391c611ef8a666f71858a476133a33cbf7f8e912dd0679",
+})
+_SEAM_STEP_SURVEYS = frozenset({
+    "0a18eebcdaebdbbe48d45450bb095d10f9dc1a49c83217c77fa9ab6602406a00",
+    "31ca6ff6a489638fab57a095d0dbff9f6876d159b9ec13d472391bbce32406b4",
+})
+
+
+def _supported_drop(gap, faces, stances):
+    """Keep the original drop limits at both the edge markers and the two projected stances.
+    原生边的标记与两侧投影站位都须符合原有下落限制。
+    """
+    x, y = stances
+    a, b = gap["end"], gap["start"]
+    t = gap["transition"]
+    return (.1 <= x[1] - y[1] <= 4.5 and dist(x[::2], y[::2]) <= 2
+            and max(dist(a, x), dist(b, y)) <= 1
+            and _supported_approach(faces[0], a, x, t["depart"])
+            and _supported_approach(faces[1], b, y, t["arrival"])
+            and content_digest([gap, faces, stances]) in _DROP_SURVEYS)
+
+
+def _seam_and_step(route, proof, surveyed):
+    """Validate a reversible file boundary followed by one short step on the same map.
+    核验同一张地图内跨文件的双向接缝和随后的一次短跨步。
+    """
+    key = route["id"]
+    seam, step = route["receipt"]["gaps"]
+    before, after, last = route["parts"]
+    boundary = seam["boundary"]
+    a, b = seam["end"], seam["start"]
+    t = step["transition"]
+    entry, exit_point = step["end"], step["start"]
+    cues = [s for s in route["guide"]["steps"] if s[-1] == "衔接"]
+    if (not all(link["forward"] and link["reverse"] for link in proof["links"])
+            or [link["kind"] for link in proof["links"]] != ["map_edge", "native_transfer"]
+            or a != before["points"][-1] or b != after["points"][0] or dist(a, b) >= .1
+            or any("frameOffset" in g or "mechanism" in g for g in (seam, step))
+            or len(cues) != 2 or cues[0][:2] != [0, len(before["points"]) - 1] or cues[0][4] != seam["detail"]
+            or step.get("surfaceCheck") is not True or t["flags"] != [20, 20] or t["edge"] == t["opposite"]
+            or abs(entry[1] - exit_point[1]) > 1 or abs(t["depart"][1] - t["arrival"][1]) > 1
+            or dist(entry, exit_point) > 2.5 or dist(entry, t["depart"]) > .65 or dist(exit_point, t["arrival"]) > .65):
+        raise ValueError(f"Invalid boundary and step: {key}")
+    for side, face in (("left", before["faces"][-1]), ("right", after["faces"][0])):
+        edge = boundary[side]
+        if ([edge["file"], edge["face"]] != face or edge["map"] != t["map"]
+                or edge["digest"] != t["digest"] or dist(*edge["interval"]) <= 0):
+            raise ValueError(f"Changed boundary support: {key}")
+    survey = _surveyed_stances(route, 1, step, surveyed[1])
+    if content_digest([seam, step, survey]) not in _SEAM_STEP_SURVEYS:
+        raise ValueError(f"Unknown boundary and step: {key}")
+    return [{"kind": "map_edge", "reverse": True, "action": content_digest(seam)},
+            {"kind": "native_transfer", "reverse": True, "action": content_digest(step), **survey}]
+
+
 def _surveyed_drop(route, link, surveyed):
     """Separate two verified approaches from a one-way drop between native edges.
     逐段检查两侧站位与边缘之间的地面，再核对原生边之间的单向下落。
@@ -372,11 +433,17 @@ def _surveyed_drop(route, link, surveyed):
             or abs(gap["distance"] - dist(a, b)) >= 0.01
             or abs(gap["height"] - (b[1] - a[1])) >= 0.01
             or abs(gap["horizontal"] - dist(a[::2], b[::2])) >= 0.01
-            or len(faces) != 2 or not _on_walkable_face(faces[0], [a, start])
-            or not _on_walkable_face(faces[1], [end, b])):
+            or len(faces) != 2):
         raise ValueError(f"Unverified drop approaches: {key}")
-    return [{"kind": "native_transfer", "reverse": False, "action": content_digest(gap),
-             "faceBase": offset, "faces": faces}]
+    result = {"kind": "native_transfer", "reverse": False, "action": content_digest(gap),
+              "faceBase": offset, "faces": faces}
+    if "stances" in event:
+        if not _supported_drop(gap, faces, event["stances"]):
+            raise ValueError(f"Changed drop stances: {key}")
+        result["stances"] = event["stances"]
+    elif not (_on_walkable_face(faces[0], [a, start]) and _on_walkable_face(faces[1], [end, b])):
+        raise ValueError(f"Unverified drop approaches: {key}")
+    return [result]
 
 
 def _projected_stance(vertices, point):
@@ -413,6 +480,79 @@ def _projected_stance(vertices, point):
     dx, dz = (xy * zz - yz * xz) / det, (yz * xx - xy * xz) / det
     height = center[1] + dx * (point[0] - center[0]) + dz * (point[2] - center[2])
     return abs(point[1] - height) < 0.001
+
+
+# Each entry binds both directed native edges, all face vertices and the measured stations.
+# 每项摘要都绑定两条相反方向的原生边、两侧地形面的全部顶点和实测站位。
+_APPROACH_SURVEYS = frozenset({
+    "0b55d237fe944a96ab59ad965382b4b23452d29d1c55435e8ffdf1ad87e6fd5d",
+    "134fcbad295a08cc391d37bb29cbe5422f77b182d2b7ce652fa183379d52c15e",
+    "1c6ca82f01cd1566e2fa7d27969d5f20c272caa75a6d15035e448f941df27a70",
+    "364e64213e5ff80b7f4faf3cb98027d307b834b114fe85b5bfdc44a0d118f792",
+    "39c10bab7e315f3f8c802f9e5b20b5b495e5b6ca7a860d9a36a1dd52afc5f78e",
+    "4d719d44953034954fce3a406acec5f76f9ae6e159766ec7933962c9a89e9a52",
+    "520fa35e31be2f9290fe9ecbd67822d6707e68097f31034796ce8a04cbbd53d1",
+    "56161f7c7c8b63860ba8956b791379df95133d5ff85fa95563a2702d06a5fcd9",
+    "5f684bd71d57119e78105d70a76cceb985f9f6ba65c904dfa0ed4466ea6ddd13",
+    "6cd56307ca512c3fb659519bbea33f566e5cc5633039cc4e327e5f160401d39f",
+    "767f07db8f775ea72f24387e0444a113d6ac8bf8cb7325e02c83cb78c6829d74",
+    "7e381cc6c9c9926bf4ae7a3be68ea011c5c0f96b2610a38efa6127cbcb531335",
+    "84524896515e14916164b5406236bade1b377f12665b1976917b0c08b636f0fc",
+    "847e288a636d34613bda0bb2e063c5f606eea8cef27a4d8b3bc63293a8cb3b47",
+    "8af93826a576f76af4625490927aa9f2c09871ed3f9275c93860d22009cfa5e7",
+    "9aa7687dcad5413f0f55eb69f448551e2405c99f90fcecd8129832f31dcdbd7f",
+    "c0dedd1b33daeeeff36e15cfcb8caab05e6b1b373f64e7fd8dacd2cb6405300c",
+    "daf07738bd5f8bd8e24121c033450ac840e4fdf86af38b3194672fbfc8bdb4e7",
+    "f16b83f89a3ecaec3ef5aa03376f0702a0b861211a0fe8197d3258c78658a892",
+})
+
+
+def _supported_approach(vertices, point, stance, marker):
+    """Check both projected endpoints and reject every boundary crossing, including tangencies.
+    核对接近线两端的投影高度，整段不得穿过或触及地形面边界。
+    """
+    if (dist(stance, marker) > .06 or dist(point, marker) > 2.5
+            or not 0 < dist(point, stance) <= 2.5 or abs(point[1] - stance[1]) > 1
+            or not _projected_stance(vertices, point) or not _projected_stance(vertices, stance)):
+        return False
+
+    def same_side(a, b, p, q):
+        def cross(x):
+            return (b[0] - a[0]) * (x[2] - a[2]) - (b[2] - a[2]) * (x[0] - a[0])
+        return cross(p) * cross(q) > 0
+
+    # A fitted plane is affine along a line, so the endpoint errors bound the whole approach.
+    # 拟合平面沿直线的高度呈线性变化，两端的误差上界也适用于整段接近线。
+    return all(same_side(u, v, point, stance) or same_side(point, stance, u, v)
+               for u, v in pairwise(vertices + vertices[:1]))
+
+
+def _supported_step(route, gap, survey):
+    """Measure the actual paired crossing separately from the two supported approaches.
+    单独测量两条原生边之间的跨距，并核对两侧接近线。
+    """
+    left, right = route["parts"]
+    a, b = gap["end"], gap["start"]
+    t = gap["transition"]
+    name, face = left["faces"][-1]
+    offset = survey["faceBase"]
+    u, v = survey["stances"]
+    first, last = survey["faces"]
+    cues = [s for s in route["guide"]["steps"] if s[-1] == "衔接"]
+    if (type(offset) is not int or offset < 0 or face + offset != t["fromFace"]
+            or right["faces"][0] != [name, t["toFace"] - offset] or t["fromFace"] == t["toFace"]
+            or "m" + name[1:12] != t["map"] or route["sources"][t["map"] + ".json.gz"] != t["digest"]
+            or a != left["points"][-1] or b != right["points"][0]
+            or len(cues) != 1 or cues[0][:2] != [0, len(left["points"]) - 1] or cues[0][4] != gap["detail"]
+            or abs(gap["distance"] - dist(a, b)) >= .01 or abs(gap["height"] - (b[1] - a[1])) >= .01
+            or abs(gap["horizontal"] - dist(a[::2], b[::2])) >= .01
+            or not .1 < dist(t["depart"], t["arrival"]) <= 2.5
+            or not .1 < dist(u, v) <= 2.5 or abs(u[1] - v[1]) > 1
+            or not _supported_approach(first, a, u, t["depart"])
+            or not _supported_approach(last, b, v, t["arrival"])
+            or content_digest([gap, survey]) not in _APPROACH_SURVEYS):
+        raise ValueError(f"Unverified two-way approach: {route['id']}")
+    return survey
 
 
 def _surveyed_stances(route, index, gap, event):
@@ -608,6 +748,8 @@ def _ground_events(route, proof, surveyed=()):
     if (surveyed and len(gaps) == 1 and gaps[0]["reason"] == "native_transfer"
             and not proof["links"][0]["reverse"]):
         return _surveyed_drop(route, proof["links"][0], surveyed)
+    if len(surveyed) == 2 and [gap["reason"] for gap in gaps] == ["map_edge", "native_transfer"]:
+        return _seam_and_step(route, proof, surveyed)
     if any(g["reason"] == "map_edge" for g in gaps):
         return _outbound_seam(route, proof)
     if any(link["kind"] == "native_transfer" and not link["reverse"] for link in proof["links"]):
@@ -631,7 +773,9 @@ def _ground_events(route, proof, surveyed=()):
                 raise ValueError(f"Unverified two-way step: {key}")
             if gap.get("surfaceCheck"):
                 event.update(_surveyed_stances(route, i, gap, surveyed[i]))
-            if dist(a, b) > 2.5 or dist(a, t["depart"]) > 0.65 or dist(b, t["arrival"]) > 0.65:
+            if len(gaps) == len(surveyed) == 1 and "approachSurvey" in surveyed[i]:
+                event["approachSurvey"] = _supported_step(route, gap, surveyed[i]["approachSurvey"])
+            elif dist(a, b) > 2.5 or dist(a, t["depart"]) > 0.65 or dist(b, t["arrival"]) > 0.65:
                 if gap.get("surfaceCheck"):
                     raise ValueError(f"Unverified projected approach: {key}")
                 if len(gaps) != 1 or len(surveyed) != 1 or not surveyed[0].get("faces"):
@@ -806,9 +950,132 @@ def _align_seam(route, proof, row):
     return proof
 
 
+# Each digest identifies a full sequence of measured landings, including its origin.
+# 每份摘要都对应从指定赐福出发的一整组实测落点。
+_CAVE_SURVEYS = frozenset({
+    "072528728b6cdd227320f65319df0b3f3f25ed0bcbb7f891f119e630e1f46553",
+    "084076662b8a7138caa175eb4c58bbcdec4fb3ade3c0a872a1f07cc8c27f18d0",
+    "0d185ff562561f677cdd8654026272968510e97c1968dfe22838a9883ec6172c",
+    "12367e674e34da1a6e86e2fc3650420746b4ef2231bd6c30e530eab1f4ff85b4",
+    "24222abeeefce64c1e5d16023374fedf3d31430de42a13bc881b414b47cc58f5",
+    "2aff1e17d497c606afe6870afb8d70364dac330db7461d577bd04dfb0497d32f",
+    "36fce449c5cdd329d1ee776e2ea61fe41dd73aa7161d361d4d13bad2f05f7684",
+    "4026f8f8ca031cacbd9d29cc40d4f1de5877742c21cf9f644cfd8b3347412ec6",
+    "570037ef7bfba3a9272a7173709b75bc350a51e01f6db4765b848446b59cd84e",
+    "5f086078de6e0558049674c6f8a4f6f64c158ea3b049148e8595edddbcc71851",
+    "7dad55aca182662029b480bf62a7d6913661ec10bfd62a1fac946d133e81f915",
+    "8aae00a49d613689de0071798daf80d63fd2b4390255110ff7e9093de85c09d6",
+    "90ed886d90f93c701413842c0cafeb326b5e46215b55b1c41a658f7176fa2440",
+    "a269dc0a83867fb33c14e902262c758a7c07e40f648caba36417f943c1b6278f",
+    "b4b6a3c2ff32bf0b6009e45230af8e0d4f31ca9ac205989e6010514dde848fc0",
+    "c8a3650ab133cfff07b66d00f96d14b7c0778a7b26b3c340acb8064b562d1f77",
+    "d938247a65eda46b9db1540d57f97ba8092d9bba7a68250cfb30d12ed2cac9ee",
+    "e164a661bda5910ff5849f5cf778128809adb0d929e65f524b4a19939034942a",
+    "e28b59f7a9c19c4010b022f145b261b14600b7bbd56754ab798be3b532e22b3a",
+    "e618f39f821bee57d5ddafc31cda52dfdf0f1dbb43e6a2ad7787d398fdd75c25",
+    "f1dfc5b07f0b5eaf61e458ed3986e442d99cb9e627441d966b1b939a5b4112fc",
+    "f68c35ba35f633dd6a347352d29ec808fdc789618a97699fc655569a071d6164",
+    "f8e891690d0dcea56155cf7075521d6f986c0d121ed4a0c17c4bb9cf2035ed58",
+})
+
+
+# River and cloister archives store instructions in separate fields. Bind the four displayed strings.
+# 河岸和大回廊档案分栏记录指引，核验时须绑定玩家看到的四项文字。
+_RIVER_SURVEYS = frozenset({
+    "046be317808ed017a6463f42cbd389817dcf324031dd58598f11431373facfe3",
+    "109c795dcdf67937ecb149460ae1f8e76f558bc371cd7457f93089e199c8461d",
+    "23c23f0e8a08e179e94b111dbc12612406e1df9f37c44817952b87077c801ac7",
+    "2509f2a0fa0df8046f0b88a9b614bb03ac7b59f080357109cf1b46befe762b66",
+    "6489b433ab9fcb0db865a01ff50d1a1db3a70ac0d9322e5beb2c721847ab683b",
+    "656c88f9b4180aa0571aee00fe63b322a517d1cb6ffdac4b26c0a2221ba2aa31",
+    "7326ed7a331159db06d239523597851438ccdc73af8cd1e199b6d033144bc84c",
+    "947510fa1e24155d3b1864525ed74ccc553e044726665460135f8f929650c033",
+    "b9fe1ea484090339da69ba5aa713638bd09040c7d862a3b807e7f31f83e71ef0",
+    "f51d0ef9b4850f73e10718db08f3cfbf72213e8a331f02d52c76101184f29a64",
+})
+
+
+def _cave_crossings(route, row, original):
+    """Verify complete chains of rock landings and projected native edges before restricting returns.
+    先复核整段石阶和原生跨越的投影落点，再收紧返程权限。
+    """
+    key = route["id"]
+    receipt, parts, guide = route["receipt"], route["parts"], route["guide"]
+    links = original["links"]
+    gaps = receipt["gaps"]
+    survey = row["caveCrossings"]
+    cues = [s for s in guide["steps"] if s[-1] == "衔接"]
+    if (not original["canDepart"] or not all(p["reverse"] for p in original["parts"])
+            or any(receipt.get(k) for k in ("crossMap", "locks", "walls", "portcullis"))
+            or {g["reason"] for g in gaps} != {"stone_steps", "native_transfer"}
+            or guide != row["guide"] or guide["length"] != walk_meters(parts)
+            or len(cues) != len(gaps) or len(links) != len(gaps) or len(survey["offsets"]) != len(gaps)):
+        raise ValueError(f"Incomplete cave survey: {key}")
+    legacy = "markersDigest" in survey
+    if legacy and content_digest([cue[3:7] for cue in cues]) != survey["markersDigest"]:
+        raise ValueError(f"Changed river instructions: {key}")
+    ends = []
+    for i, (gap, cue, link) in enumerate(zip(gaps, cues, links, strict=True)):
+        left, right = parts[i:i + 2]
+        a, b = gap["end"], gap["start"]
+        adjacent = [left["faces"][-1], right["faces"][0]]
+        ends.append(adjacent)
+        offsets = survey["offsets"][i]
+        if (a != left["points"][-1] or b != right["points"][0] or not link["forward"]
+                or gap["reason"] != link["kind"] or cue[:2] != [i, len(left["points"]) - 1]
+                or len(cue) != 8 or not all(cue[3:7])
+                or (not legacy and cue[3:7] != gap.get("directions"))
+                or (legacy and ("directions" in gap or cue[4] != gap.get("detail")
+                                or cue[5] != gap.get("cue", cue[5])))
+                or any(gap.get(k) for k in ("mechanism", "frameOffset", "requiresMount", "trigger", "forwardOnly"))
+                or len(offsets) != 2 or any(type(n) is not int or n < 0 for n in offsets)):
+            raise ValueError(f"Changed cave crossing: {key}")
+        faces = [n + f for n, (_, f) in zip(offsets, adjacent, strict=True)]
+        if gap["reason"] == "native_transfer":
+            t = gap["transition"]
+            tile = t["map"]
+            if (gap.get("surfaceCheck") is not True or t["edge"] == t["opposite"]
+                    or faces != [t["fromFace"], t["toFace"]] or t["fromFace"] == t["toFace"]
+                    or t["flags"] != [20, 20 if link["reverse"] else 52]
+                    or route["sources"][tile + ".json.gz"] != t["digest"]
+                    or not -14 <= b[1] - a[1] <= 1.2 or not 0 < dist(a[::2], b[::2]) <= 4
+                    or max(dist(a, t["depart"]), dist(b, t["arrival"])) > .06):
+                raise ValueError(f"Unverified cave edge: {key}")
+        else:
+            s = gap["stones"]
+            tile = s["map"]
+            leap = legacy and s["kind"] == "leap" and len(s["legs"]) == 1 and gap.get("cue") == cue[5]
+            if (link["reverse"] or not (leap or s["kind"] in {"climb", "drop", "threshold"})
+                    or not s["legs"] or a != s["departure"] or b != s["legs"][-1]["point"]
+                    or not re.fullmatch("[a-f0-9]{64}", s["digest"])
+                    or [s["faces"][0], s["faces"][-1]] != faces
+                    or len(s["faces"]) != len(s["legs"]) + 1 or any(x is not None for x in s["faces"][1:-1])):
+                raise ValueError(f"Unverified cave landing: {key}")
+            for leg in s["legs"]:
+                p = leg["point"]
+                if (not -14 <= p[1] - a[1] <= 1.2 or not 0 < dist(a[::2], p[::2]) <= 4
+                        or abs(leg["distance"] - dist(a, p)) > .011
+                        or abs(leg["rise"] - (p[1] - a[1])) > .011
+                        or abs(leg["run"] - dist(a[::2], p[::2])) > .011):
+                    raise ValueError(f"Changed cave step: {key}")
+                a = p
+        if any("m" + name[1:12] != tile for name, _ in adjacent):
+            raise ValueError(f"Wrong cave tile: {key}")
+    claim = {"origin": route["origin"], "terrain": route["sources"], "ends": ends,
+             "actions": gaps, "survey": survey}
+    if content_digest(claim) not in (_RIVER_SURVEYS if legacy else _CAVE_SURVEYS):
+        raise ValueError(f"Unknown cave survey: {key}")
+    # Only the outward instructions have been replayed. Apply the restriction after every check succeeds.
+    # 只核验了去程指引，全部检查通过后才能撤掉反向许可。
+    for gap, link in zip(gaps, links, strict=True):
+        if link["reverse"]:
+            gap["forwardOnly"] = True
+    return dict(original, links=[dict(link, reverse=False) for link in links])
+
+
 def _rebuild(route, row, original):
     key = route["id"]
-    surveys = ("arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam",
+    surveys = ("caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam",
                "landing", "ladder", "ladderEvents", "descent", "corridor")
     if sum(name in row for name in surveys) > 1:
         raise ValueError(f"Conflicting pickup surveys: {key}")
@@ -819,6 +1086,8 @@ def _rebuild(route, row, original):
     if (route.get("returnParts") or route.get("retrace") or route["receipt"].get("approachOnly")
             or not gaps or len(gaps) + 1 != len(parts)):
         raise ValueError(f"Unexpected pickup structure: {key}")
+    if "caveCrossings" in row:
+        return _cave_crossings(route, row, original)
     if "alignedSeam" in row:
         return _align_seam(route, original, row)
     if "arenaExit" in row:
@@ -1018,10 +1287,14 @@ def apply_pickup(route, stamp, proofs, row):
         kind = gap["reason"]
         if "arenaExit" in row:
             allowed = kind == "encounter_gate" and not link["reverse"]
+        elif "caveCrossings" in row:
+            allowed = kind in {"native_transfer", "stone_steps"} and not link["reverse"]
         elif "liftEvents" in row:
             allowed = kind in {"paired_lift", "event_lift"} and not link["reverse"]
         elif "groundEvents" in row:
-            allowed = kind in {"native_transfer", "stone_steps", "ladder"} or (kind == "map_edge" and not link["reverse"])
+            allowed = kind in {"native_transfer", "stone_steps", "ladder"} or (
+                kind == "map_edge" and (not link["reverse"] or
+                    [event["kind"] for event in row["groundEvents"]] == ["map_edge", "native_transfer"]))
         elif kind == "stone_steps" and "surveyedLeap" in row:
             allowed = "stoneSurvey" in row["surveyedLeap"] and not link["reverse"]
         elif kind == "ladder":

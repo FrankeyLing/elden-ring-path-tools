@@ -54,7 +54,7 @@ def catalog(rows, artifacts, expected, assets, frames):
         raise ValueError("Incomplete terrain inventory")
     for key in sorted(rows):
         obj, reference = artifacts[key], expected[key]
-        if obj["sha256"] != reference["hashAll"] or obj["size"] != reference["both"]:
+        if obj["outline"] != (reference["hashAll"], reference["both"]):
             raise ValueError(f"Unverified object: {key}")
         tiles.append(tile_entry(rows[key], obj, assets, frames))
     atlas = {layer: assets[layer][1:3] for layer in sorted({r["layer"] for r in tiles})}
