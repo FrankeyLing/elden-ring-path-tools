@@ -21,7 +21,11 @@ function routesFrom(edges, from, fulfilled) {
 
 export function selectPaths(network, sites, graces, returnVia) {
   const entries = new Map(), regions = new Map(), choices = new Map(), passages = new Map();
+  // A local walk has its own landing index. Its guide origin may have no approach on foot.
+  // 当地步道按落脚点单独索引，攻略起点可能没有通往这里的步行路线。
+  const local = new Set();
   for (const {siteId, access} of sites) {
+    if (access.level === 'local') local.add(access.routeId);
     if (access.level !== 'walk') continue;
     const {origin, routeId} = access;
     assert(!entries.has(siteId));
@@ -30,6 +34,7 @@ export function selectPaths(network, sites, graces, returnVia) {
     regions.get(origin).keys.set(routeId, siteId);
   }
   for (const edge of network.roads()) {
+    if (edge.segment && local.has(edge.segment.routeId)) continue;
     const origin = edge.segment?.origin ?? entries.get(edge.from) ?? entries.get(edge.to);
     if (!origin) {
       if (graces.has(edge.from) && graces.has(edge.to) && !edge.reverseOf) passages.set(edge.id, edge);
@@ -37,6 +42,7 @@ export function selectPaths(network, sites, graces, returnVia) {
     }
     assert(Number.isFinite(edge.cost) && edge.cost >= 0 && !edge.unlock && !edge.risk);
     const group = regions.get(origin);
+    assert(group, 'unknown walking origin: ' + origin);
     group.roads.push(edge);
     if (graces.has(edge.to)) group.exits.add(edge.to);
   }
