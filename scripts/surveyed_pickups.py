@@ -7,6 +7,7 @@ from itertools import pairwise
 from math import dist
 import re
 
+from evidence.lifts import validate_ride
 from scripts.connection_proofs import check_connection, transfer, walk_meters
 from scripts.snapshot_reader import content_digest
 
@@ -339,6 +340,104 @@ def _approach(route, gap, faces):
         raise ValueError(f"Unverified approach: {route['id']}")
 
 
+def _surveyed_drop(route, link, surveyed):
+    """Separate two verified approaches from a one-way drop between native edges.
+    逐段检查两侧站位与边缘之间的地面，再核对原生边之间的单向下落。
+    """
+    key = route["id"]
+    gap, = route["receipt"]["gaps"]
+    upper, lower = route["parts"]
+    event, = surveyed
+    faces, offset = event["faces"], event["faceBase"]
+    t = gap["transition"]
+    file, face = upper["faces"][-1]
+    a, b = gap["end"], gap["start"]
+    start, end = t["depart"], t["arrival"]
+    cues = [s for s in route["guide"]["steps"] if s[-1] == "衔接"]
+    # Transfer indices count faces across files. The signed walk uses indices local to one file.
+    # 衔接编号跨文件累计，原始路线按文件内的地形面编号记录站位。
+    if (link["kind"] != gap["reason"] or not link["forward"] or link["reverse"]
+            or gap["reason"] != "native_transfer" or t["flags"] != [20, 52]
+            or type(offset) is not int or offset < 0 or t["fromFace"] != offset + face
+            or lower["faces"][0] != [file, t["toFace"] - offset] or t["fromFace"] == t["toFace"]
+            or t["edge"] == t["opposite"] or route["sources"][t["map"] + ".json.gz"] != t["digest"]
+            or any(k in gap for k in ("mechanism", "frameOffset", "forwardOnly", "stones", "ladder", "surfaceCheck"))
+            or len(cues) != 1 or cues[0][:2] != [0, len(upper["points"]) - 1]
+            or cues[0][4] != gap["detail"] or "单向" not in gap["detail"]):
+        raise ValueError(f"Unverified drop connection: {key}")
+    if (a != upper["points"][-1] or b != lower["points"][0]
+            or not 0.1 <= a[1] - b[1] <= 4.5 or not 0.1 <= start[1] - end[1] <= 4.5
+            or dist(start[::2], end[::2]) > 2 or max(dist(a, start), dist(end, b)) > 1
+            or abs(gap["distance"] - dist(a, b)) >= 0.01
+            or abs(gap["height"] - (b[1] - a[1])) >= 0.01
+            or abs(gap["horizontal"] - dist(a[::2], b[::2])) >= 0.01
+            or len(faces) != 2 or not _on_walkable_face(faces[0], [a, start])
+            or not _on_walkable_face(faces[1], [end, b])):
+        raise ValueError(f"Unverified drop approaches: {key}")
+    return [{"kind": "native_transfer", "reverse": False, "action": content_digest(gap),
+             "faceBase": offset, "faces": faces}]
+
+
+def _projected_stance(vertices, point):
+    """Check membership, then fit the local plane from every unrounded vertex.
+    先检查站位落在地形面内，再用全部未舍入的顶点拟合局部平面。
+    """
+    from math import fsum, isfinite
+    if (not 3 <= len(vertices) <= 48
+            or any(len(p) != 3 or not all(map(isfinite, p)) for p in vertices + [point])):
+        return False
+    # A short transfer can start on a concave face. Check the actual stance by ray casting.
+    # 短跨步可能从凹多边形内起步，用射线法检查实际站位。
+    inside = False
+    for a, b in pairwise(vertices + vertices[:1]):
+        if (a[2] > point[2]) != (b[2] > point[2]):
+            crossing = a[0] + (b[0] - a[0]) * (point[2] - a[2]) / (b[2] - a[2])
+            if point[0] < crossing:
+                inside = not inside
+    if not inside:
+        return False
+
+    # Centering removes the constant term from the two normal equations.
+    # 以顶点平均位置为原点，两条正规方程就可以消去常数项。
+    center = [fsum(axis) / len(vertices) for axis in zip(*vertices)]
+    x, y, z = zip(*([p[i] - center[i] for i in range(3)] for p in vertices))
+
+    def dot(u, v):
+        return fsum(a * b for a, b in zip(u, v))
+
+    xx, xz, zz, xy, yz = dot(x, x), dot(x, z), dot(z, z), dot(x, y), dot(y, z)
+    det = xx * zz - xz * xz
+    if det <= 1e-12 * (xx + zz) ** 2:
+        return False
+    dx, dz = (xy * zz - yz * xz) / det, (yz * xx - xy * xz) / det
+    height = center[1] + dx * (point[0] - center[0]) + dz * (point[2] - center[2])
+    return abs(point[1] - height) < 0.001
+
+
+def _surveyed_stances(route, index, gap, event):
+    """Bind the two projected stances to the recorded short step and its cue.
+    核对短跨步两侧的投影站位、原始衔接和对应指引。
+    """
+    upper, lower = route["parts"][index:index + 2]
+    file, face = upper["faces"][-1]
+    t = gap["transition"]
+    a, b = gap["end"], gap["start"]
+    faces, offset = event["faces"], event["faceBase"]
+    cues = [s for s in route["guide"]["steps"] if s[-1] == "衔接" and s[0] == index]
+    if (type(offset) is not int or offset < 0 or t["fromFace"] != face + offset
+            or lower["faces"][0] != [file, t["toFace"] - offset] or t["fromFace"] == t["toFace"]
+            or route["sources"][t["map"] + ".json.gz"] != t["digest"]
+            or a != upper["points"][-1] or b != lower["points"][0]
+            or not 0.1 < dist(t["depart"], t["arrival"]) <= 2.5
+            or len(cues) != 1 or cues[0][1] != len(upper["points"]) - 1 or cues[0][4] != gap["detail"]
+            or abs(gap["distance"] - dist(a, b)) >= 0.01
+            or abs(gap["height"] - (b[1] - a[1])) >= 0.01
+            or abs(gap["horizontal"] - dist(a[::2], b[::2])) >= 0.01
+            or len(faces) != 2 or not _projected_stance(faces[0], a) or not _projected_stance(faces[1], b)):
+        raise ValueError(f"Unverified projected step: {route['id']}")
+    return {"faces": faces, "faceBase": offset}
+
+
 def _ground_events(route, proof, surveyed=()):
     """Validate each action against the original directed connection.
     每个动作均与原有连接凭据逐项核对方向。
@@ -351,15 +450,22 @@ def _ground_events(route, proof, surveyed=()):
             or len(gaps) != len(proof["links"]) or not any(
                 g["reason"] in ("native_transfer", "stone_steps", "map_edge") for g in gaps)):
         raise ValueError(f"Unsupported ground route: {key}")
+    if (surveyed and len(gaps) == 1 and gaps[0]["reason"] == "native_transfer"
+            and not proof["links"][0]["reverse"]):
+        return _surveyed_drop(route, proof["links"][0], surveyed)
     if any(g["reason"] == "map_edge" for g in gaps):
         return _outbound_seam(route, proof)
     if any(link["kind"] == "native_transfer" and not link["reverse"] for link in proof["links"]):
         _mixed_transfers(route, proof["links"])
     events = []
-    for gap, link in zip(gaps, proof["links"], strict=True):
+    for i, (gap, link) in enumerate(zip(gaps, proof["links"], strict=True)):
         a, b, kind = gap["end"], gap["start"], gap["reason"]
         event = {"kind": kind, "reverse": link["reverse"], "action": content_digest(gap)}
-        if link["kind"] != kind or not link["forward"] or gap.get("frameOffset") or gap.get("surfaceCheck"):
+        if link["kind"] != kind or not link["forward"] or gap.get("frameOffset"):
+            raise ValueError(f"Unresolved ground action: {key}")
+        if gap.get("surfaceCheck") and not (
+                gap["surfaceCheck"] is True and kind == "native_transfer" and link["reverse"]
+                and len(surveyed) == len(gaps) and "faceBase" in surveyed[i] and "faces" in surveyed[i]):
             raise ValueError(f"Unresolved ground action: {key}")
         if kind == "native_transfer" and link["reverse"]:
             # Short two-way transfers require two enabled mesh edges and close landings.
@@ -368,7 +474,11 @@ def _ground_events(route, proof, surveyed=()):
             if (t["flags"] != [20, 20] or t["edge"] == t["opposite"]
                     or abs(b[1] - a[1]) > 1 or abs(t["depart"][1] - t["arrival"][1]) > 1):
                 raise ValueError(f"Unverified two-way step: {key}")
+            if gap.get("surfaceCheck"):
+                event.update(_surveyed_stances(route, i, gap, surveyed[i]))
             if dist(a, b) > 2.5 or dist(a, t["depart"]) > 0.65 or dist(b, t["arrival"]) > 0.65:
+                if gap.get("surfaceCheck"):
+                    raise ValueError(f"Unverified projected approach: {key}")
                 if len(gaps) != 1 or len(surveyed) != 1 or not surveyed[0].get("faces"):
                     raise ValueError(f"Unverified two-way step: {key}")
                 _approach(route, gap, surveyed[0]["faces"])
@@ -399,9 +509,28 @@ def _ground_events(route, proof, surveyed=()):
     return events
 
 
+def _check_lifts(route, proof, row):
+    """Keep the original proof and only use its signed direction, even for a callable lift.
+    即使两层都能召回平台，取物轨迹也只沿原凭据核准的方向通行。
+    """
+    key = route["id"]
+    receipt = route["receipt"]
+    steps = [s for s in route["guide"]["steps"] if s[-1] == "衔接"]
+    if (row["guide"] != route["guide"] or row["guide"]["length"] != walk_meters(route["parts"])
+            or not proof["canDepart"] or not all(p["reverse"] for p in proof["parts"])
+            or any(receipt.get(k) for k in ("crossMap", "locks", "walls", "portcullis"))):
+        raise ValueError(f"Unverified lift walk: {key}")
+    for i, (gap, link, cue, record) in enumerate(zip(
+            receipt["gaps"], proof["links"], steps, row["liftEvents"], strict=True)):
+        if (link["kind"] != gap["reason"] or not link["forward"] or link["reverse"]
+                or cue[:2] != [i, len(route["parts"][i]["points"]) - 1] or "升降机" not in cue[3]):
+            raise ValueError(f"Invalid lift direction: {key}")
+        validate_ride(receipt["map"], gap, record)
+
+
 def _rebuild(route, row, original):
     key = route["id"]
-    surveys = ("groundEvents", "landing", "ladder", "ladderEvents", "descent", "corridor")
+    surveys = ("liftEvents", "groundEvents", "landing", "ladder", "ladderEvents", "descent", "corridor")
     if sum(name in row for name in surveys) > 1:
         raise ValueError(f"Conflicting pickup surveys: {key}")
     if "corridor" in row:
@@ -411,6 +540,9 @@ def _rebuild(route, row, original):
     if (route.get("returnParts") or route.get("retrace") or route["receipt"].get("approachOnly")
             or not gaps or len(gaps) + 1 != len(parts)):
         raise ValueError(f"Unexpected pickup structure: {key}")
+    if "liftEvents" in row:
+        _check_lifts(route, original, row)
+        return original
     if "groundEvents" in row:
         if (row["guide"] != route["guide"] or row["guide"]["length"] != walk_meters(parts)
                 or row["groundEvents"] != _ground_events(route, original, row["groundEvents"])):
@@ -587,7 +719,9 @@ def apply_pickup(route, stamp, proofs, row):
     # 原有和重建的接续凭据都交给分包程序复验。步行只接入已经核实的地面衔接。
     for gap, link in zip(route["receipt"].get("gaps", ()), proof["links"], strict=True):
         kind = gap["reason"]
-        if "groundEvents" in row:
+        if "liftEvents" in row:
+            allowed = kind in {"paired_lift", "event_lift"} and not link["reverse"]
+        elif "groundEvents" in row:
             allowed = kind in {"native_transfer", "stone_steps", "ladder"} or (kind == "map_edge" and not link["reverse"])
         elif kind == "ladder":
             allowed = (("ladder" in row or "ladderEvents" in row) and not link["reverse"]
