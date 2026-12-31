@@ -1,10 +1,10 @@
 # Pickup walks / 取物路线
 
-The walk review reader checks the canonical content digest before loading pickup routes.
+The walk review reader checks the canonical content digest in [the route policy](../../../scripts/walk_restrictions.py). The table records the original set of 619 pickup tracks.
 
-读取取物路线时，程序先按键名排序并计算资料摘要。只有摘要与下方的值一致，工具才会加载对应的取物轨迹。短跨步要求两侧都有可用的原生边。行程中只要包含单向下落或单向跳跃，整条轨迹就只登记去程。
+读取取物路线时，程序先按键名排序并计算资料摘要。只有摘要与[步行规则](../../../scripts/walk_restrictions.py)中的 `REVIEW_DIGEST` 一致，工具才会加载对应的取物轨迹。短跨步要求两侧都有可用的原生边。行程中只要包含单向下落或单向跳跃，整条轨迹就只登记去程。
 
-当前取物路线审查表的摘要为 `dbc39f88b42560ec1b2a7657595215433e0f2e2473e3dc7d1ee5899525c3a824`。
+下表记录千问复核的 619 条取物路线。这批路线的审查表摘要为 `dbc39f88b42560ec1b2a7657595215433e0f2e2473e3dc7d1ee5899525c3a824`。
 
 | 位面 | 接入方式 | 轨迹 | 取物点 | 新增去程 | 新增回程 |
 |---|---|---:|---:|---:|---:|
