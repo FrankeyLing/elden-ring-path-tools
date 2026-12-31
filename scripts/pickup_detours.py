@@ -29,10 +29,11 @@ def _ledge_jump(route, prior, steps, detour, row, check_stone):
     old = prior[0]["transition"]
     gap = steps[0]
     stone = gap["stones"]
+    beam = paired and stone["kind"] == "drop"
     staged = paired and stone["kind"] == "climb"
-    if (gap["reason"] != "stone_steps" or gap.get("landmarks") or stone["kind"] != ("climb" if staged else "leap")
+    if (gap["reason"] != "stone_steps" or gap.get("landmarks") or stone["kind"] != ("drop" if beam else "climb" if staged else "leap")
             or stone["map"] != old["map"] or route["sources"].get(old["map"] + ".json.gz") != old["digest"]
-            or len(stone["legs"]) != (2 if staged else 1) or (not paired and stone["legs"][0]["rise"] >= 0)):
+            or len(stone["legs"]) != (2 if beam or staged else 1) or (not paired and stone["legs"][0]["rise"] >= 0)):
         raise ValueError(f"Wrong ledge or direction: {key}")
     # The signed stone survey binds the contact meshes and both ends of the jump.
     # 岩台测量凭据绑定碰撞面、起跳点和落点。
@@ -41,7 +42,14 @@ def _ledge_jump(route, prior, steps, detour, row, check_stone):
     link = transfer(gap, a["points"][-1], b["points"][0])
     # The two jumps share an isolated stone. Their combined rise is not a single jump limit.
     # 两次跳跃共用一处独立踏石，必须分别核对每一跳的高度。
-    if staged:
+    if beam:
+        if (old["map"] != "m12_02_00_00" or [old["edge"], old["opposite"]] != [10428, 10432]
+                or [old["fromFace"], old["toFace"]] != [10074, 11701] or stone["faces"] != [10073, 11779]
+                or stone["part"] != "AEG230_831_5025" or link["rise"] != -1.5906
+                or stone["legs"][0]["point"] != [1060.0866, -611.2715774, 1462.70765]
+                or any(not (-1.2 <= leg["rise"] < 0 and 1 < leg["run"] < 2) for leg in stone["legs"])):
+            raise ValueError(f"Invalid intermediate beam: {key}")
+    elif staged:
         if (old["map"] != "m61_48_43_00" or [old["edge"], old["opposite"]] != [96916, 96397]
                 or [old["fromFace"], old["toFace"]] != [13527, 19346] or stone["faces"] != [23761, 19655]
                 or stone["legs"][0]["point"] != [12506.285, 386.61257664, 11206.18]

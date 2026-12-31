@@ -53,7 +53,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "a142013b13c74f2f41da3a8e91870ec63c7b7863c93f76a8f30bda5971519dc3"
+REVIEW_DIGEST = "c28aef8b34deffe8c6a725407adfaff56f1e1d806c24e69bc4c21394f3743f71"
 
 
 def _vector(values):
@@ -448,7 +448,7 @@ def _shared_threshold(origin, record, walks, limited, rules, proofs):
     return keys, [approved, record["paths"]]
 
 
-def _shared_paths(review, catalog, rules, *, proofs=None):
+def _shared_paths(review, catalog, rules, *, proofs=None, outlets=None):
     """Bind a compact path index to the original walks and their complete access policy.
     逐条核对共用路线索引引用的取物轨迹和通行条件。
     """
@@ -481,9 +481,9 @@ def _shared_paths(review, catalog, rules, *, proofs=None):
             if starts:
                 raise ValueError(f"One-way pickup at threshold: {origin}")
             keys, approved = _shared_threshold(origin, record, walks, limited, rules, proofs)
-        elif limited.intersection(walks) or not starts or not helpers or not helpers.issubset(walks):
+        elif limited.intersection(walks) or not starts or not helpers:
             raise ValueError(f"Invalid shared pickup group: {origin}")
-        elif record.get("scope") == "catalog":
+        elif record.get("scope") in ("catalog", "outlet"):
             # A complete group includes ordinary two-way paths and landings with no way out.
             # Bind each to its rebuilt proof, any changed survey and the exact return policy.
             # 整组索引包含普通双向路和无出口站位。逐条绑定重建凭据、复测记录和返程规则。
@@ -492,8 +492,24 @@ def _shared_paths(review, catalog, rules, *, proofs=None):
                     or any(proofs[k]["routeId"] != k for k in keys)):
                 raise ValueError(f"Incomplete pickup proofs: {origin}")
             approved = [[k, proofs[k], review.pickups.get(k), k in starts, via.get(k)] for k in keys]
+            if record["scope"] == "outlet":
+                # A crossing remains a one-way exit. Only pickup tracks may be branch helpers.
+                # 赐福通道仍是单向出口，岔路索引只能引用取物轨迹。
+                pins = (outlets or {}).get(origin, {})
+                if not helpers <= _PICKUP_OUTLETS.keys() or helpers & limited:
+                    raise ValueError(f"Invalid shared pickup outlet: {origin}")
+                for key in starts:
+                    reachable = {ref for pin, _ in _return_anchors(proofs[key], leaving=True)
+                                 for ref in pins.get(pin, ())}
+                    if reachable != set(via.get(key, ())):
+                        raise ValueError(f"Unmatched pickup outlet: {key}")
+                signed = [[k, _PICKUP_OUTLETS[k]] for k in sorted(helpers)]
+                approved = [approved, signed, record["paths"]]
+            elif not helpers.issubset(walks):
+                raise ValueError(f"Invalid shared pickup group: {origin}")
         else:
-            if set(record) != {"paths", "evidence"} or not starts.issubset(via) or helpers & starts:
+            if (set(record) != {"paths", "evidence"} or not starts.issubset(via)
+                    or not helpers.issubset(walks) or helpers & starts):
                 raise ValueError(f"Invalid shared pickup group: {origin}")
             keys = sorted(starts | helpers)
             approved = [[k, review.pickups[k]] for k in keys]
@@ -594,6 +610,6 @@ class WalkRestrictions:
         if via := _return_via(catalog, self.proofs, one_way, self.conditions, outlets=outlets):
             rules["returnVia"] = via
         index_outlets(self.review.pickups, catalog, rules)
-        if shared := _shared_paths(self.review, catalog, rules, proofs=self.proofs):
+        if shared := _shared_paths(self.review, catalog, rules, proofs=self.proofs, outlets=outlets):
             rules["sharedPaths"] = shared
         return rules

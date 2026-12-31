@@ -608,6 +608,7 @@ def _projected_crossing(route, index, gap, event):
 # Verified crossings can be shared by routes that land on the same two faces.
 # 只有起落地形面完全相同的路线才能复用已核验的动作。
 _STONE_SURVEYS = LANDING_SURVEYS | frozenset({
+    "e662a48d6a745a314f8430abbd33ffdeddf7944f710add7464f1cec3d9d88d25",
     "07ac672ad7cf64d8b84c4421d111c8a01bc85c5956128bad426b2178043edcc1",
     "c24f6afc2d5e909d985fab0df031590dc74f06e2e46b065dbba57df5d46e192e",
     "3c78d8ef26ac47940d1f9cb642ace5530c6fc074b72da52122c7f3ec3e5fd048",
@@ -881,6 +882,33 @@ def _passage_prefix(route, row, proof):
     return proof
 
 
+# These records include intermediate steps on solid ground as well as jumps.
+# 现场记录包含地面步行和跳跃。按整条路线核验每一脚，不能把连续坡道当作一次跳跃。
+def _scene_walk(route, proof):
+    key = route["id"]
+    if route["guide"]["relief"] != walk_relief(route["parts"], proof["links"]):
+        raise ValueError(f"Unverified scene walk: {key}")
+    # Bind every step to the full route and its original direction in the reviewed roster.
+    # 每个落脚点都要和复核清单中的完整路线及原始方向相符。
+    seal = content_digest([route, proof])
+    result = []
+    for i, (gap, link) in enumerate(zip(route["receipt"]["gaps"], proof["links"], strict=True)):
+        a, b = route["parts"][i:i + 2]
+        cue, = [s for s in route["guide"]["steps"] if s[0] == i and s[-1] == "衔接"]
+        stones = gap["stones"]
+        start, end = a["points"][-1], b["points"][0]
+        if (gap["reason"] != "stone_steps" or link["kind"] != "stone_steps"
+                or link["reverse"] or not link["forward"] or gap.get("requiresMount")
+                or stones.get("trigger") or stones.get("event") or gap.get("mechanism")
+                or start != stones["departure"] or end != stones["legs"][-1]["point"]
+                or cue[4] != gap["detail"] or cue[3:7] != gap.get("directions", cue[3:7])):
+            raise ValueError(f"Invalid scene action: {key}")
+        stands = content_digest([a["faces"][-1], b["faces"][0], start, end, cue])
+        result.append({"kind": "stone_steps", "reverse": False, "action": content_digest(gap),
+                       "sceneWalk": content_digest([seal, stands])})
+    return result
+
+
 def _ground_events(route, proof, surveyed=()):
     """Validate each action against the original directed connection.
     每个动作均与原有连接凭据逐项核对方向。
@@ -893,6 +921,8 @@ def _ground_events(route, proof, surveyed=()):
             or len(gaps) != len(proof["links"]) or not any(
                 g["reason"] in ("native_transfer", "stone_steps", "map_edge") for g in gaps)):
         raise ValueError(f"Unsupported ground route: {key}")
+    if any("sceneWalk" in entry for entry in surveyed):
+        return _scene_walk(route, proof)
     if (surveyed and len(gaps) == 1 and gaps[0]["reason"] == "native_transfer"
             and not proof["links"][0]["reverse"]):
         return _surveyed_drop(route, proof["links"][0], surveyed)
@@ -1201,19 +1231,40 @@ def _stair_descent(route, proof, row):
                 links=[proof["links"][0], link, *proof["links"][2:]])
 
 
-def _lever_action(route, proof):
+def _lever_action(route, proof, *, gate_record=None):
     """Keep the pull even when the player stands still on both sides of it.
     玩家拉动开关时站位不变，因此接续时须保留拉杆操作。
     """
     key = route["id"]
-    _, lever, gate, ride, _ = route["receipt"]["gaps"]
-    parts = proof["parts"]
+    receipt, parts = route["receipt"], proof["parts"]
+    if gate_record is None:
+        _, lever, gate, ride, _ = receipt["gaps"]
+        if ride["mechanism"]["entity"] != 30081500:
+            raise ValueError(f"Changed blade platform controls: {key}")
+    else:
+        # The side paths leave the platform approach at the far side of the gate.
+        # 通往取物点的岔路从铁门内侧分出，沿途与升降台的走法共用同一处拉杆。
+        _, lever, gate = receipt["gaps"]
+        guide, spans, links = route["guide"], route["parts"], proof["links"]
+        if (set(gate_record) != {"original", "origin", "sites", "guide", "heroGate"}
+                or len(parts) != 4 or len(links) != 3 or not proof["canDepart"]
+                or not all(p["reverse"] and p["floor"] == receipt["map"] for p in parts)
+                or receipt["endMap"] != receipt["map"]
+                or any(receipt.get(k) for k in ("variant", "walls", "locks", "trigger", "portcullis", "crossMap"))
+                or guide != gate_record["guide"] or guide["length"] != walk_meters(spans)
+                or guide["relief"] != walk_relief(spans, links)
+                or [s[3:7] for s in guide["steps"] if s[-1] == "衔接"] != [g["directions"] for g in receipt["gaps"]]):
+            raise ValueError(f"Changed gate approach: {key}")
+        approach = content_digest([route["origin"], spans[:3], receipt["gaps"], parts[:3], links,
+                                   parts[3]["anchors"][0], spans[3]["points"][0]])
+        if (approach != gate_record["heroGate"]
+                or approach != "6d7be4e5ab66f760ef4929fc076e9869c588cca7e810c2e8b1b922e42a76ce79"):
+            raise ValueError(f"Unverified gate approach: {key}")
     before, after = parts[1]["anchors"][-1], parts[2]["anchors"][0]
     if (route["receipt"]["map"] != "m30_08_00_00" or lever["start"] != lever["end"]
             or before != "3d6edd717806a674d731d081" or after != before
             or lever["mechanism"]["entity"] != 30081543 or gate["mechanism"]["entity"] != 30081542
-            or any(gap["mechanism"]["flag"] != 30080542 for gap in (lever, gate))
-            or ride["mechanism"]["entity"] != 30081500):
+            or any(gap["mechanism"]["flag"] != 30080542 for gap in (lever, gate))):
         raise ValueError(f"Changed blade platform controls: {key}")
     # Only the approach can be a junction. The second visit follows the lever action.
     # 只在拉杆前允许换路。拉杆后的同一站位属于开门动作。
@@ -1866,7 +1917,7 @@ def _well_door(route, row, original):
 
 def _rebuild(route, row, original):
     key = route["id"]
-    surveys = ("battlePassage", "wellDoor", "openingSide", "passagePrefix", "branch", "stepDetour", "caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam", "returnSeam",
+    surveys = ("battlePassage", "heroGate", "wellDoor", "openingSide", "passagePrefix", "branch", "stepDetour", "caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam", "returnSeam",
                "landing", "ladder", "ladderEvents", "descent", "corridor", "measuredFloor")
     returns = row.keys() & {"returnRides", "returnClimbs"}
     if returns and (len(returns) != 1 or not row.keys() & {"ladder", "ladderEvents", "liftEvents"}):
@@ -1892,6 +1943,8 @@ def _rebuild(route, row, original):
         raise ValueError(f"Unexpected pickup structure: {key}")
     if "battlePassage" in row:
         return _battle_passage(route, row, original)
+    if "heroGate" in row:
+        return _lever_action(route, original, gate_record=row)
     if "wellDoor" in row:
         return _well_door(route, row, original)
     if "openingSide" in row:
@@ -2058,12 +2111,19 @@ def register_pickups(records, catalog, featured, *, stationary=None):
     wells = {key: row for key, row in records.items() if "wellDoor" in row}
     if wells and content_digest(wells) != "6fff6a7dd0f98cbd29d81cf15add669439ff8bb1292516aba66a5eca9d79654d":
         raise ValueError("Changed well survey")
+    side_paths = {key: row for key, row in records.items() if "heroGate" in row}
+    if side_paths and content_digest(side_paths) != "1febbd1ac86a8ad249d15b5beb2c0075bbb1c4e9e5e29828bbac9901e4603766":
+        raise ValueError("Changed hero gate pickup roster")
     openings = {key: row for key, row in records.items() if "openingSide" in row}
     if openings and content_digest(openings) != "fe237fd5e95064654d832fe18c5923727d105ab2b597e1d4876e9241d9e84779":
         raise ValueError("Changed pickup roster through opening side")
     shared = {key: row for key, row in records.items() if "passagePrefix" in row}
     if shared and content_digest(shared) != "69dd4bc64f83d05d92cefd74f8ecfd969f94b4939fb3344b194224d52849859d":
         raise ValueError("Changed pickup roster on shared passages")
+    walks = {key: row for key, row in records.items()
+             if any("sceneWalk" in entry for entry in row.get("groundEvents", ()))}
+    if walks and content_digest(walks) != "ca1e9f289abb490cbc7ab1ef06e12764c986ee22774a0c0908db5b53553ec5e7":
+        raise ValueError("Changed measured stone walks")
     sluices = {key: row for key, row in records.items() if "sluice" in row.get("stepDetour", {})}
     if sluices and content_digest(sluices) != "d8468dbbc3d27b0941f72fbca3ea7292426dd6e6dd1dff10a32c43fd2db9e705":
         raise ValueError("Changed Starfall sluice roster")
@@ -2205,6 +2265,8 @@ def apply_pickup(route, stamp, proofs, row):
             allowed = kind == "encounter_gate" and link["reverse"] == ("returnArena" in row)
         elif "battlePassage" in row:
             allowed = kind in {"encounter_gate", "switch_door"} and link["reverse"]
+        elif "heroGate" in row:
+            allowed = kind in {"stone_steps", "switch_door"} and not link["reverse"]
         elif "wellDoor" in row:
             allowed = kind in {"ladder", "switch_door"} and link["reverse"]
         elif "openingSide" in row:
