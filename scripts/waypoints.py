@@ -13,7 +13,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "fdb9f04579d70f52c70c0fc563c676c22e1172c6bcd9ab30533068b4af12f375"
+REVIEW_DIGEST = "91c5ab29a48ca89f7ceaefc8f079f783a7e940dd27258a7b55aaf6181a751045"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -446,6 +446,13 @@ def _check_preview(record, book):
         raise ValueError(f"Invalid gap preview: {trace['id']}")
 
 
+# The signed crossing ends at the ladder prompt. The ladder and both doors remain outside the trace.
+# 实测跨越止于井沿的下梯提示，梯子和两道门均在这段轨迹之外。
+_DESCENTS = {
+    "walk-e3a0e83036018c": "f9b0e7f53ce80fbb122d36ca4a48981c999cd6ef403198da55dbc41617731b78",
+}
+
+
 def register_approaches(records, registries, proofs, frames, *, pickups=None):
     """Keep short surveys out of the grace graph and pickup index.
     独立实测的局部路段只供沿途指引和特殊入口使用，不登记成赐福间路线或取物地点。
@@ -481,7 +488,14 @@ def register_approaches(records, registries, proofs, frames, *, pickups=None):
             _check_preview(record, book)
         if entrance:
             _check_waygate(record, registries["player-guide"]["graces"])
-        if "descent" in record:
+        if "jump" in record or key in _DESCENTS:
+            from scripts.surveyed_pickups import _stone_survey
+
+            if content_digest(record) != _DESCENTS.get(key):
+                raise ValueError(f"Unverified approach crossing: {key}")
+            _stone_survey(dict(trace, sources=record["sources"]), 0, receipt["gaps"][0], record["jump"])
+            check_connection(proof, proof["digest"], trace)
+        elif "descent" in record:
             _check_descent_approach(record, pickups)
         elif receipt.get("crossMap"):
             check_entrance(record, frames)
@@ -623,7 +637,7 @@ def _check_trail_access(rules, trail, start, end, requires):
     raise ValueError(f"Restricted trail: {key}")
 
 
-def _join_prefix(trail, proof, starts, proofs, destination, rules):
+def _join_prefix(trail, proof, starts, proofs, origin, rules, *, reverse):
     """Keep the original fork on its surveyed floor, before any climb or lift.
     取物岔口只能落在原有实测地面上，沿途的梯子和升降机都必须保留。
     """
@@ -632,14 +646,29 @@ def _join_prefix(trail, proof, starts, proofs, destination, rules):
         raise ValueError("Invalid join prefix")
     key, parts = prefix["routeId"], proof["parts"]
     original = proofs.get(key)
-    _check_stop(prefix, original, starts.get(key), destination)
-    if (not original["canDepart"] or original["links"] or original["parts"] != parts[:1]
-            or prefix["point"] + 1 != len(parts[0]["anchors"]) or not parts[0].get("floor")
+    _check_stop(prefix, original, starts.get(key), origin)
+    count = prefix["point"] + 1
+    links = proof["links"]
+    if reverse:
+        if (not proof["canDepart"] or original["parts"] != parts[:1] or count != len(parts[0]["anchors"])
+                or any(link["kind"] not in {"ladder", "paired_lift"} or link.get("offsetY") is not None
+                       or link["forward"] is not True or link["reverse"] is not True
+                       or link["meters"] != 0 or abs(link["rise"]) <= 2 for link in links)):
+            raise ValueError(f"Unsafe join prefix: {key}")
+    else:
+        # The final takeoff lies beyond the last shared fork. Neither the landing nor the roof is a junction.
+        # 起跳点在最后一处共用岔口之后。屋顶和井沿均不能作为岔口。
+        if (trail["routeId"] not in _DESCENTS or proof["canDepart"] or len(links) != 1
+                or links[0]["kind"] != "stone_steps" or links[0]["forward"] is not True or links[0]["reverse"]
+                or links[0]["rise"] >= 0 or links[0]["meters"] != 0 or links[0].get("offsetY") is not None
+                or prefix["part"] != 0 or trail["part"] != 1 or trail["point"] != 1
+                or len(parts[0]["anchors"]) != count + 1 or len(original["parts"]) != 1
+                or original["parts"][0]["floor"] != parts[0]["floor"] or not original["parts"][0]["reverse"]
+                or original["parts"][0]["anchors"][:count] != parts[0]["anchors"][:count]):
+            raise ValueError(f"Unsafe descent prefix: {key}")
+    if (not original["canDepart"] or original["links"] or not parts[0].get("floor")
             or any(p["floor"] != parts[0]["floor"] or p["reverse"] is not True for p in parts)
-            or len(proof["links"]) != len(parts) - 1 or not proof["links"]
-            or any(link["kind"] not in {"ladder", "paired_lift"} or link.get("offsetY") is not None
-                   or link["forward"] is not True or link["reverse"] is not True
-                   or link["meters"] != 0 or abs(link["rise"]) <= 2 for link in proof["links"])
+            or len(links) != len(parts) - 1 or not links
             or any(k in rules.get(group, ()) for k in (key, trail["routeId"])
                    for group in ("gates", "thresholds", "terrain", "oneWay", "returnVia", "returns"))):
         raise ValueError(f"Unsafe join prefix: {key}")
@@ -676,12 +705,12 @@ def bind_trails(book, starts, proofs, graces):
             _check_stop(trail, proof, starts.get(key), b if reverse else a)
             parts, links = proof["parts"][:part + 1], proof["links"][:part]
             extended = "prefix" in trail
-            if extended and (not reverse or not part or trail.get("join") is not True):
+            if extended and (not part or trail.get("join") is not True):
                 raise ValueError(f"Invalid join prefix: {key}")
             # Joining replaces a grace with a reviewed landmark. A through spur disappears instead.
             # 只有审定过的地标才能替代赐福。过境时会撤去的岔路不能用作交接点。
             if "join" in trail and (trail["join"] is not True or "throughText" in trail
-                                    or (not extended and len(proof["parts"]) != 1) or not proof["canDepart"]
+                                    or (not extended and (len(proof["parts"]) != 1 or not proof["canDepart"]))
                                     or not parts[0]["reverse"] or key in book["restrictions"].get("oneWay", [])):
                 raise ValueError(f"Invalid pickup join: {key}")
             if reverse and (not proof["canDepart"] or not all(p["reverse"] for p in parts)):
@@ -691,7 +720,8 @@ def bind_trails(book, starts, proofs, graces):
             _check_trail_access(book["restrictions"], trail, a, b, requires)
             public = {k: v for k, v in trail.items() if k != "source"}
             if extended:
-                public["prefix"] = _join_prefix(trail, proof, starts, proofs, b, book["restrictions"])
+                public["prefix"] = _join_prefix(trail, proof, starts, proofs, b if reverse else a,
+                                                book["restrictions"], reverse=reverse)
             trails[side] = public
 
 

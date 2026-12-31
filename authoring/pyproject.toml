@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "elden-ring-path-authoring"
-version = "1.0.0a111"
+version = "1.0.0a112"
 description = "Build a route generation from a working copy of the registered evidence"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = ["elden-ring-path-tools==1.0.0a117"]
+dependencies = ["elden-ring-path-tools==1.0.0a118"]
 
 [project.optional-dependencies]
 terrain = ["numpy==2.3.3", "orjson==3.11.3", "shapely==2.1.2"]

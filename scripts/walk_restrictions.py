@@ -11,7 +11,7 @@ from scripts.pickup_arcade import arcade_meshes
 from scripts.pickup_branches import index_outlets
 from scripts.pickup_ground import bind_ground
 from scripts.snapshot_reader import DIGEST, content_digest, read_manifest
-from scripts.surveyed_pickups import bind_descents
+from scripts.surveyed_pickups import belurat_stair, bind_descents
 from scripts.waypoints import _PICKUP_OUTLETS
 
 
@@ -54,7 +54,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "d26b4fb32e55cb08e5bb85df8747ba70614ff585820b164432fa855624e8c3ac"
+REVIEW_DIGEST = "914b7e5af0984de99ef2f2ad64e6e623428a255cf5c5962a80dcd0a8a0dfcabe"
 
 
 def _vector(values):
@@ -159,6 +159,13 @@ def _collect_conditions(route, restrictions, review, required=()):
         flags.add("stormveil:portcullis-open")
     terrain = set()
     thresholds = []
+    # The intact stair matters only on descent. Walking between pickups below it needs no confirmation.
+    # 只有从完整楼梯落下时才需要确认。下层取物点之间的步行不会经过楼梯。
+    if belurat_stair(route) and key in review.pickups:
+        gate = "belurat:first-stairs-intact"
+        end = len(route["parts"][0]["points"])
+        flags.add(gate)
+        thresholds.append([gate, end - 1, end])
     # Attach the victory flag to the gap itself. A branch before the gate stays accessible.
     # 战斗条件只绑定跨过雾门的那一步，在门前转弯的路线可以直接走。
     battle = review.pickups.get(key, {}).get("battlePassage")

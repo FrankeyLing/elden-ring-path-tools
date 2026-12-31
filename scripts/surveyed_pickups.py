@@ -609,6 +609,7 @@ def _projected_crossing(route, index, gap, event):
 # Verified crossings can be shared by routes that land on the same two faces.
 # 只有起落地形面完全相同的路线才能复用已核验的动作。
 _STONE_SURVEYS = LANDING_SURVEYS | frozenset({
+    "66767ad802d5d8f87f77daf39b1242df1ad1e76478fe4b3d1c2a79720de75c19",
     "df644b0b73e763728a19434c30e7a55d6a3d59d79736ab40672cee4e9e919a7e",
     "6228ba768a43d598310ec1315dbbd8dd2fc18fc5ce53e5e5177ec3600f79b39e",
     "551afd660abf09e6a3607f26c7ae55ad763b543ef4d6340135c9209dc218caf3",
@@ -892,6 +893,18 @@ def _passage_prefix(route, row, proof):
     return proof
 
 
+# Only Belurat's first intact staircase can trigger this fall (41000500 in region 41002500).
+# 这次坍塌只会在贝瑞特监牢第一处完整的楼梯上触发，事件 41000500 对应区域 41002500。
+_FIRST_STAIR = "e85baed1c5caf1ef7fbb55e1cde65646e7d75c9b0187848d5318f029c9a2ae99"
+
+
+def belurat_stair(route):
+    gaps = route.get("receipt", {}).get("gaps", ())
+    return (len(gaps) == 1 and route.get("origin") == "grace_shadow_realm_belurat_gaol"
+            and route["receipt"].get("map") == route["receipt"].get("endMap") == "m41_00_00_00"
+            and content_digest(gaps[0]) == _FIRST_STAIR)
+
+
 # These records include intermediate steps on solid ground as well as jumps.
 # 现场记录包含地面步行和跳跃。按整条路线核验每一脚，不能把连续坡道当作一次跳跃。
 def _scene_walk(route, proof):
@@ -909,7 +922,8 @@ def _scene_walk(route, proof):
         start, end = a["points"][-1], b["points"][0]
         if (gap["reason"] != "stone_steps" or link["kind"] != "stone_steps"
                 or link["reverse"] or not link["forward"] or gap.get("requiresMount")
-                or stones.get("trigger") or stones.get("event") or gap.get("mechanism")
+                or gap.get("mechanism")
+                or ((stones.get("trigger") or stones.get("event")) and not belurat_stair(route))
                 or start != stones["departure"] or end != stones["legs"][-1]["point"]
                 or cue[4] != gap["detail"] or cue[3:7] != gap.get("directions", cue[3:7])):
             raise ValueError(f"Invalid scene action: {key}")
@@ -2203,6 +2217,10 @@ def register_pickups(records, catalog, featured, *, stationary=None):
         raise ValueError("Changed pickup roster on shared passages")
     walks = {key: row for key, row in records.items()
              if any("sceneWalk" in entry for entry in row.get("groundEvents", ()))}
+    stairs = {key: walks.pop(key) for key in list(walks)
+              if any(event["action"] == _FIRST_STAIR for event in walks[key]["groundEvents"])}
+    if stairs and content_digest(stairs) != "2018a846c57737e58c25a067ac6b8bb5dd2154e8189250afe964610b2712273d":
+        raise ValueError("Changed Belurat stair descent")
     if walks and content_digest(walks) != "ca1e9f289abb490cbc7ab1ef06e12764c986ee22774a0c0908db5b53553ec5e7":
         raise ValueError("Changed measured stone walks")
     sluices = {key: row for key, row in records.items() if "sluice" in row.get("stepDetour", {})}
