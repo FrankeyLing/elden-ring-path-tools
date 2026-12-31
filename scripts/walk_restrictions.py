@@ -50,7 +50,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "134459577f56397096a1296a4e8e9b39b9334c4a63a0660eccdf4fc4ac59faad"
+REVIEW_DIGEST = "cf99aab1f1a2780876aa64bcd57af2efb1d1a46cc2146679a6199b7aa9f7f292"
 
 
 def _vector(values):
@@ -153,6 +153,14 @@ def _collect_conditions(route, restrictions, review, required=()):
         flags.add("stormveil:portcullis-open")
     terrain = set()
     thresholds = []
+    # Attach the victory flag to the gap itself. A branch before the gate stays accessible.
+    # 战斗条件只绑定跨过雾门的那一步，在门前转弯的路线可以直接走。
+    arena = review.pickups.get(key, {}).get("arenaExit")
+    if arena:
+        gate = f"flag:{arena['flag']}"
+        end = len(route["parts"][0]["points"])
+        flags.add(gate)
+        thresholds.extend(([gate, end - 1, end], [gate, end, end - 1]))
     if key in review.encounters:
         thresholds.extend(_encounter_steps(route, review.encounters[key]))
         flags.update(flag for flag, _, _ in thresholds)
@@ -250,6 +258,73 @@ def _return_length(route, proof, names, edge, floor):
     return meters
 
 
+def _return_anchors(proof, *, leaving):
+    """Visit the reversible suffix from the pickup, or prefix from the grace.
+    从取物点倒查可折返的末段，或从赐福查找可以原路返回的前段。
+    """
+    if not proof["canDepart"]:
+        return
+    spans = []
+    for i, part in enumerate(proof["parts"]):
+        for j, anchor in enumerate(part["anchors"]):
+            reverse = part["reverse"] if j else i > 0 and proof["links"][i - 1]["reverse"]
+            spans.append(((part["floor"], anchor) if anchor else None, reverse))
+    # The first point identifies the origin. Even a visible overlap there is not a branch.
+    # 第一处步点代表出发赐福，不能据此在两条路线之间转向。
+    if leaving:
+        for steps, (pin, reverse) in enumerate(reversed(spans[1:])):
+            if pin:
+                yield pin, steps
+            if not reverse:
+                return
+    else:
+        for steps, (pin, reverse) in enumerate(spans[1:], 1):
+            if not reverse:
+                return
+            if pin:
+                yield pin, steps
+
+
+def _return_via(catalog, proofs, one_way, conditions):
+    """Index candidate detours without granting permission to traverse them.
+    索引只标明可供核对的绕行路线。玩家选点后才逐步核验通行许可。
+    """
+    groups = {}
+    for source in catalog["sources"]:
+        for site in source["sites"]:
+            access = site["access"]
+            if access["level"] == "walk":
+                scope = access["origin"], site["position"]["layer"]
+                groups.setdefault(scope, set()).add(access["routeId"])
+
+    result = {}
+    for walks in groups.values():
+        tails = {}
+        for key in walks & one_way:
+            for pin, steps in _return_anchors(proofs[key], leaving=True):
+                tails.setdefault(pin, []).append((key, steps))
+        if not tails:
+            continue
+        candidates = {}
+        for helper in walks:
+            terrain = conditions["terrain"].get(helper)
+            gates = tuple(conditions["gates"].get(helper, ()))
+            doors = tuple(tuple(step) for step in conditions.get("thresholds", {}).get(helper, ()))
+            for pin, steps in _return_anchors(proofs[helper], leaving=False):
+                for key, offset in tails.get(pin, ()):
+                    if key == helper or (terrain and conditions["terrain"].get(key, terrain) != terrain):
+                        continue
+                    # Retain one short witness per access policy. The planner measures the actual spans.
+                    # 每组通行条件只保留一条步点较少的证据路线，实际里程由规划器按路段复算。
+                    choices = candidates.setdefault(key, {})
+                    policy = terrain, gates, doors
+                    score = steps + offset, helper
+                    choices[policy] = min(score, choices.get(policy, score))
+        for key, choices in candidates.items():
+            result[key] = sorted({helper for _, helper in choices.values()})
+    return result
+
+
 class WalkRestrictions:
     def __init__(self, registries, proofs, review: WalkReview, *, crossings=()):
         self.review = review
@@ -317,4 +392,8 @@ class WalkRestrictions:
         # 仅登记位置的地点也可能有轨迹，不能将这类轨迹列为绕行候选。
         walks = {site["access"]["routeId"] for row in catalog["sources"] for site in row["sites"]
                  if site["access"]["level"] == "walk"}
-        return {**self.conditions, "oneWay": sorted(walks.intersection(self.one_way))}
+        one_way = walks.intersection(self.one_way)
+        rules = {**self.conditions, "oneWay": sorted(one_way)}
+        if via := _return_via(catalog, self.proofs, one_way, self.conditions):
+            rules["returnVia"] = via
+        return rules

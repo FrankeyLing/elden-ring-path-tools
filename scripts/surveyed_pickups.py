@@ -7,8 +7,9 @@ from itertools import pairwise
 from math import dist
 import re
 
+from evidence.arenas import exit_record
 from evidence.lifts import validate_ride
-from scripts.connection_proofs import check_connection, transfer, walk_meters
+from scripts.connection_proofs import check_connection, transfer, walk_meters, walk_relief
 from scripts.snapshot_reader import content_digest
 
 
@@ -438,6 +439,160 @@ def _surveyed_stances(route, index, gap, event):
     return {"faces": faces, "faceBase": offset}
 
 
+# Verified crossings can be shared by routes that land on the same two faces.
+# 只有起落地形面完全相同的路线才能复用已核验的动作。
+_STONE_SURVEYS = frozenset({
+    "24ffc2be8d2edf6128721125d2b10735abf853e16595de72be8b4c3ccf0de543",
+    "098965894df275e7437af37dee0c466441fad7f6466a6f496820ec4520aad914",
+    "0b9d4b3c23871874ba962d0ddd681a8312ef39fd3ee6f1703697bf077af8fe32",
+    "0c257223903b7ebf6c973fdc899da3440415a160b4fdf55f5839dc0880e46401",
+    "0f611ad9db308cbe364d4baafd5ca232a39f0fa67fc43752490f05f37fcf3958",
+    "10d98a67195d303b6cbdac9159713c2a5d240f89ceb4598e4e2e42162350a840",
+    "117be694f6292604e9052e910171236464d81d2abc363c4ea7abc56682dd6339",
+    "13293df8c60e11174cb5bb337040b2790555d155ca567c431fe3dcf385cb9690",
+    "13816983f842e569a3c84af230762739b82340b820a5290ac765de4384c6e455",
+    "14bba5913c437bef505fe62ab2a003f0fd3d0f95b59989e46acd5cbf28e5cc02",
+    "20f5feb9f7816c07bdb00d191c6e1232f58d6b41da5e8f24aaef8fa38ae36646",
+    "26d6c42532c44984536463d6deb39a1a316bd9ca90c24cfa5ebb03c1d6d40305",
+    "29f9c8408b275ad5f35a08e35aaa093b46dde3227aa841a8edcdb6198b22f274",
+    "2b9ee87514bfdf3d4d526c3b4c9a7b7f35256e5c399e0df9596fc97ba2355cea",
+    "2fa4912bec945c32b965ffb38f627a2a4ed9b2792864bd590d935a92d872b155",
+    "3205535bbc28279bfb62e9a06c29d6488cc2ebb4d68c229f14002cf4ec97cc72",
+    "3243b3e62e1f74c6e62aeb2bbb3834a1ed436ae12bad33bf96ab4ad95b5d42e2",
+    "330d67720a445cb74642718c40ab2b380b794250ecc9fd708a34666aefe2326d",
+    "33d30267fabe4bb98485a2384609918427d4c42dc9e95ca51625a5936e9b0fe3",
+    "34bc380118df2438a300f493c13d409d031d46e632585beef606c5bd2303ef03",
+    "359e39e90fb5aea2a8b860648db2116712d6008307844abbbf8829149bf7b204",
+    "4294f5f4cfeac65bf057b78a763cdb377b2bf3985a9a2f6bbdbf3e11c722168f",
+    "45496c6f54fde13d26edeff1c0ab37fdc2c16ce6237ae7c7d5d5752eb6b02a1a",
+    "45e96b4002ffcb92ebc88ea1b7185214a43cc2ab629537f60d767a546a473c6e",
+    "47f5886cd40029a7572e134e9d71e64138a213f86cd54bd8f32d61e1f2659ce6",
+    "49ae8ddff098204c732c66b1f82834d7af315c859850177cde2a557187e71fe4",
+    "49f76b585df985e6f1d6ed144cc4ce7a7d6489250e2deb3eb98c1ef241f8ad27",
+    "4cd391d3412b7e13c9cf4257773351595090020e85c6348b2d6050e9e2250d20",
+    "506773d53882d7b02967a022042c44af9e8bd5ace89e7bf44dd1d94efe16777e",
+    "53e868b162d6b5c8fc2e8d5488123cf99e9939f6e7c25bb2542774331f60a377",
+    "566667cdf0bbbd6c27b70692f4d2e7c09526a239fcad6fc4d593ce17a603fbc3",
+    "590e19e6d41e25ea079c128700f3b83c57c3a856f6abfaa68be5700924c0f13d",
+    "625cb2c43b17d7faacfbcbac5565a3d4dcf951bc049704ccd2ef2c8e9cca3da3",
+    "628b651d1fb7822b29f7f37c339f542b107d35d6314c6a10bcb105fcf7208f7d",
+    "64085428913a769058c781bb75c1148ae850189a0f55e23aef8d4e88095e1323",
+    "6682097a4591c31d6aa098c5a5c9275b8ef67181dbcb150b3de83e015c3892dc",
+    "68f024840423976881ee1ef37a460f0a43911cfd7c20b319719e0ca9115cc096",
+    "6e254a0f99adff963927a558e71a170bf554fd43c4e4af2d341651d55a9b4eed",
+    "6f13c639a08e231c1d1af051e8443c4d079863aec038ce096d4a303e5f3d164a",
+    "72a6bc93f3ba6d7a9839ea024751ea1f2b9c53eae7b15eeb188cf4fa7034489a",
+    "735572a3976cc5b0040d775e9e14d94f7f80cc89ba9562d5378ffb440febe0ca",
+    "74408f9fcd953a4524ca5b05e308a6f2af83b85e6e45fbd06b298ceaa54317d4",
+    "7ab4c6e751c0fc4e4021ae61df959255a8f3ebf1330fabea6459c9359c8c9a8f",
+    "7c967c5bce7a52186793be4ce511caf796c9b567ba3ca0b301810079cd2bf3ae",
+    "805a18813dec55699c5b93a31847f60ceca98ed00373b8b4458fb0e4448cd905",
+    "82cbdec2859ac98d8c6551b49926fab19e0aba8c0e5d02c90c97791268f84ee0",
+    "845c2bfe6f2cfcf7ad89fff71fd5e07fca3e558db27452fa8a46795d5c16f5c0",
+    "876b94ba056662164053e0c7b502f85d58a80b425e225af790e1a9dda0b57472",
+    "87ed31ef7d707f792761ec7c51158753b3932eb4fdc2f70a08187522c3814b68",
+    "894b8834a7f083657b63647722b67abca975e3bbafe3664fedf075b2b863ee58",
+    "897dbf9e9ddef2fb9084bfc195738349cd027a92e0c05abd144dfc8cb9cafecb",
+    "899a3fc5df4e6ca569ec5b2f66a48083371a731dfa294cc33d337be8eebdf8ce",
+    "89a8d373a84b630caf8338e552935861e7cd20858f9afd22a77e0b8fbc81f243",
+    "8ce184f4bd97f87b13360e798722f51763c226eeb04173f6ef2d3a1a0cfe9391",
+    "8e5f3829ebe243a478c0eaa339ed542540ac93b1eaa45422827fde49a0499f09",
+    "8f8c799fa3aa837827fd30aaa1f28a5da8734febf307dce455433e1df370735a",
+    "9246b4040e2bb7d776d475fdb43309b500efa4be5292d6fbed186240aa46ef52",
+    "941283a06752c0d0abd7490f5cd231440097368fb3d701b93450f2f387c96417",
+    "970f4ebb93c760def430cd7e25d2cb77ca710d90890498d758f88cb87e00e033",
+    "97856f8091c72e6549677a1375704daf022b52a7ef4444fec6e6cb42c35ea561",
+    "9a86ce71552cf1180f7fdf0584a6253ff0dbeb456933ec68000affbe991c33e6",
+    "9c6c30a01ff55a12677d3f4c2ab20ffddc060fb064cdbbd1e53e1ac2bc9eeac3",
+    "9d4444d602628d7c727fecfd96dd5561e92f0fffc6e5acb55b970a975a8cd3cb",
+    "9dd466606de7703ac1c5e18d2ee22768da50771941b75e515c71257944c0033d",
+    "9ddf68bab8e92646d5dad3da6cefa01212ea2e7a41f0ab91e0cc91c0aceaf0e3",
+    "a23df2e37de60d58e8a2fef1fcc5cf3865ec1123025383d74482d29530d31a90",
+    "a2689d2c103a94414aa98eb9f6fa3929e8390dfdbb863c7a5760b20537f4b1f6",
+    "a46d3ab9522812290c6c7c3b4fd55ad58dc6e18f8a6c96af58350d87ad99d0bc",
+    "a61cdd0076135ed8b64c38ce133f2b167867be060987eb6d97c29b751df5e1aa",
+    "a7178004bc93edc1dd8d9851f255977b1719632e915a2fabd69b1f44073c12cc",
+    "a82a623e70a76bf178c7f472ffda73639e55e7e15d814f9911d8904f572870e8",
+    "aa247a72bf15629335c000e4cc05a78e37cab32565db91cb7a1bbfd5b6059d03",
+    "ada0e9d378b8d5f31fbf31362df166491f14e5cdc45e3449eebc4eaf27e86a5f",
+    "adbc3f373c6aeccb29eaeb688cea192acba50e631d81762e8f6b1595e3e327c5",
+    "b2188b33daf3c9b27ac022988ca2381252112166bcdac1fe000787477686ff94",
+    "b4f6de1649b654136b50f61707d724cc328e1b81baaadfbe4d33b8cb4ff137d2",
+    "b79836394aad42007dee922bd6380db46d9f786035f964704c75d5dc454dab25",
+    "b803163f2bcc239960cc85e81b7c70c03e78114ed36be1af3ad97d8121c0c39f",
+    "b9944aa8d991a65bf8aa467a8fe1ffb87130831efcb401ffecdfdb1d69ab7bce",
+    "bbee39309bf70fe537088c9123374679fb173426e2cb825d6ddd6dca8a935576",
+    "be5eef535d58ed87f2f2936dc9b2a3f335697cc1ffcb04c64ece2742518db842",
+    "c010a483788c90fbc570464ada25797d5b5d04a709c0d8bb37a8a6053e2ce3b2",
+    "c21ab22be472568eca6048313288d5af657e55af40c90bbb24e9324e23c9fde2",
+    "c26c557215991e265d7d49fa36332e07d159401649177808e003b6bad4831a80",
+    "c4263944a45a22819d7f83aa321cf35d3036286eeed2ca8c326ef3c43552a279",
+    "c6549d4d4b145a1c5100a9744db6c7a0e0583a0190f31bd048d4aa934da34d4b",
+    "c89e515ad7576e75cb2548fba5c374911288231ff3612017037c872d05eeb86a",
+    "ce233029f71d36f0d8ac65cf5266f544c639fcd96b93c726dfa16fbd065d64e4",
+    "ce5846bccb36b475f74e6283644fae9f7a238e9f335301fc60655b7d696a3439",
+    "cff811e9d40978b3cfd3996c7286d21f5651193b55a83ec51b1e5b5e2c453f99",
+    "d228bf794c742060cb0a588e3b78faac20e817857f85735765446167360cd9bb",
+    "d40395b7a0730397ebf20d063bf5414b54a6184b042ec95f8c550973b3ecabb4",
+    "d5dacd271f51d4799e8782aa571ec8fc55492fb95f4b165e1ba1e6e03db9a15d",
+    "d71ea0b20bb3d9003ca674b68828463253999de44a05539b69d4b5a0a61fb882",
+    "d8012c009df326591394d8f8074112efe812f459afc6dc62063dab6178edbb1b",
+    "d84643f7aaae999ea256c4583420965fcd6667b2fd3cbddaba5df3e95f68f2b0",
+    "d9ae87068c0bb6448ff6c274a833c757468ef20a28f38e35e2fd54e25275936e",
+    "de8e7e4a356080d9020a4df13db02193519088a73974d49ee9038c9fec4bcf39",
+    "e7c1f7f230e9c45be289a12ce56319371d590bd22176ddf08eb077d0e2d2f601",
+    "ebec631ad12bb061005f742f02aa09b75f3eb8388d8654b13f196d814a1a4d41",
+    "f1ffac5e57bfc9f0a1fc4282e18224b91324d06c86ba52f4ba4527a7e82a11df",
+    "f2f031dba12c9c61ddde60a4eab76b7faa3a8c319136dc0e471a5cc4097d4db2",
+    "fa000901ba30c9a57f6f1a2fd6cc924120a2b7fcfaf4efdb95d11816781d6949",
+    "fd3dc263a53d8427bf7d0cad299eaa63c13d115f893f68cfea1b6690156f9c3d",
+    "fd614dfb40c87e46944ce5dc5d2503489986ce2e634a6526025efd2585115b77",
+})
+
+
+def _stone_survey(route, index, gap, survey):
+    """Bind the measured action to both adjacent faces and the displayed crossing.
+    按实测记录核对两端的地形面及交给玩家的衔接提示。
+    """
+    key = route["id"]
+    stones = gap["stones"]
+    tile = stones["map"]
+    terrain = route["sources"][tile + ".json.gz"]
+    left, right = route["parts"][index:index + 2]
+    ends = [left["faces"][-1], right["faces"][0]]
+    offsets = survey["offsets"]
+    a, b = gap["end"], gap["start"]
+    legs = stones["legs"]
+    cue, = [s for s in route["guide"]["steps"] if s[0] == index and s[-1] == "衔接"]
+    if (gap.get("requiresMount") or gap.get("mechanism") or gap.get("trigger")
+            or stones["kind"] not in {"leap", "jump", "drop", "threshold", "climb", "hop"}
+            or not stones["part"] or not re.fullmatch("[a-f0-9]{64}", stones["digest"])
+            or not legs or a != stones["departure"] or b != legs[-1]["point"]
+            or a != left["points"][-1] or b != right["points"][0]
+            or gap["directions"] != cue[3:7] or not cue[4] or not cue[5]
+            or any(type(n) is not int or n < 0 for n in offsets)
+            or any("m" + name[1:12] != tile for name, _ in ends)
+            or [face + n for (_, face), n in zip(ends, offsets, strict=True)] != stones["faces"]):
+        raise ValueError(f"Invalid stone landing: {key}")
+    length = 0
+    for leg in legs:
+        p = leg["point"]
+        rise = p[1] - a[1]
+        run = dist(a[::2], p[::2])
+        if (not -14 <= rise <= 1.2 or not 0 < run <= 6
+                or abs(leg["rise"] - rise) > .011 or abs(leg["run"] - run) > .011
+                or abs(leg["distance"] - dist(a, p)) > .011):
+            raise ValueError(f"Invalid stone measurement: {key}")
+        length += dist(a, p)
+        a = p
+    # Bind each approval to the archived checker, route instruction, terrain and original face numbers.
+    # 每项许可都绑定原始校验器、动作提示、地形原件和两端面编号。
+    witness = {"terrain": terrain, "ends": ends, "action": content_digest(gap), "survey": survey}
+    if abs(length - stones["distance"]) > .011 or content_digest(witness) not in _STONE_SURVEYS:
+        raise ValueError(f"Unreviewed stone crossing: {key}")
+    return survey
+
+
 def _ground_events(route, proof, surveyed=()):
     """Validate each action against the original directed connection.
     每个动作均与原有连接凭据逐项核对方向。
@@ -486,6 +641,10 @@ def _ground_events(route, proof, surveyed=()):
         elif kind == "ladder" and not link["reverse"]:
             _ladder_event(gap, key)
         elif kind == "stone_steps" and not link["reverse"]:
+            if len(surveyed) == len(gaps) and "survey" in surveyed[i]:
+                event["survey"] = _stone_survey(route, i, gap, surveyed[i]["survey"])
+                events.append(event)
+                continue
             # A documented jump never grants a return path.
             # 逐段核对石阶的起跳与落脚位置，跳跃凭据只授权去程。
             stones = gap["stones"]
@@ -528,9 +687,129 @@ def _check_lifts(route, proof, row):
         validate_ride(receipt["map"], gap, record)
 
 
+def _surveyed_leap(route, row, original):
+    """Check both collision surveys for a measured ascent. No descent was surveyed.
+    复核上跳的两档碰撞测量。记录中没有反向下落的测量。
+    """
+    key = route["id"]
+    survey = row["surveyedLeap"]
+    gaps = route["receipt"]["gaps"]
+    links = original["links"]
+    count = 2 if "stoneSurvey" in survey else 1
+    if len(gaps) != count or len(links) != count or len(route["parts"]) != count + 1:
+        raise ValueError(f"Unexpected leap count: {key}")
+    if count == 2:
+        # Recheck the second jump independently, without extending the first jump's permission.
+        # 单独核验第二次跳跃，不能沿用第一次跳跃的许可。
+        if (gaps[1]["reason"] != "stone_steps" or links[1]["kind"] != "stone_steps"
+                or not links[1]["forward"] or links[1]["reverse"] or gaps[1].get("frameOffset")
+                or gaps[1].get("surfaceCheck")):
+            raise ValueError(f"Unverified second jump: {key}")
+        _stone_survey(route, 1, gaps[1], survey["stoneSurvey"])
+    gap = gaps[0]
+    upper, lower = route["parts"][:2]
+    link = links[0]
+    t = gap["transition"]
+    a, b = gap["end"], gap["start"]
+    cues = [s for s in route["guide"]["steps"] if s[-1] == "衔接"]
+    if (not original["canDepart"] or not all(p["reverse"] for p in original["parts"])
+            or any(route["receipt"].get(k) for k in ("crossMap", "locks", "walls", "portcullis"))
+            or not link["forward"] or not link["reverse"] or link["kind"] != "native_transfer"
+            or t["flags"] != [20, 20] or t["edge"] == t["opposite"] or t["fromFace"] == t["toFace"]
+            or route["sources"][t["map"] + ".json.gz"] != t["digest"]
+            or upper["faces"][-1][1] != t["fromFace"]
+            or lower["faces"][0] != [upper["faces"][-1][0], t["toFace"]]
+            or a != upper["points"][-1] or b != lower["points"][0] or not 0 < b[1] - a[1] <= 1.2
+            or any(k in gap for k in ("mechanism", "frameOffset", "forwardOnly", "stones", "ladder"))
+            or gap.get("surfaceCheck") is not True or survey["action"] != content_digest(gap)
+            or not re.fullmatch("[a-f0-9]{64}", survey["source"])
+            or row["guide"] != route["guide"] or row["guide"]["length"] != walk_meters(route["parts"])
+            or len(cues) != count or cues[0][:2] != [0, len(upper["points"]) - 1]
+            or cues[0][3:7] != gap["directions"] or cues[0][4] != gap["detail"]):
+        raise ValueError(f"Changed leap: {key}")
+    # Each survey checks three arcs at the same horizontal coordinates, using different foot heights.
+    # 两档测量都要在相同的水平位置，按三种脚底高度复核跳跃轨迹。
+    for tier in ("l", "h"):
+        data = survey[tier]
+        if data["points"] != [a, b] or len(data["contact"]) != 2:
+            raise ValueError(f"Changed leap landing: {key}")
+        for support, point in zip(data["contact"], (a, b)):
+            if (support["radius"] != 0.30 or support["clearance"] != 2 or support["minNormal"] < 0.78
+                    or support["shoeRadius"] != 0.17 or support["headroom"] <= 0.30
+                    or not support["primitives"] or support["center"][::2] != point[::2]
+                    or support["shoe"][::2] != point[::2] or abs(support["center"][1] - point[1]) >= 0.22):
+                raise ValueError(f"Unsupported leap: {key}")
+        for name in ("trace", "floor", "shoe"):
+            arc = data["sweeps"][name]
+            low, high = arc["riseRange"]
+            if (arc["horizontal"] != 0.30 or arc["height"] != 2 or arc["footAllowance"] != 0.15
+                    or not arc["vertical"] or arc["slices"] < 160 or not 0 < low < high <= 1.20
+                    or arc["coefficients"] != survey["coefficients"]):
+                raise ValueError(f"Unverified leap clearance: {key}")
+    gap["forwardOnly"] = True
+    return dict(original, links=[dict(link, reverse=False), *links[1:]])
+
+
+def _align_seam(route, proof, row):
+    """Move only the two stations at one surveyed tile boundary.
+    只在已核准的同一条地形接缝上调整两侧站位。
+    """
+    key = route["id"]
+    gap, = route["receipt"]["gaps"]
+    link, = proof["links"]
+    survey = row["alignedSeam"]
+    fraction, inset = survey["fraction"], survey["inset"]
+    boundary = gap.get("boundary") or gap.get("subedge")
+    if (not boundary or gap["reason"] != "map_edge" or not link["forward"] or not proof["canDepart"]
+            or not all(part["reverse"] for part in proof["parts"]) or "frameOffset" in gap
+            or not (0 < fraction < 1 and 0 < inset < 1) or row["guide"] != route["guide"]):
+        raise ValueError(f"Invalid seam survey: {key}")
+
+    # The two edges need not coincide in height. Interpolate on each one separately.
+    # 两条边的高度可能不同。先分别沿原边插值，再朝各自地面内的原站位收进少许。
+    positions, updated = [], []
+    for side, index, neighbor, part, evidence, face in zip(
+            ("left", "right"), (-1, 0), (-2, 1), route["parts"], proof["parts"], survey["faces"], strict=True):
+        edge = boundary[side]
+        file, number = part["faces"][index]
+        u, v = edge["interval"]
+        point = part["points"][index]
+        station = [round(((1 - fraction) * a + fraction * b) * (1 - inset) + inset * p, 4)
+                   for a, b, p in zip(u, v, point, strict=True)]
+        if (edge["file"] != file or edge["face"] != number or edge["digest"] != route["sources"]["m" + file[1:12] + ".json.gz"]
+                or point != part["trace"][index] or dist(u, v) <= 0
+                or not _on_walkable_face(face, [part["trace"][neighbor], station])):
+            raise ValueError(f"Invalid seam support: {key}")
+        anchors = list(evidence["anchors"])
+        support = [[edge["digest"], file, number]]
+        if anchors[index] != content_digest([point, support])[:24]:
+            raise ValueError(f"Changed seam anchor: {key}")
+        anchors[index] = content_digest([station, support])[:24]
+        updated.append(dict(evidence, anchors=anchors))
+        part["points"][index] = part["trace"][index] = station
+        positions.append(station)
+
+    a, b = positions
+    gap.update(end=a, start=b, distance=round(dist(a, b), 2), height=round(b[1] - a[1], 2),
+               horizontal=round(dist(a[::2], b[::2]), 2))
+    # Retain the original one-way limit even when both stations are now close.
+    # 即使两处新站位很近，也要保留原始的单向限制。
+    revised = transfer(gap, a, b, reversible_seam=link["reverse"])
+    proof = dict(proof, parts=updated, links=[revised])
+    if not revised["reverse"]:
+        _outbound_seam(route, proof)
+    if (dist(a, b) >= .1 or walk_meters(route["parts"]) != row["guide"]["length"]
+            or walk_relief(route["parts"], proof["links"]) != row["guide"]["relief"]
+            or content_digest([route["parts"], gap, updated, revised]) != survey["verified"]):
+        raise ValueError(f"Changed seam replay: {key}")
+    route.pop("terrain", None)
+    return proof
+
+
 def _rebuild(route, row, original):
     key = route["id"]
-    surveys = ("liftEvents", "groundEvents", "landing", "ladder", "ladderEvents", "descent", "corridor")
+    surveys = ("arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam",
+               "landing", "ladder", "ladderEvents", "descent", "corridor")
     if sum(name in row for name in surveys) > 1:
         raise ValueError(f"Conflicting pickup surveys: {key}")
     if "corridor" in row:
@@ -540,9 +819,27 @@ def _rebuild(route, row, original):
     if (route.get("returnParts") or route.get("retrace") or route["receipt"].get("approachOnly")
             or not gaps or len(gaps) + 1 != len(parts)):
         raise ValueError(f"Unexpected pickup structure: {key}")
+    if "alignedSeam" in row:
+        return _align_seam(route, original, row)
+    if "arenaExit" in row:
+        gap, = gaps
+        link, = original["links"]
+        cue, = [step for step in route["guide"]["steps"] if step[-1] == "衔接"]
+        receipt = route["receipt"]
+        if (not original["canDepart"] or not all(p["reverse"] for p in original["parts"])
+                or any(receipt.get(k) for k in ("crossMap", "walls", "locks", "portcullis"))
+                or link["kind"] != "encounter_gate" or link["reverse"]
+                or gap["mechanism"]["map"] != receipt["map"] or exit_record(gap) != row["arenaExit"]
+                or parts[0]["points"][-1] != gap["end"] or parts[1]["points"][0] != gap["start"]
+                or cue[:2] != [0, len(parts[0]["points"]) - 1] or cue[4:6] != [gap["detail"], gap["cue"]]
+                or row["guide"] != route["guide"] or row["guide"]["length"] != walk_meters(parts)):
+            raise ValueError(f"Changed arena exit: {key}")
+        return original
     if "liftEvents" in row:
         _check_lifts(route, original, row)
         return original
+    if "surveyedLeap" in row:
+        return _surveyed_leap(route, row, original)
     if "groundEvents" in row:
         if (row["guide"] != route["guide"] or row["guide"]["length"] != walk_meters(parts)
                 or row["groundEvents"] != _ground_events(route, original, row["groundEvents"])):
@@ -719,15 +1016,19 @@ def apply_pickup(route, stamp, proofs, row):
     # 原有和重建的接续凭据都交给分包程序复验。步行只接入已经核实的地面衔接。
     for gap, link in zip(route["receipt"].get("gaps", ()), proof["links"], strict=True):
         kind = gap["reason"]
-        if "liftEvents" in row:
+        if "arenaExit" in row:
+            allowed = kind == "encounter_gate" and not link["reverse"]
+        elif "liftEvents" in row:
             allowed = kind in {"paired_lift", "event_lift"} and not link["reverse"]
         elif "groundEvents" in row:
             allowed = kind in {"native_transfer", "stone_steps", "ladder"} or (kind == "map_edge" and not link["reverse"])
+        elif kind == "stone_steps" and "surveyedLeap" in row:
+            allowed = "stoneSurvey" in row["surveyedLeap"] and not link["reverse"]
         elif kind == "ladder":
             allowed = (("ladder" in row or "ladderEvents" in row) and not link["reverse"]
                        and guide["length"] == walk_meters(route["parts"]))
         elif kind == "map_edge":
-            allowed = link["reverse"] and dist(gap["end"], gap["start"]) < .10
+            allowed = (link["reverse"] or "alignedSeam" in row) and dist(gap["end"], gap["start"]) < .10
         else:
             allowed = kind == "native_transfer" and gap.get("forwardOnly") is True and not link["reverse"]
         if not allowed or not link["forward"]:

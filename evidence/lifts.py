@@ -4,16 +4,12 @@
 
 from hashlib import sha256
 from math import dist
-import json
 from pathlib import Path
 import re
 from struct import iter_unpack
 from typing import NamedTuple
 
-
-# In these common events the last motion argument gates boarding at both stops.
-# 这组公共事件用驱动调用的最后一个参数限制两层登梯。
-COMMON = "f4f98def2012450ede4e7235fb312fea6d4cfd0e324d59905e3d379ab48ea799"
+from evidence.scene import COMMON, event_calls, read_scene, scene_point
 
 
 def _require(ok, message):
@@ -25,28 +21,6 @@ def _single(rows, label):
     rows = list(rows)
     _require(len(rows) == 1, f"Missing or ambiguous lift {label}")
     return rows[0]
-
-
-def _read(path):
-    raw = path.read_bytes()
-    return json.loads(raw), sha256(raw).hexdigest()
-
-
-def _calls(script):
-    for event in script["events"]:
-        for op in event["instructions"]:
-            if op["bank"] == 2000 and op["id"] in (0, 6):
-                args = [n for n, in iter_unpack("<i", bytes.fromhex(op["args_hex"]))]
-                yield event["id"], op["index"], op["id"], args
-
-
-def _point(row, tile):
-    x, y, z = (row["position"][axis] for axis in "xyz")
-    if tile.startswith(("m60_", "m61_")):
-        _require(tile.endswith("_00"), "Unknown tile scale")
-        x += int(tile[4:6]) * 256 + 128
-        z += int(tile[7:9]) * 256 + 128
-    return [x, y, z]
 
 
 def _stops(gap):
@@ -89,11 +63,11 @@ class LiftSurvey:
     def __init__(self, maps: Path, events: Path, tile: str):
         _require(re.fullmatch(r"m\d\d(?:_\d\d){3}", tile), "Invalid map")
         self.tile = tile
-        self.scene, self.scene_digest = _read(maps / (tile + ".json"))
-        script, self.event_digest = _read(events / (tile + ".json"))
+        self.scene, self.scene_digest = read_scene(maps / (tile + ".json"))
+        script, self.event_digest = read_scene(events / (tile + ".json"))
         _require(sha256((events / "common_func.json").read_bytes()).hexdigest() == COMMON,
                  "Unknown lift controls")
-        self.calls = list(_calls(script))
+        self.calls = list(event_calls(script))
         self.hosts = {e["id"]: e["instructions"] for e in script["events"]}
         _require(len(self.hosts) == len(script["events"]), "Duplicate event identifier")
 
@@ -139,18 +113,18 @@ class LiftSurvey:
             return _single((p for p in self.scene["parts"] if p["entity_id"] == entity), "part")
 
         platform = part(control.platform)
-        center = _point(platform, tile)
+        center = scene_point(platform, tile)
         floors = sorted([gap["end"], gap["start"]], key=lambda p: -p[1])
         _require(abs(center[1] - floors[1][1]) < 0.6 and floors[0][1] - floors[1][1] > 2, "Wrong lift height")
         for n, (mark, floor) in enumerate(zip(marks, floors, strict=True)):
             pos, zone = _single(((i, r) for i, r in enumerate(self.scene["regions"])
                                  if r["entity_id"] == mark["entity"]), "trigger")
-            point = _point(zone, tile)
+            point = scene_point(zone, tile)
             _require(mark.get("index", pos) == pos and mark.get("name", mark.get("part")) == zone["name"]
                      and dist(point, mark["point"]) < .001 and zone["shape"] == "Box", "Wrong lift trigger")
             shape = zone["extra"]["shape_data"]
             lever = part(control.levers[n])
-            pull = _point(lever, tile)
+            pull = scene_point(lever, tile)
             if gap["reason"] == "event_lift":
                 saved = gap["mechanism"]["levers"][n]
                 _require(lever["name"] == saved["part"] and dist(pull, saved["point"]) < .001

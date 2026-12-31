@@ -41,6 +41,13 @@ The Twin Maiden Husks accept either of two miner bells for Glintstone Scrap. Eac
 
 孪生老妪出售崩裂辉石的货单接受两种矿工铃珠中的任意一种。核查程序会从奖励记录逐一核对两种铃珠的编号，再将可供选择的物品写入来源记录。如果其中一种铃珠没有可靠取法，玩家也可以用另一种解锁货单。
 
+## 机关与战场
+
+[场景读取器](scene.py)会记录地图与事件原件的摘要，并从调用指令中提取参数。复核时须提供与原件匹配的公共事件脚本，因为相同的机关编号在不同脚本中可能对应不同的动作。
+
+- [升降机复核器](lifts.py)的 `LiftSurvey.review` 会核对驱动事件、两层的呼梯杆和停靠位置。存在额外解锁条件时，复核器会拒绝登记为可自由召回。
+- [战场出口复核器](arenas.py)的 `ArenaSurvey.review` 会核对雾门位置、朝向、启动事件和控制事件。两处调用必须指向同一场战斗。制作器会将胜利条件绑定到穿过雾门的那一步。
+
 ## Frozen results / 冻结批次
 
 The six quest branches use the 365 files under `talkesd-py-by-map`. For example, the Lusat event waits for Sellen’s progress and one of two conversations. The evaluator replays both paths, drops each required flag in turn, and tests the collected state. The actor must point to consecutive guaranteed awards sharing one collection flag. Without `--talks`, these branches stay unresolved.
