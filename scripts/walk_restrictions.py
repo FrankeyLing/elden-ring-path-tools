@@ -71,6 +71,7 @@ class WalkReview(NamedTuple):
     stationary: dict
     encounters: dict
     departures: dict[str, str]
+    shared_paths: dict | None = None
 
     @classmethod
     def read(cls, path: Path, snapshot: str):
@@ -117,7 +118,7 @@ class WalkReview(NamedTuple):
                 for k, v in departures.items()):
             raise ValueError("Invalid pickup departures")
         return cls(seals, impact, prefixes.pop() + "_", floors, returns["digest"],
-                   pickups, stationary, encounters, departures)
+                   pickups, stationary, encounters, departures, data.get("sharedPaths"))
 
 
 def _encounter_steps(route, record):
@@ -331,6 +332,50 @@ def _return_via(catalog, proofs, one_way, conditions):
     return result
 
 
+def _shared_paths(review, catalog, rules):
+    """Bind a compact path index to the original walks and their complete access policy.
+    逐条核对共用路线索引引用的取物轨迹和通行条件。
+    """
+    groups = review.shared_paths
+    if groups is None:
+        return {}
+    if not isinstance(groups, dict):
+        raise ValueError("Invalid shared pickup groups")
+    if not groups:
+        return {}
+    by_origin = {origin: {} for origin in groups}
+    for source in catalog["sources"]:
+        for site in source["sites"]:
+            access = site["access"]
+            if access["level"] == "walk" and access["origin"] in by_origin:
+                by_origin[access["origin"]][access["routeId"]] = site["position"]["layer"]
+    result = {}
+    one_way = set(rules["oneWay"])
+    via = rules.get("returnVia", {})
+    limited = set(rules["gates"]) | rules["terrain"].keys() | rules.get("thresholds", {}).keys()
+    for origin, record in groups.items():
+        # A changed helper, new one-way branch or conditional path needs a fresh survey.
+        # 辅助路线发生变化、新增单向支路或出现门禁时，必须重新复核整组。
+        walks = by_origin[origin]
+        starts = one_way.intersection(walks)
+        helpers = set().union(*(via.get(k, ()) for k in starts))
+        keys = sorted(starts | helpers)
+        if not isinstance(record, dict) or set(record) != {"paths", "evidence"}:
+            raise ValueError(f"Invalid shared pickup group: {origin}")
+        rows = record["paths"]
+        if (not starts or not helpers or not starts.issubset(via) or not helpers.issubset(walks)
+                or helpers & starts or limited.intersection(walks) or len({walks[k] for k in keys}) != 1
+                or not isinstance(rows, list) or len(keys) != len(rows)
+                or content_digest([[k, review.pickups[k]] for k in keys]) != record["evidence"]):
+            raise ValueError(f"Shared pickup paths changed: {origin}")
+        for index, refs in enumerate(rows):
+            if (not isinstance(refs, list) or any(type(n) is not int or not 0 <= n < len(keys) for n in refs)
+                    or refs != sorted(set(refs)) or index in refs):
+                raise ValueError(f"Invalid pickup helper: {keys[index]}")
+        result[origin] = {"keys": keys, "paths": rows}
+    return result
+
+
 class WalkRestrictions:
     def __init__(self, registries, proofs, review: WalkReview, *, crossings=()):
         self.review = review
@@ -402,4 +447,6 @@ class WalkRestrictions:
         rules = {**self.conditions, "oneWay": sorted(one_way)}
         if via := _return_via(catalog, self.proofs, one_way, self.conditions):
             rules["returnVia"] = via
+        if shared := _shared_paths(self.review, catalog, rules):
+            rules["sharedPaths"] = shared
         return rules
