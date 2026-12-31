@@ -13,7 +13,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "3fd4db859ce5edc8777d1b9a1044753d2e8c0896d8c5d9cf4355d82326ec009c"
+REVIEW_DIGEST = "903c27923c0e0704ff5923abc604542254e9c59a36a193c443194bfede460360"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -426,6 +426,26 @@ def _check_waygate(record, graces):
         raise ValueError(f"Invalid waygate approach: {trace['id']}")
 
 
+def _check_preview(record, book):
+    # The lower bank can be approached from the west even when the climb is impossible.
+    # 西侧能走到断桥下层。预览止于落脚点，不授予攀回上层的路权。
+    trace, proof = record["trace"], record["proof"]
+    target, stop = record["preview"]["to"], record["preview"]["trail"]
+    origin = trace["origin"]
+    crossing = book["pairs"].get(target, {}).get(origin)
+    if not crossing or book["routes"][crossing][0] != target:
+        raise ValueError(f"Missing incoming crossing: {trace['id']}")
+    _check_stop(stop, proof, origin, book["routes"][crossing][1])
+    if (stop.keys() != STOP_FIELDS or stop["routeId"] != trace["id"]
+            or not any(a == origin and b == target for a, b in book["waypoints"]["edges"])
+            or any(a == origin and b == target for a, b, *_ in _instructions(book["waypoints"]))
+            or target in book["pairs"].get(origin, {})
+            or "descent" in record or trace["receipt"].get("crossMap")
+            or len(trace["parts"]) != 1 or stop["part"] != 0
+            or stop["point"] != len(trace["parts"][0]["points"]) - 1):
+        raise ValueError(f"Invalid gap preview: {trace['id']}")
+
+
 def register_approaches(records, registries, proofs, frames, *, pickups=None):
     """Keep short surveys out of the grace graph and pickup index.
     独立实测的局部路段只供沿途指引和特殊入口使用，不登记成赐福间路线或取物地点。
@@ -442,9 +462,12 @@ def register_approaches(records, registries, proofs, frames, *, pickups=None):
         key, parts = trace["id"], trace["parts"]
         receipt = trace["receipt"]
         entrance = "entrance" in record
-        if entrance and key in used:
+        preview = "preview" in record
+        if entrance and (key in used or preview):
             raise ValueError(f"Waygate cannot supply a walking direction: {key}")
-        if (not (entrance or key in used) or key in proofs or key in book["routes"] or not key.startswith("walk-")
+        if preview and key in used:
+            raise ValueError(f"Preview cannot supply a walking direction: {key}")
+        if (not (entrance or preview or key in used) or key in proofs or key in book["routes"] or not key.startswith("walk-")
                 or trace["version"] != book["snapshotId"] or not record["sources"]
                 or not parts
                 or proof["routeId"] != key or proof["digest"] != content_digest(trace)):
@@ -454,6 +477,8 @@ def register_approaches(records, registries, proofs, frames, *, pickups=None):
                 for p in part["points"]) for part in parts)
                 or receipt["end"] != parts[-1]["points"][-1] or trace["guide"]["length"] != walk_meters(parts)):
             raise ValueError(f"Incorrect approach geometry: {key}")
+        if preview:
+            _check_preview(record, book)
         if entrance:
             _check_waygate(record, registries["player-guide"]["graces"])
         if "descent" in record:
