@@ -11,6 +11,7 @@ import re
 
 from evidence.lifts import return_ride
 from scripts.pickup_approvals import CAVE_SLOPE
+from scripts.pickup_arcade import check_arcade
 from scripts.snapshot_reader import content_digest, within
 
 
@@ -384,6 +385,9 @@ def check_connection(proof, digest, route):
     _require(type(proof["canDepart"]) is bool and len(proof["links"]) + 1 == len(proof["parts"]) == len(parts),
              f"invalid part count {key}")
     for i, (part, row) in enumerate(zip(parts, proof["parts"])):
+        if "arcade" in part:
+            check_arcade(route, proof)
+            continue
         if "surface" in part:
             _check_surface(route, proof, i)
             continue

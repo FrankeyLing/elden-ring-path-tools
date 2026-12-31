@@ -7,6 +7,7 @@ from math import cos, dist, isfinite, radians, sin
 from pathlib import Path
 from typing import NamedTuple
 
+from scripts.pickup_arcade import arcade_meshes
 from scripts.pickup_branches import index_outlets
 from scripts.pickup_ground import bind_ground
 from scripts.snapshot_reader import DIGEST, content_digest, read_manifest
@@ -53,7 +54,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "50db1b28c31b0e609e5963962dbe6d006bd9d60864dfeca2d00044502f740863"
+REVIEW_DIGEST = "d478c789ebde78f0909f3385d508a1ca0a98719145ae4a3486f73cfdcfbfe966"
 
 
 def _vector(values):
@@ -204,7 +205,7 @@ def _collect_conditions(route, restrictions, review, required=()):
                 raise ValueError(f"Unbound measured surface: {key}")
             offset += len(part["points"])
             continue
-        meshes = {face[0] for face in part["faces"]}
+        meshes = arcade_meshes(route) if "arcade" in part else {face[0] for face in part["faces"]}
         for mesh in meshes & review.seals.keys():
             for seal in review.seals[mesh]:
                 for index, side in seal.crossings(part["points"]):

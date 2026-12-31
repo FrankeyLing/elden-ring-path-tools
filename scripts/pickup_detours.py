@@ -421,6 +421,17 @@ def rebuild_detour(route, row, original, check_stances, check_stone):
     else:
         links = [_measured_crossing(revised, i, gap, survey, check_stances)
                  for i, (gap, survey) in enumerate(zip(steps, detour["surveys"], strict=True))]
+    # Retire only signed previews. Each new ledge uses its own one-way native edge and stance checks.
+    # 只有审定的预览可改道。每一级岩沿都须单独核对原生单向边和两端站位。
+    if "oneWayDrop" in detour:
+        old = prior[0]["transition"]
+        if (detour["oneWayDrop"] is not True or detour.get("adjoining") != {} or sluice or jump or bypass
+                or len(prior) != 1 or old["flags"] != [20, 20] or old["depart"][1] <= old["arrival"][1]
+                or len(steps) not in (1, 2) or any(link["reverse"] for link in links)
+                or any(g["transition"]["map"] != old["map"] or g["transition"]["edge"] == old["edge"]
+                       for g in steps)):
+            raise ValueError(f"Invalid native descent: {key}")
+        narrowed = True
     was_reversible = all(link["reverse"] for link in original["links"])
     if ((narrowed and not was_reversible) or (bypass and was_reversible)
             or all(link["reverse"] for link in links) != (bypass or (was_reversible and not narrowed))

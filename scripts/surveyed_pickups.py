@@ -14,6 +14,7 @@ from scripts.connection_proofs import check_connection, return_climb, transfer, 
 from scripts.pickup_descents import LANDING_SURVEYS
 from scripts.pickup_detours import _measured_crossing, rebuild_detour
 from scripts.pickup_branches import rebuild_branch
+from scripts.pickup_arcade import rebuild_arcade
 from scripts.pickup_floors import rebuild_floor
 from scripts.pickup_ground import rebuild_approach
 from scripts.snapshot_reader import content_digest
@@ -1956,7 +1957,7 @@ def _well_door(route, row, original):
 def _rebuild(route, row, original):
     key = route["id"]
     surveys = ("battlePassage", "heroGate", "wellDoor", "openingSide", "passagePrefix", "branch", "stepDetour", "caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam", "returnSeam",
-               "landing", "ladder", "ladderEvents", "descent", "corridor", "measuredFloor")
+               "landing", "ladder", "ladderEvents", "descent", "corridor", "measuredFloor", "arcade")
     returns = row.keys() & {"returnRides", "returnClimbs"}
     if returns and (len(returns) != 1 or not row.keys() & {"ladder", "ladderEvents", "liftEvents"}):
         raise ValueError(f"Missing return evidence: {key}")
@@ -1970,6 +1971,8 @@ def _rebuild(route, row, original):
         raise ValueError(f"Missing ledge survey: {key}")
     if sum(name in row for name in surveys) > 1:
         raise ValueError(f"Conflicting pickup surveys: {key}")
+    if "arcade" in row:
+        return rebuild_arcade(route, row, original)
     if "measuredFloor" in row:
         return rebuild_floor(route, row, original)
     if "corridor" in row:
@@ -2123,6 +2126,9 @@ def register_pickups(records, catalog, featured, *, stationary=None):
              if any("movingExit" in event for event in row.get("liftEvents", ()))}
     if exits and content_digest(exits) != "40faecf5176f73008227da0aa93ebfc629a2b03533096aeb55bc57d0407ef53c":
         raise ValueError("Changed moving platform roster")
+    galleries = {key: row for key, row in records.items() if "arcade" in row}
+    if galleries and content_digest(galleries) != "c6c573ada190135f978252eababad5e3f3bcbaf2256510b59b1eabd9c6b00838":
+        raise ValueError("Changed Sellia Gateway pickups")
     measured = {key: row for key, row in records.items() if "measuredFloor" in row}
     if measured and content_digest(measured) != "36429091e3995713779016dcf282d81a3e8150ce9a1909bfe745cbbd7afb2a41":
         raise ValueError("Changed measured pickup roster")
@@ -2169,6 +2175,9 @@ def register_pickups(records, catalog, featured, *, stationary=None):
     sluices = {key: row for key, row in records.items() if "sluice" in row.get("stepDetour", {})}
     if sluices and content_digest(sluices) != "d8468dbbc3d27b0941f72fbca3ea7292426dd6e6dd1dff10a32c43fd2db9e705":
         raise ValueError("Changed Starfall sluice roster")
+    drops = {key: row for key, row in records.items() if "oneWayDrop" in row.get("stepDetour", {})}
+    if drops and content_digest(drops) != "60a8e59009650e0a8c07910361c01c4c9fd9381669281a5473436e2df763b5bd":
+        raise ValueError("Changed one-way drop roster")
     ramparts = {}
     stormhill = {}
     for key, row in records.items():
@@ -2189,7 +2198,7 @@ def register_pickups(records, catalog, featured, *, stationary=None):
             corridor = "corridor" in records.get(key, {})
             if site["siteId"] in selected[key] or access["level"] != ("walk" if corridor else "recorded"):
                 raise ValueError(f"Ambiguous pickup: {key}")
-            if (corridor or key in grotto or records.get(key, {}).keys() & {"branch", "stepDetour", "returnSeam", "returnCoast", "liftLanding", "stairDescent", "measuredFloor"}) and access["meters"] != records[key]["priorMeters"]:
+            if (corridor or key in grotto or records.get(key, {}).keys() & {"branch", "stepDetour", "returnSeam", "returnCoast", "liftLanding", "stairDescent", "measuredFloor", "arcade"}) and access["meters"] != records[key]["priorMeters"]:
                 raise ValueError(f"Pickup distance changed: {key}")
             selected[key][site["siteId"]] = (source["sourceId"], access)
 
