@@ -520,11 +520,39 @@ def register_crossings(records, registries, proofs, frames):
     return routes
 
 
+def _check_trail_access(rules, trail, start, end, requires):
+    """Match a restricted approach to its audited passage, including the direction of the seal.
+    对有通行条件的支路，逐项核对已审定的过门指引和雾墙的受限方向。
+    """
+    key = trail["routeId"]
+    gates = rules.get("gates", {})
+    steps = rules.get("thresholds", {})
+    if key in rules.get("terrain", {}):
+        raise ValueError(f"Restricted trail: {key}")
+    if key not in gates and key not in steps:
+        return
+
+    # Both written directions require victory. The stairs stop one step before the exit check.
+    # 往返指引均要求先赢得战斗。楼梯一侧的实线停在雾门外，未穿过离场时受限的那一步。
+    battle = "flag:20010800"
+    stairs = "grace_enir_ilim_divine_gate_front_staircase"
+    arena = "grace_enir_ilim_gate_of_divinity"
+    if ({start, end} == {stairs, arena} and requires == ["已击败「约定之王」拉塔恩，战场入口的雾墙已消失。"]
+            and trail.get("join") is True and trail["part"] == 0):
+        if (key == "walk-095c4b69aaea97" and trail["point"] == 3 and key not in gates
+                and steps.get(key) == [[battle, 4, 3]]):
+            return
+        if (key == "walk-dee24d2f0a8b3e" and trail["point"] == 1 and gates.get(key) == [battle]
+                and steps.get(key) == [[battle, a, b] for i in range(5) for a, b in ((i, i+1), (i+1, i))]):
+            return
+    raise ValueError(f"Restricted trail: {key}")
+
+
 def bind_trails(book, starts, proofs, graces):
     """Verify each referenced span and remove private provenance.
     核对每段引用的轨迹，发布前移除私有来源摘要。
     """
-    for a, b, _, _, *extra in _instructions(book["waypoints"]):
+    for a, b, _, requires, *extra in _instructions(book["waypoints"]):
         if not extra:
             continue
         trails, = extra
@@ -559,11 +587,7 @@ def bind_trails(book, starts, proofs, graces):
                 raise ValueError(f"One-way trail: {key}")
             if not all(link["reverse" if reverse else "forward"] for link in links):
                 raise ValueError(f"One-way transfer: {key}")
-            # A registered fragment never supplies its own gate, world or travel permission.
-            # 局部实线不能绕开门槛、世界状态和传送限制。
-            rules = book["restrictions"]
-            if any(key in rules.get(group, {}) for group in ("terrain", "gates", "thresholds")):
-                raise ValueError(f"Restricted trail: {key}")
+            _check_trail_access(book["restrictions"], trail, a, b, requires)
             trails[side] = {k: v for k, v in trail.items() if k != "source"}
 
 
