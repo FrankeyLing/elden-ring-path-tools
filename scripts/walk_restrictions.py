@@ -10,6 +10,7 @@ from typing import NamedTuple
 from scripts.pickup_ground import bind_ground
 from scripts.snapshot_reader import DIGEST, content_digest, read_manifest
 from scripts.surveyed_pickups import bind_descents
+from scripts.waypoints import _PICKUP_OUTLETS
 
 
 class _Seal(NamedTuple):
@@ -51,7 +52,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "8b0f749cc6c6c245244861dd39aa86798f6aeb730a5dfa81a3b803cac45e838f"
+REVIEW_DIGEST = "b115447c9426105c27054e9267534817f7639bc87b5774a347c1d54b8f092fa5"
 
 
 def _vector(values):
@@ -292,7 +293,22 @@ def _return_anchors(proof, *, leaving):
                 yield pin, steps
 
 
-def _return_via(catalog, proofs, one_way, conditions):
+def _outlet_index(book, proofs):
+    """Keep only the signed junctions of registered one-way crossings.
+    仅索引已登记单向通道上的有效交接点。
+    """
+    by_origin = {}
+    for key in _PICKUP_OUTLETS.keys() & book["routes"].keys():
+        origin = book["routes"][key][0]
+        stops = by_origin.setdefault(origin, {})
+        for part in proofs[key]["parts"]:
+            for anchor in part["anchors"]:
+                if anchor:
+                    stops.setdefault((part["floor"], anchor), set()).add(key)
+    return by_origin
+
+
+def _return_via(catalog, proofs, one_way, conditions, *, outlets=None):
     """Index candidate detours without granting permission to traverse them.
     索引只标明可供核对的绕行路线。玩家选点后才逐步核验通行许可。
     """
@@ -305,7 +321,7 @@ def _return_via(catalog, proofs, one_way, conditions):
                 groups.setdefault(scope, set()).add(access["routeId"])
 
     result = {}
-    for walks in groups.values():
+    for (origin, _), walks in groups.items():
         tails = {}
         for key in walks & one_way:
             for pin, steps in _return_anchors(proofs[key], leaving=True):
@@ -329,6 +345,12 @@ def _return_via(catalog, proofs, one_way, conditions):
                     choices[policy] = min(score, choices.get(policy, score))
         for key, choices in candidates.items():
             result[key] = sorted({helper for _, helper in choices.values()})
+        # A one-way crossing does not need a reversible prefix. The pickup must reach
+        # the exact junction without undoing any drop. The player checks the active edge.
+        # 单向通道从交接点往前走。取物后须能走回交接点且不逆跳，播放器会核对出口是否开放。
+        for pin, helpers in (outlets or {}).get(origin, {}).items():
+            for key, _ in tails.get(pin, ()):
+                result[key] = sorted(helpers.union(result.get(key, ())))
     return result
 
 
@@ -445,7 +467,8 @@ class WalkRestrictions:
                  if site["access"]["level"] == "walk"}
         one_way = walks.intersection(self.one_way)
         rules = {**self.conditions, "oneWay": sorted(one_way)}
-        if via := _return_via(catalog, self.proofs, one_way, self.conditions):
+        outlets = _outlet_index(self.book, self.proofs)
+        if via := _return_via(catalog, self.proofs, one_way, self.conditions, outlets=outlets):
             rules["returnVia"] = via
         if shared := _shared_paths(self.review, catalog, rules):
             rules["sharedPaths"] = shared

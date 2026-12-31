@@ -13,7 +13,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "c8c913062fd7df3d779bd11872388361874c75f4a29745dec54fec55b2b9eea8"
+REVIEW_DIGEST = "3e13b52392c506827f482424625468e81b6afe6c04fa378734ed64c912558f1e"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -470,6 +470,25 @@ def register_approaches(records, registries, proofs, frames, *, pickups=None):
     return routes
 
 
+# A one-way crossing can receive a pickup only on the signed downhill span.
+# 取物路线只能在通过核验的下坡路段接入单向通道。
+_PICKUP_OUTLETS = {
+    "grace-9383645e57b2ff": "18d165528ee5082a50f9135eea03ee61ddf52df3cc2b2c16349ee97d6fec6ccc",
+}
+
+
+def _bind_outlet(record, proof):
+    key = proof["routeId"]
+    expected = _PICKUP_OUTLETS.get(key)
+    if expected is None and "outlet" not in record:
+        return
+    outlet = record.get("outlet")
+    if (not outlet or content_digest([record["trace"], record["destination"], outlet]) != expected
+            or record.get("requires")):
+        raise ValueError(f"Unverified pickup outlet: {key}")
+    proof["parts"][outlet["part"]]["anchors"] = outlet["anchors"].copy()
+
+
 def register_crossings(records, registries, proofs, frames):
     """Feed measured paths back through the ordinary trace and proof writers.
     把跨场景路线送回现有的轨迹和接续证据写入流程。
@@ -508,6 +527,7 @@ def register_crossings(records, registries, proofs, frames):
         proofs[key] = {"routeId": key, "digest": content_digest(trace), "canDepart": False, "links": links,
                        "parts": [{"floor": crossing_floor(trace, i), "reverse": False,
                                   "anchors": [None] * len(part["points"])} for i, part in enumerate(parts)]}
+        _bind_outlet(record, proofs[key])
         # A multiplayer warning belongs to this direction only. It never opens a passage.
         # 联机提示只随登记方向显示，不会改变通行条件。
         if "notice" in record:
