@@ -608,6 +608,13 @@ def _projected_crossing(route, index, gap, event):
 # Verified crossings can be shared by routes that land on the same two faces.
 # 只有起落地形面完全相同的路线才能复用已核验的动作。
 _STONE_SURVEYS = LANDING_SURVEYS | frozenset({
+    "6228ba768a43d598310ec1315dbbd8dd2fc18fc5ce53e5e5177ec3600f79b39e",
+    "551afd660abf09e6a3607f26c7ae55ad763b543ef4d6340135c9209dc218caf3",
+    "0e6c1c12bf8113856c66d0a2a9a1c9186a67a3fc112df74f8209741fe21cc0eb",
+    "f5ca5af6b89162efb10a001ae1546b8d19bd172a3ef5c02005ea103827740d86",
+    "7518b2932d768f7a6828170b5f10f17cc948210fd6e3e120a740d2e09545e632",
+    "84aa620a45ee5d28f0330fa47eaa1a9f8d623a8c840d0c160cec5e85c62564db",
+    "fafd2fe2b16207c1219d619a17384b79c0c4fde445abd721b2374e5b2cd8eb40",
     "42616ba954ed9773d078020860fb0f03e70cacdf6f1ec3eaae6dcf4ee495a78b",
     "e662a48d6a745a314f8430abbd33ffdeddf7944f710add7464f1cec3d9d88d25",
     "07ac672ad7cf64d8b84c4421d111c8a01bc85c5956128bad426b2178043edcc1",
@@ -2162,6 +2169,16 @@ def register_pickups(records, catalog, featured, *, stationary=None):
     sluices = {key: row for key, row in records.items() if "sluice" in row.get("stepDetour", {})}
     if sluices and content_digest(sluices) != "d8468dbbc3d27b0941f72fbca3ea7292426dd6e6dd1dff10a32c43fd2db9e705":
         raise ValueError("Changed Starfall sluice roster")
+    ramparts = {}
+    stormhill = {}
+    for key, row in records.items():
+        if "pairedSteps" in row.get("stepDetour", {}):
+            paths = stormhill if row.get("origin") == "grace_limgrave_stormhill_warmasters_shack" else ramparts
+            paths[key] = row
+    if stormhill and content_digest(stormhill) != "9465b06d9a21aec4759281dc344f624142cef7e91d0f98581f9f31ff02036ed4":
+        raise ValueError("Changed Stormhill pickup roster")
+    if ramparts and content_digest(ramparts) != "96e3d7e99c0af08211b12041009aac7c32684e8b0aa7236b23f16a2d2546fcf7":
+        raise ValueError("Changed Rampartside Path pickup roster")
     selected = defaultdict(dict)
     for source in catalog["sources"]:
         for site in source["sites"]:

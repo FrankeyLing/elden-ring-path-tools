@@ -31,9 +31,10 @@ def _ledge_jump(route, prior, steps, detour, row, check_stone):
     stone = gap["stones"]
     beam = paired and stone["kind"] == "drop"
     staged = paired and stone["kind"] == "climb"
+    runway = paired and old["map"] == "m31_04_00_00" and old["edge"] == 4574
     if (gap["reason"] != "stone_steps" or gap.get("landmarks") or stone["kind"] != ("drop" if beam else "climb" if staged else "leap")
             or stone["map"] != old["map"] or route["sources"].get(old["map"] + ".json.gz") != old["digest"]
-            or len(stone["legs"]) != (2 if beam or staged else 1) or (not paired and stone["legs"][0]["rise"] >= 0)):
+            or len(stone["legs"]) != (5 if runway else 2 if beam or staged else 1) or (not paired and stone["legs"][0]["rise"] >= 0)):
         raise ValueError(f"Wrong ledge or direction: {key}")
     # The signed stone survey binds the contact meshes and both ends of the jump.
     # 岩台测量凭据绑定碰撞面、起跳点和落点。
@@ -63,11 +64,55 @@ def _ledge_jump(route, prior, steps, detour, row, check_stone):
                 or link["rise"] != 1.9394 or any(not (.8 < leg["rise"] <= 1.2 and 1 < leg["run"] < 1.6)
                                                 for leg in stone["legs"])):
             raise ValueError(f"Invalid stepping stone: {key}")
+    elif runway:
+        # The central leap has a two-metre run-up on either side. Check both before permitting a return.
+        # 裂缝两侧各有两米助跑空间，核对起跳和落地两侧的地面后才能原路返回。
+        if (old["opposite"] != 4560 or [old["fromFace"], old["toFace"]] != [1505, 1496]
+                or stone["faces"] != [1206, 1496] or stone["part"] != "AEG020_564_1000"
+                or stone["kind"] != "leap" or link["rise"] != -.098
+                or [leg["run"] for leg in stone["legs"]] != [.04, 2.05, 3.94, 2.05, .24]
+                or [leg["rise"] for leg in stone["legs"]] != [.1, .02, -.06, -.15, -.01]):
+            raise ValueError(f"Invalid cave runway: {key}")
     elif paired and not (0 < link["rise"] <= 1 and 2.5 < dist(gap["end"][::2], gap["start"][::2]) <= 3):
         raise ValueError(f"Invalid uphill approach: {key}")
     if not link["forward"] or link["reverse"] != paired:
         raise ValueError(f"Invalid ledge return: {key}")
     return [link], descent
+
+
+def _rampart_bypass(route, row, prior, steps):
+    """Keep each cliff one way. Only the measured stepping stones allow a return.
+    原断崖只允许下行，返程必须经过实测踏石。
+    """
+    detour = row["stepDetour"]
+    if "pairedSteps" not in detour:
+        return False
+    key = route["id"]
+    if route["origin"] == "grace_limgrave_stormhill_warmasters_shack":
+        cliff = "2757049f055bf4bdec297c1732f5772aca3f4b5cfe1d676e71039c0e3fbbca1f"
+        approach = "287af34aee612362de6b465c9f55a5f3914ce1bea378b971caab0e55202fb6f3"
+        stones = [("AEG004_145_1000", -1), ("AEG004_114_1316", 1), ("AEG004_114_1316", 1)]
+    elif route["origin"] == "grace_altus_plateau_main_rampartside_path":
+        cliff = "5a97f5367883ab6034fa0db997c8e80934bdc7e18f541070cef7eb781108e1a5"
+        approach = "87ad69054569a1fce46df27fbb0cf0ba46cb262a873aeeec60cd421ea3ac7aa6"
+        stones = [("AEG004_251_1075", 1), ("AEG004_251_1075", -1)]
+    else:
+        raise ValueError(f"Unregistered stepping stone route: {key}")
+    if (detour["pairedSteps"] is not True or detour["adjoining"] or "sluice" in detour
+            or len(steps) != len(stones) or content_digest(prior) != cliff):
+        raise ValueError(f"Changed Rampartside Path crossing: {key}")
+    # Each approach includes the walk from the previous landing, even across a tile boundary.
+    # 核验每次跳跃前的步道时，也要逐段核对跨地块的接缝。
+    prefix = {name: detour[name][:len(stones)] for name in ("steps", "surveys", "parts", "anchors")}
+    if content_digest(prefix) != approach:
+        raise ValueError(f"Changed approach to stepping stones: {key}")
+    for gap, (part, sign) in zip(steps, stones, strict=True):
+        stone = gap["stones"]
+        if (gap["reason"] != "stone_steps" or gap.get("landmarks") or "returnLeap" not in gap
+                or stone["part"] != part or len(stone["legs"]) != 2
+                or any(not (0 < sign * leg["rise"] <= 1.2 and 1 < leg["run"] < 2) for leg in stone["legs"])):
+            raise ValueError(f"Invalid stepping stone landing: {key}")
+    return True
 
 
 def _return_bypass(route, row, prior, steps):
@@ -80,6 +125,19 @@ def _return_bypass(route, row, prior, steps):
         # Only the two measured jumps are reversible. The original cliff remains a one-way drop.
         # 只有经踏石的两次实测跳跃能往返，原断崖仍然只能向下跳。
         edge, stone = old["transition"], new["stones"]
+        if edge["map"] == "m60_36_54_00":
+            # Follow the two measured jumps over the western rock. The cliff keeps its one-way flag.
+            # 返程经西侧岩台分两次跳上高处，原断崖保留单向限制。
+            if (edge["flags"] != [20, 52] or [edge["edge"], edge["opposite"]] != [56832, 56829]
+                    or [edge["fromFace"], edge["toFace"]] != [11713, 6776]
+                    or route["sources"].get(edge["map"] + ".json.gz") != edge["digest"]
+                    or stone["map"] != edge["map"] or stone["faces"] != [14884, 15384]
+                    or row["stepDetour"]["adjoining"] or stone["part"] != "AEG004_281_1078"
+                    or stone["kind"] != "drop" or len(stone["legs"]) != 2
+                    or stone["legs"][0]["point"] != [9264.5967, 962.7078104, 13884.1456]
+                    or any(not (-1.2 <= leg["rise"] < 0 and 1 < leg["run"] < 3) for leg in stone["legs"])):
+                raise ValueError(f"Invalid cliff bypass: {key}")
+            return True
         if (edge["map"] not in ("m61_47_45_00", "m61_47_45_10") or edge["flags"] != [20, 52]
                 or (edge["edge"], edge["opposite"]) != (65968, 65970)
                 or (edge["fromFace"], edge["toFace"]) != (12891, 5647)
@@ -230,6 +288,34 @@ _SLUICE_TRIGGERS = {
 }
 
 
+# The new approach may renumber the final marker. It must retain the encounter and its exact stance.
+# 新的助跑路线可能改变最后一个标记的序号，伏击条件和站位须与原件一致。
+_CAVE_ENCOUNTERS = {
+    "walk-0001381ce8c494": "39f7c569ed73803102662238a412a4b81501f762eeb7f3227b23c0797c373832",
+    "walk-1648ca9969f134": "fa237052b33c29cef8208f8179c7b147c5881984917ace8ae193692d693d1689",
+    "walk-a9f3d019fda7f5": "e2a3f783ee3f53055b3fcbaccdc42117870d7f6ecc8ac44c4122626d567ef194",
+    "walk-d0eb36e75f8091": "755be6e078a13450f4b89d3303a6e4a783bee912c8561667732c338445ac7ac7",
+    "walk-f5c8aae03bf165": "a2968fd5278e3a1dffeaaf03272893e62ce963cc53e263558706138668ff3e9b",
+    "walk-f828c012636923": "10e7fa9b85cde3705c62156c5ff081f50373d72c454da56344845b5922151e8b",
+}
+
+
+def _cave_encounter(route, row):
+    trigger = route["receipt"].get("trigger")
+    expected = _CAVE_ENCOUNTERS.get(route["id"])
+    if not expected:
+        return not trigger
+    tail = row["stepDetour"]["parts"][-1]
+    step = row["guide"]["steps"][-1]
+    return (content_digest(trigger) == expected
+            and row["sites"] == {trigger["sites"][0]: trigger["source"]}
+            and step[:2] == [1, len(tail["points"]) - 1]
+            and step[2:] == route["guide"]["steps"][-1][2:]
+            and row["guide"]["labels"][-1] == route["guide"]["labels"][-1]
+            and tail["trace"][1:] == route["parts"][-1]["trace"][1:]
+            and trigger["stand"] == tail["points"][-1] == route["parts"][-1]["points"][-1])
+
+
 def _sluice_trigger(route, row):
     key = route["id"]
     trigger = route["receipt"].get("trigger")
@@ -296,13 +382,13 @@ def rebuild_detour(route, row, original, check_stances, check_stone):
             or not all(p["reverse"] for p in original["parts"]) or not prior or not steps
             or len(steps) + 1 != len(parts) or len(parts) != len(detour["anchors"])
             or (not sluice and any(g["reason"] != "native_transfer" for g in (prior if jump else prior + steps)))
-            or (not _sluice_trigger(route, row) if sluice else receipt.get("trigger"))
+            or not (_sluice_trigger(route, row) if sluice else _cave_encounter(route, row))
             or any(receipt.get(k) for k in ("walls", "locks", "portcullis", "crossMap", "approachOnly"))
             or route["guide"]["length"] != row["priorMeters"] or route.get("fieldVerified")
             or route.get("returnParts") or route.get("retrace")):
         raise ValueError(f"Unregistered low crossing: {key}")
 
-    bypass = _return_bypass(route, row, prior, steps)
+    bypass = _rampart_bypass(route, row, prior, steps) or _return_bypass(route, row, prior, steps)
     sources = route["sources"] if jump or bypass else _verified_sources(route, row, prior, steps)
     floors = []
     for part, anchors in zip(parts, detour["anchors"], strict=True):
@@ -326,10 +412,10 @@ def rebuild_detour(route, row, original, check_stances, check_stone):
     if sluice:
         links = _sluice_links(revised, prior, row, check_stances)
     elif jump and bypass:
-        gap, = steps
-        survey, = detour["surveys"]
-        check_stone(revised, 0, gap, survey)
-        links = [transfer(gap, parts[0]["points"][-1], parts[1]["points"][0])]
+        links = []
+        for index, (gap, survey) in enumerate(zip(steps, detour["surveys"], strict=True)):
+            check_stone(revised, index, gap, survey)
+            links.append(transfer(gap, parts[index]["points"][-1], parts[index + 1]["points"][0]))
     elif jump:
         links, narrowed = _ledge_jump(revised, prior, steps, detour, row, check_stone)
     else:

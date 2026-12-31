@@ -86,6 +86,13 @@ def _check_stands(gap, departure, landing, *, destination_frame=False):
 # Each digest covers one exact gap and its independent return sweep on both collision layers.
 # 每份摘要锁定一次跳跃及其反向轨迹在两档碰撞模型上的复测结果。
 _LEDGE_RETURNS = {
+    "121b73e37a1fd25473d810e196ac6af6f7c70754be355781cd778b961e1f7b55",
+    "d5e3a2038b7d740ad1886b745372672df45b3172d27b6958ff14e44b4d005d8f",
+    "47c615f09825cbc525b838ecba4990cbf6a222e6e94dfa884a341f39d0b9fbd7",
+    "54ee5651bbac9c5f7877bc8ae631827cc37b29766e51582f2a3db2c0224b9e3d",
+    "069c8b855f70b6ed58f5e5ee63255f65ef356d217c5be2599e526b4529192377",
+    "99b88351ccf864f55d5e2d1b05e3381b66135a53636cf8e3fc967275f707a04d",
+    "7047b18b12fe83456d05140fd8d58e25f490f41341461d2e2b8aab123db74c05",
     "3ef33b2965670dd55b7e1842401e4bfbde7970dbb1ed97cf022a73cd734b2d25",
     "be2a165657a79f4dd26b44ca0ed73a2305f5116c3b7df78b9e6116171e8266d1",
     "debf333b9e331bbd2d3b83ebd826a19f5a708c0fc92641bcc7c811168fdac6ca",
