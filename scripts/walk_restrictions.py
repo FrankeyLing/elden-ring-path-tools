@@ -195,6 +195,15 @@ def _collect_conditions(route, restrictions, review, required=()):
         thresholds.extend(([gate, end - 1, end], [gate, end, end - 1]))
     offset = 0
     for part in route["parts"]:
+        # A surveyed landing has no navigation face. Keep its point indices without inventing a gate.
+        # 实测落脚面没有导航面编号。保留沿途点序，避免把别处的门禁套到这里。
+        if "surface" in part:
+            if (not offset or part.keys() != {"points", "surface"}
+                    or not review.pickups.get(key, {}).get("measuredFloor")
+                    or part["surface"] != route["receipt"]["interaction"]["support"]["survey"]):
+                raise ValueError(f"Unbound measured surface: {key}")
+            offset += len(part["points"])
+            continue
         meshes = {face[0] for face in part["faces"]}
         for mesh in meshes & review.seals.keys():
             for seal in review.seals[mesh]:
