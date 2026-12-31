@@ -62,7 +62,7 @@ node 工具测试/运行.mjs ../tools
 
 ## 离线安装
 
-安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a93` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
+安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a94` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
 
 ```powershell
 python -m venv .venv
@@ -105,7 +105,7 @@ $candidate = Join-Path $root $path
 已有完整地图和步行资料的安装目录可以用来制作静态分包。打包器按赐福起点分组，并把超过目标大小的单条路线独立装包。制作网页试装版时，先按[目录制作说明](catalog/)生成 `catalog.json`。打包器会核对三个输入文件的内容摘要，把目录压缩后写入清单，并登记解压后的准确字节数。
 
 ```powershell
-& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.95 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
+& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.96 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
 ```
 
 要提供折返与岔口预览，制作人员须按[路线核验说明](itineraries/)准备精选路线和连接证据。制作岔口时须输入同版的实测过点表及已核准的文件摘要，工具会核对玩家绕开障碍时经过的位置。打包器会逐条比对原路摘要、地形锚点和换层方向。
@@ -149,6 +149,14 @@ python -I -B stage_history.py --previous site-data --edition pack-new full.json 
 ```
 
 工具会原样保留跨域设置和已有版本的访问地址。新版默认从自己的目录读取文件。要让某个旧版改用共享文件，发布人员可以在命令中加上 `--archive`，后面填写该版在 `v/` 下的 16 位目录名。每个要转入共享目录的版本都要单独指定。未指定的直出版本会保留各自的文件。
+
+加上 `--share-new` 后，本次通过 `--edition` 指定的所有新版都会与历史版本共用 `v/history/objects/`。工具会先单独核对每个新版的清单和路线索引。即使共享目录里已有相同文件，缺少文件的新版也无法通过检查。
+
+```sh
+python -I -B stage_history.py --previous site-data --edition pack-new full.json --share-new --max-files 20000 --out site-next
+```
+
+下次发布时可以直接把 `site-next` 交给 `--previous`，即使所有版本都已共用文件。只有仍从独立目录读取文件的旧版才能通过 `--archive` 转入共享目录。要继续共享新加入的版本，每次发布都要指定 `--share-new`。
 
 `--max-files` 可以指定托管服务允许上传的内容文件数，须填写正整数。上例允许最多 20,000 个内容文件。工具会在复制前统计各版清单和文件的目标路径，共享目录中的同名文件只计一次。托管程序单独上传 `_headers` 和 `_redirects`，因此这两份文件只计入目录总数。省略此参数时，工具会跳过数量检查。
 

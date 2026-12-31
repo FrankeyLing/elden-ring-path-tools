@@ -70,6 +70,11 @@ def _references(raw, folder, files):
     return used
 
 
+def _complete(raw, folder, inventory):
+    if _references(raw, folder, inventory) != inventory.keys():
+        raise ValueError(f"Unexpected public objects: {folder}")
+
+
 def _verified(path):
     data = path.read_bytes()
     if sha256(data).hexdigest() != path.stem:
@@ -94,9 +99,7 @@ def _layout(root, rules, *, read_back=False):
         if key != sha256(raw).hexdigest()[:16]:
             raise ValueError(f"Unverified public manifest: {folder}")
         if (folder / "objects").exists():
-            files = inventory(folder)
-            if _references(raw, folder, files) != files.keys():
-                raise ValueError(f"Unexpected public objects: {folder}")
+            _complete(raw, folder, inventory(folder))
             direct[key] = raw
         else:
             shared.update(_references(raw, pool, pooled))
@@ -139,10 +142,20 @@ def _write_site(destination, copies, direct, archived, headers):
     (destination / "_redirects").write_text("".join(rule + "\n" for rule in rules), encoding="ascii", newline="\n")
 
 
-def stage(editions, destination: Path, *, previous: Path | None = None, archive=(), max_files: int | None = None):
+def stage(editions, destination: Path, *, previous: Path | None = None, archive=(),
+          share_new: bool = False, max_files: int | None = None):
     if max_files is not None and (type(max_files) is not int or max_files < 1):
         raise ValueError("--max-files must be a positive integer")
-    verified = [archived_files(folder, receipt) for folder, receipt in editions]
+    if type(share_new) is not bool:
+        raise ValueError("--share-new must be a boolean")
+    verified = []
+    for folder, receipt in editions:
+        key, raw, files = archived_files(folder, receipt)
+        if share_new:
+            # Validate each edition alone so the pool cannot mask missing route packs.
+            # 先单独核对每个新版，避免共享目录里已有的路线分包掩盖缺件。
+            _complete(raw, folder, {p.name: p.stat().st_size for p in files})
+        verified.append((key, raw, files))
     keys = {key for key, _, _ in verified}
     if not verified or len(keys) != len(verified):
         raise ValueError("Expected distinct public editions")
@@ -158,16 +171,14 @@ def stage(editions, destination: Path, *, previous: Path | None = None, archive=
     archive = set(archive)
     if not archive <= prior.keys():
         raise ValueError("Only direct editions can move to history")
+    if previous is None or share_new:
+        archive.update(keys)
 
     copies = []
-    # An incremental release serves new editions directly. Legacy archive-only calls share all files.
-    # 增量发布时新版从自己的目录读取文件。沿用原来的归档命令时，各版共用文件。
     if previous is not None:
         if archived:
             copies.append(("history", _objects(previous / "v/history")))
         verified.extend((key, raw, _objects(previous / "v" / key)) for key, raw in prior.items())
-    else:
-        archive = keys
     direct = {}
     for key, raw, files in verified:
         if key in archive:
@@ -190,6 +201,8 @@ def stage(editions, destination: Path, *, previous: Path | None = None, archive=
             if eligible:
                 hint = ("Repeat --archive KEY for each approved older direct edition, then retry. "
                         "Eligible keys: " + ", ".join(eligible))
+            elif keys - archive:
+                hint = "Use --share-new to share incoming editions with history, then retry."
             else:
                 hint = "No older direct editions remain to share. Use a host with more capacity."
             raise ValueError(f"Hosting requires {content} content files ({total} files in total), "
@@ -212,11 +225,14 @@ if __name__ == "__main__":
     parser.add_argument("--previous", type=Path, metavar="SITE", help="Carry forward this approved hosting tree")
     parser.add_argument("--archive", action="append", default=[], metavar="KEY",
                         help="Move one previous direct edition to shared storage (repeatable)")
+    parser.add_argument("--share-new", action="store_true",
+                        help="Share all incoming editions with the history pool")
     parser.add_argument("--max-files", type=int, metavar="N",
                         help="Limit content files, including manifests but excluding _headers and _redirects")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     try:
-        stage(args.edition, args.out, previous=args.previous, archive=args.archive, max_files=args.max_files)
+        stage(args.edition, args.out, previous=args.previous, archive=args.archive,
+              share_new=args.share_new, max_files=args.max_files)
     except ValueError as error:
         parser.error(str(error))
