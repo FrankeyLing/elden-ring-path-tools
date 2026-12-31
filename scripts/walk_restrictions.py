@@ -54,7 +54,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "d478c789ebde78f0909f3385d508a1ca0a98719145ae4a3486f73cfdcfbfe966"
+REVIEW_DIGEST = "3e28cfc546875468d1594a59b70402271e149b304be32e50ce7502e28605cd21"
 
 
 def _vector(values):
@@ -449,6 +449,58 @@ def _shared_threshold(origin, record, walks, limited, rules, proofs):
     return keys, [approved, record["paths"]]
 
 
+def register_landings(review, catalog, proofs):
+    """Bind the last walkable floor after a portal without granting a walk from its grace.
+    登记传送后可步行的最后一层，原赐福不接入这一层的步道。
+    """
+    groups = review.shared_paths
+    if groups is None:
+        return
+    if not isinstance(groups, dict) or not all(isinstance(row, dict) for row in groups.values()):
+        raise ValueError("Invalid shared pickup groups")
+    selected = {}
+    blocked = review.pickups.keys() | review.stationary.keys() | review.departures.keys()
+    for origin, row in groups.items():
+        if row.get("scope") != "landing":
+            continue
+        keys = row.get("keys")
+        if (set(row) != {"scope", "landing", "keys", "paths", "evidence"}
+                or not isinstance(keys, list) or not keys or keys != sorted(set(keys))
+                or not row["landing"] or not set(keys) <= proofs.keys() or set(keys) & (blocked | selected.keys())):
+            raise ValueError(f"Invalid landing roster: {origin}")
+        for key in keys:
+            proof = proofs[key]
+            parts, links = proof["parts"], proof["links"]
+            if (proof["routeId"] != key or not proof["canDepart"] or not links or len(parts) != len(links) + 1
+                    or not parts[-1]["reverse"] or len(parts[-1]["anchors"]) < 2
+                    or parts[-1]["anchors"][0] != row["landing"] or links[-1]["kind"] != "portal"
+                    or not links[-1]["forward"] or links[-1]["reverse"]):
+                raise ValueError(f"Unverified landing: {key}")
+            selected[key] = origin, row["landing"]
+    if not selected:
+        return
+    # Check all rewards before changing a shared stance. A missing route must leave the catalog intact.
+    # 同站位的奖励须全部核对通过才更新目录，缺少轨迹时保留原始登记。
+    bindings = []
+    missing = set(selected)
+    for source in catalog["sources"]:
+        for site in source["sites"]:
+            access = site["access"]
+            if access["level"] == "local" or "landing" in access:
+                raise ValueError("Unreviewed local pickup")
+            key = access["routeId"]
+            if key in selected:
+                origin, landing = selected[key]
+                if access["origin"] != origin or access["level"] != "recorded":
+                    raise ValueError(f"Changed landing source: {origin}")
+                missing.discard(key)
+                bindings.append((access, landing))
+    if missing:
+        raise ValueError(f"Missing landing sites: {sorted(missing)}")
+    for access, landing in bindings:
+        access.update(level="local", landing=landing)
+
+
 def _shared_paths(review, catalog, rules, *, proofs=None, outlets=None):
     """Bind a compact path index to the original walks and their complete access policy.
     逐条核对共用路线索引引用的取物轨迹和通行条件。
@@ -461,10 +513,19 @@ def _shared_paths(review, catalog, rules, *, proofs=None, outlets=None):
     if not groups:
         return {}
     by_origin = {origin: {} for origin in groups}
+    landings = {}
     for source in catalog["sources"]:
         for site in source["sites"]:
             access = site["access"]
-            if access["level"] == "walk" and access["origin"] in by_origin:
+            if access["origin"] not in by_origin:
+                continue
+            group = groups[access["origin"]]
+            landing = isinstance(group, dict) and group.get("scope") == "landing"
+            if access["level"] == ("local" if landing else "walk"):
+                if landing and access.get("landing") != group["landing"]:
+                    raise ValueError("Mismatched pickup landing")
+                if landing:
+                    landings.setdefault(access["origin"], []).append([source["sourceId"], site])
                 by_origin[access["origin"]][access["routeId"]] = site["position"]["layer"]
     result = {}
     one_way = set(rules["oneWay"])
@@ -478,7 +539,16 @@ def _shared_paths(review, catalog, rules, *, proofs=None, outlets=None):
         helpers = set().union(*(via.get(k, ()) for k in starts))
         if not isinstance(record, dict):
             raise ValueError(f"Invalid shared pickup group: {origin}")
-        if record.get("scope") == "threshold":
+        if record.get("scope") == "landing":
+            # The signed record covers the whole trace. Only the last reversible span is indexed.
+            # 审核记录绑定整条轨迹，索引只引用最后一段双向地面。
+            keys = sorted(walks)
+            if (not keys or keys != record["keys"] or starts or limited.intersection(keys)
+                    or via.keys() & walks.keys() or rules["returns"].keys() & walks.keys()):
+                raise ValueError(f"Invalid local pickup group: {origin}")
+            bindings = sorted(landings[origin], key=lambda pair: pair[1]["siteId"])
+            approved = [bindings, [proofs[k] for k in keys], record["paths"]]
+        elif record.get("scope") == "threshold":
             if starts:
                 raise ValueError(f"One-way pickup at threshold: {origin}")
             keys, approved = _shared_threshold(origin, record, walks, limited, rules, proofs)

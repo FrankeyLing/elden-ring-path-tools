@@ -25,7 +25,7 @@ from scripts.snapshot_reader import (
     active_artifact_path_from_manifest, canonical_bytes, load_active_artifact_manifest, within,
 )
 from scripts.surveyed_pickups import apply_pickup, project_departure, project_stops, register_pickups
-from scripts.walk_restrictions import WalkRestrictions, WalkReview
+from scripts.walk_restrictions import WalkRestrictions, WalkReview, register_landings
 from scripts.waypoints import (WaypointReview, bind_capital_pickups, bind_trails, check_waypoint_conflicts,
                                register_approaches, register_crossings)
 
@@ -330,6 +330,7 @@ def assemble(source: Path, output: Path, target: int, program_version: str, *,
         frames = route_frames(registries["player-sources"]["sites"].values())
         crossings = register_crossings(paths.crossings, registries, proofs, frames)
         register_pickups(review.pickups, directory, featured, stationary=review.stationary)
+        register_landings(review, directory, proofs)
         rebind_origins(review.pickups, starts, registries["grace-walks"]["routes"], registries["walk-index"]["notices"])
         starts.update({key: trace["origin"] for key, trace in crossings.items()})
         fragments = register_approaches(paths.approaches, registries, proofs, frames, pickups=review.pickups)

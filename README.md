@@ -66,7 +66,7 @@ node 工具测试/运行.mjs ../tools
 
 ## 离线安装
 
-安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a112` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
+安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a113` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
 
 ```powershell
 python -m venv .venv
@@ -104,12 +104,14 @@ $candidate = Join-Path $root $path
 
 ## 从赐福到领取地点
 
+希芙拉河中层的取物点保留了从信仰者森林到传送门的攻略。制图工具会在审核目录内核对传送门的单向通行记录、落地处的地面锚点和同层步道的往返凭据。工具会把这些地点登记为 `local`，玩家到达这一层后就能在地点之间规划步行路线。
+
 在 Windows 上逐字节复刻第 35 版时，两次打包都请用 Python 3.12.16。Python 3.14.10 会改写压缩文件头的系统标记，连带改变路线索引里的文件摘要和整包清单。可用[发行检查](https://github.com/FrankeyLing/elden-ring-path-checks/blob/main/试装/发布同步.md)复核本机版和网站实际使用的清单。
 
 已有完整地图和步行资料的安装目录可以用来制作静态分包。打包器按赐福起点分组，并把超过目标大小的单条路线独立装包。制作网页试装版时，先按[目录制作说明](catalog/)生成 `catalog.json`。打包器会核对三个输入文件的内容摘要，把目录压缩后写入清单，并登记解压后的准确字节数。
 
 ```powershell
-& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.114 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
+& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.115 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
 ```
 
 要提供折返与岔口预览，制作人员须按[路线核验说明](itineraries/)准备精选路线和连接证据。制作岔口时须输入同版的实测过点表及已核准的文件摘要，工具会核对玩家绕开障碍时经过的位置。打包器会逐条比对原路摘要、地形锚点和换层方向。
