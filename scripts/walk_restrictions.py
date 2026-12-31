@@ -54,7 +54,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "18916d45a111031b03c3481552401bfdf515d334a249d6a5de93274837305256"
+REVIEW_DIGEST = "d52550c818b9b467eda09a906a0b9249386b5cade234537d71644438b2f86b55"
 
 
 def _vector(values):
@@ -460,8 +460,8 @@ def _shared_threshold(origin, record, walks, limited, rules, proofs):
 
 
 def _path_groups(groups):
-    """Keep a grace's walking network and each portal landing in separate review scopes.
-    分别审核赐福周围的步道和每个传送落点的步道。
+    """Review a grace's approach and each independent floor separately.
+    分别审核从赐福出发的路线和每片独立地面上的步道。
     """
     if not isinstance(groups, dict):
         raise ValueError("Invalid shared pickup groups")
@@ -495,8 +495,8 @@ def _append_paths(result, origin, keys, rows):
 
 
 def register_landings(review, catalog, proofs):
-    """Bind the last walkable floor after a portal without granting a walk from its grace.
-    登记传送后可步行的最后一层，原赐福不接入这一层的步道。
+    """Register the final walkable floor without granting a walk from its grace.
+    登记最后一段可步行的地面，原赐福不接入这片步道。
     """
     groups = review.shared_paths
     if groups is None:
@@ -507,19 +507,29 @@ def register_landings(review, catalog, proofs):
         if row.get("scope") != "landing":
             continue
         keys = row.get("keys")
-        if (set(row) != {"scope", "landing", "keys", "paths", "evidence"}
+        unverified = row.get("approach") == "unverified"
+        fields = {"scope", "landing", "keys", "paths", "evidence"}
+        if unverified:
+            fields.add("approach")
+        if (set(row) != fields
                 or not isinstance(keys, list) or not keys or keys != sorted(set(keys))
                 or not row["landing"] or not set(keys) <= proofs.keys() or set(keys) & (blocked | selected.keys())):
             raise ValueError(f"Invalid landing roster: {origin}")
         for key in keys:
             proof = proofs[key]
             parts, links = proof["parts"], proof["links"]
+            # The guide may include an unverified approach. Never infer a crossing from its last floor.
+            # 攻略会保留尚未核实的前段。最后一段地面可走，不能据此接通前段。
+            if unverified:
+                approach = len(keys) >= 2 and all(link["kind"] in ("native_transfer", "stone_steps")
+                                                   and link["forward"] for link in links)
+            else:
+                approach = links and links[-1]["kind"] == "portal" and links[-1]["forward"] and not links[-1]["reverse"]
             if (proof["routeId"] != key or not proof["canDepart"] or not links or len(parts) != len(links) + 1
                     or not parts[-1]["reverse"] or len(parts[-1]["anchors"]) < 2
-                    or parts[-1]["anchors"][0] != row["landing"] or links[-1]["kind"] != "portal"
-                    or not links[-1]["forward"] or links[-1]["reverse"]):
+                    or parts[-1]["anchors"][0] != row["landing"] or not parts[-1]["anchors"][-1] or not approach):
                 raise ValueError(f"Unverified landing: {key}")
-            selected[key] = origin, row["landing"]
+            selected[key] = origin, row["landing"], unverified
     if not selected:
         return
     # Check all rewards before changing a shared stance. A missing route must leave the catalog intact.
@@ -529,19 +539,21 @@ def register_landings(review, catalog, proofs):
     for source in catalog["sources"]:
         for site in source["sites"]:
             access = site["access"]
-            if access["level"] == "local" or "landing" in access:
+            if access["level"] == "local" or "landing" in access or "approach" in access:
                 raise ValueError("Unreviewed local pickup")
             key = access["routeId"]
             if key in selected:
-                origin, landing = selected[key]
+                origin, landing, unverified = selected[key]
                 if access["origin"] != origin or access["level"] != "recorded":
                     raise ValueError(f"Changed landing source: {origin}")
                 missing.discard(key)
-                bindings.append((access, landing))
+                bindings.append((access, landing, unverified))
     if missing:
         raise ValueError(f"Missing landing sites: {sorted(missing)}")
-    for access, landing in bindings:
+    for access, landing, unverified in bindings:
         access.update(level="local", landing=landing)
+        if unverified:
+            access["approach"] = "unverified"
 
 
 def _shared_paths(review, catalog, rules, *, proofs=None, outlets=None):
@@ -589,6 +601,8 @@ def _shared_paths(review, catalog, rules, *, proofs=None, outlets=None):
                     or via.keys() & walks.keys() or rules["returns"].keys() & walks.keys()):
                 raise ValueError(f"Invalid local pickup group: {origin}")
             bindings = sorted(landings[slot], key=lambda pair: pair[1]["siteId"])
+            if any(site["access"].get("approach") != record.get("approach") for _, site in bindings):
+                raise ValueError(f"Changed pickup approach: {origin}")
             approved = [bindings, [proofs[k] for k in keys], record["paths"]]
         elif record.get("scope") == "threshold":
             if starts:
@@ -674,6 +688,9 @@ def _shared_paths(review, catalog, rules, *, proofs=None, outlets=None):
                     or refs != sorted(set(refs)) or index in refs):
                 raise ValueError(f"Invalid pickup helper: {keys[index]}")
         _append_paths(result, origin, keys, rows)
+        if record.get("approach") == "unverified":
+            entry = result[origin]
+            entry.setdefault("floors", []).append([len(entry["keys"]) - len(keys), len(keys), record["landing"]])
     return result
 
 
