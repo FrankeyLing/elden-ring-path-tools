@@ -1136,7 +1136,9 @@ def _return_links(route, row, original):
     if field not in row:
         raise ValueError(f"Mismatched return itinerary: {key}")
     kinds = [gap["reason"] for gap in gaps]
-    if climbs and set(kinds) != {"ladder"} and kinds != ["ladder", "event_lift"]:
+    if climbs and set(kinds) != {"ladder"} and kinds not in (
+        ["ladder", "event_lift"], ["paired_lift", "ladder"], ["paired_lift", "ladder", "ladder"],
+    ):
         raise ValueError(f"Unexpected ladder sequence: {key}")
     links = original["links"].copy()
     for i, (gap, source) in enumerate(zip(gaps, row[field], strict=True)):

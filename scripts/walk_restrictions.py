@@ -50,7 +50,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "6b59d19c5c334bdb27131f896a5a4ac8545e4e31fdc01480193ae9df03a8b356"
+REVIEW_DIGEST = "e3851fc77c70389a9ab3d3f163baa384d42ace6dc889a405bcefcffffd44e22c"
 
 
 def _vector(values):
@@ -161,9 +161,6 @@ def _collect_conditions(route, restrictions, review, required=()):
         end = len(route["parts"][0]["points"])
         flags.add(gate)
         thresholds.extend(([gate, end - 1, end], [gate, end, end - 1]))
-    if key in review.encounters:
-        thresholds.extend(_encounter_steps(route, review.encounters[key]))
-        flags.update(flag for flag, _, _ in thresholds)
     offset = 0
     for part in route["parts"]:
         meshes = {face[0] for face in part["faces"]}
@@ -206,6 +203,13 @@ def _collect_conditions(route, restrictions, review, required=()):
                     or _vector(gate.get("point")) != seal.center):
                 raise ValueError(f"Conflicting arena exit: {key}")
             flags.add(f"flag:{seal.flag}")
+    if key in review.encounters:
+        # A surveyed fight may cover a one-sided fog gate. Keep each directed requirement once.
+        # 战场范围可能覆盖单向雾门。同一通行条件在每个方向上只登记一次。
+        for step in _encounter_steps(route, review.encounters[key]):
+            flags.add(step[0])
+            if step not in thresholds:
+                thresholds.append(step)
     if thresholds:
         restrictions.setdefault("thresholds", {})[key] = sorted(thresholds)
     if flags:

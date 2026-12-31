@@ -151,6 +151,32 @@ def load_connections(folder: Path, source: Path, registries, map_digest):
     return records, sha256(summary).hexdigest()
 
 
+def ladder_tile(route, index):
+    """Use the two faces touching the ladder, even when the walk begins in another tile.
+    即使路线从别处出发，也要用紧邻梯脚和梯顶的两个地形面确定梯子所在的图块。
+    """
+    left, right = route["parts"][index:index+2]
+    first, last = left["faces"][-1][0], right["faces"][0][0]
+    _require(re.match(r"n[0-9]{2}(?:_[0-9]{2}){3}(?=[_.])", first)
+             and first[:12] == last[:12] and space(first) == space(route["receipt"]["map"]),
+             "mismatched ladder tiles")
+    return "m" + first[1:12]
+
+
+def _owns_ladder(tile, actor):
+    """A larger asset tile must name the original placement and contain that exact tile.
+    大地块中的梯子必须标明原始图块，且大地块的范围必须包含该图块。
+    """
+    scene = actor["scene"]
+    prefix = actor["model"] + "_"
+    if scene == tile:
+        return actor["part"].startswith(prefix)
+    if not re.fullmatch(r"m6[01]_\d{2}_\d{2}_00", tile) or not actor["part"].startswith(tile + "-" + prefix):
+        return False
+    region, x, z, _ = tile.split("_")
+    return any(scene == f"{region}_{int(x) >> level:02}_{int(z) >> level:02}_0{level}" for level in (1, 2))
+
+
 def return_climb(tile, gap, survey):
     """Check the standing point and the interaction prompt at each end of a registered ladder.
     按原始登记核对梯子两端的站位和攀爬提示范围。
@@ -158,9 +184,9 @@ def return_climb(tile, gap, survey):
     actor = gap.get("ladder", {})
     _require(gap["reason"] == "ladder" and actor.keys() == {
         "scene", "registration", "entity", "model", "part", "up"
-    } and actor["scene"] == tile and len(actor["registration"]) == 4
+    } and _owns_ladder(tile, actor) and len(actor["registration"]) == 4
         and all(type(n) is int and n >= 0 for n in actor["registration"])
-        and actor["entity"] > 0 and actor["part"].startswith(actor["model"] + "_")
+        and actor["entity"] > 0
         and not any(k in gap for k in ("forwardOnly", "firstVisit", "frameOffset", "portal")),
         "wrong ladder registration")
     _require(type(survey["call"]) is int and survey["call"] >= 0 and len(survey["points"]) == 4
@@ -211,12 +237,13 @@ def check_connection(proof, digest, route):
                      f"ambiguous return evidence {key}")
             record, stamp = action.pop(field)
             validate = return_climb if climb else return_ride
+            tile = ladder_tile(route, i) if climb else receipt["map"]
             approaches = proof["parts"][i:i+2]
             _require(proof["canDepart"] and all(p["reverse"] for p in approaches)
                      and approaches[0]["floor"] == approaches[1]["floor"] == space(receipt["map"])
                      and not any(receipt.get(k) for k in ("crossMap", "walls", "locks", "portcullis"))
                      and not any(p.get("frame") for p in parts[i:i+2])
-                     and stamp == validate(receipt["map"], action, record), f"unverified return {key}")
+                     and stamp == validate(tile, action, record), f"unverified return {key}")
             expected["reverse"] = True
         _require(row == expected and all(type(row[k]) is bool for k in ("forward", "reverse")),
                  f"unverified direction {key}")

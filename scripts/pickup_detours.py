@@ -423,6 +423,252 @@ _LOW_CROSSINGS = frozenset({
 })
 
 
+# Replayed chains bind every original mesh and each additional tile.
+# 连续绕行的回放摘要绑定原有地形和新增地块。
+_ADJOINING_CROSSINGS = frozenset({
+    "005472230d339dc238632616f0704fa85d7faacacaef92118de89a1c2de34d2b",
+    "00b405211942c5e8cfa19e74515dea1631063a765455cb76fa8b71d5e8ba6445",
+    "03dd35046adc1e707a4a717d20c74e80712ca14d6c094ab2444913bf563a6425",
+    "04faf217d5aaace8fed750b9c61c965796e6e173ae97439f6b1a0d51697dfffd",
+    "06f04a0833ab5e5b79bbe6514aa1ef1a9964eda82e01d4ff1d7eb5254f4e84d4",
+    "0797ffd8a5398074a0560d3ecdd4c3416f6bb35c8a2b4dae0b6757295ebd3b27",
+    "07f138f133cee4d6f49e3c039b369073539663d00c72ad121be7d1b7f9999654",
+    "0a3580ee96b73428b258e7c7352c45be39be71f7539c4d4d09851d715cb70b97",
+    "0ade90e3f3439761169c98105ecae77d89a357f16bda15556dd8d958923b8387",
+    "11472e7f2fe7bf8baa502de9a3e5eda03d8582ff895b43da3d0422ae8b46ede7",
+    "11ce1f7fb58b17c0dee04895b02678b6302e4843c5326e3d3d32fe0b2b19054f",
+    "13d0ea5358d75f610bcd37b2eaef43546968ba596b25021977b3d4be269f95ec",
+    "144f8b7cbdbd2777e3b839ad2fed0a18d177dea2112ce53a3d60639a4ac3617e",
+    "14cdae6a941e2e92dfa10f4961e56a077b9a83e6626e340f4d5d32a9d68c54dc",
+    "150cafd18b3259d28758038ae48b2a7f9b358b9247f41cedfeb2880da0e11969",
+    "16cf7e27a7b528ac6112931a6623c5f10cd88519a72e332ccd15487e5cd91a87",
+    "18f02a9c45a2f8b7392a6e8a4e7089ee6430972e567428cd7001fd884651457a",
+    "1a25c869db46ba5f869191474ec66c02a4d929d01af83cad8a0408e58ecdcba8",
+    "1d66401b93874eaf97e7a890254c620b4e1604b13833a4877079244cfd802fcc",
+    "1db79429e28dbdb144d11c548806198d3b1ea5b20f96f7c32f99600dc337f0a8",
+    "1fcefb9185da0caf8a28c50ce1561dbc466bfd90a84e9c0b8dabea991b202641",
+    "20444cd27f8113d17fc65b34ab4ad7253da673820c1da2b0dd88f393861c9db7",
+    "206a79519d22f58a41bfb9f9f4c75f77c75e489bc71ba2cbabd51ef7761c922b",
+    "21b5f91bd3fbe49444e0bdef6b2a9236dbec0bae8108c6b19f7ba1872c0c013e",
+    "2217ab39167245a703c039887da5bffba82c3e633321b932c573a7759d197db4",
+    "221a08e1d56d884e313d11cf1a0c11c5479611719e8e4e510ed485238457617a",
+    "22d146701e29d487823ba862801b0b9f204680bc8030c8aff3550dc3b34a65fa",
+    "24ab185e3a2826b2f3b6f14bd642685b2f78cc5f448012353cca6040ef42d6bf",
+    "25e26e35b6b2c5c560a1f27c3af14fce1a2ac884eadd961bdd66f3fc8612e981",
+    "2612b793b1996cfc1ee183d210c488676ac73e8bb1f757b9d6508612660fdc8e",
+    "27cf0b70cb4cd64e90be8ee11cc3e452e625c00a3a08549af582ce3517dba154",
+    "2920b73a5fff0e6429766e0a8a7821ace3ab9f85223e214ee1aa7d39d514b1a0",
+    "2929b939e622d6900abfdf142149b2919173fa4f8aa5c32081f8b17538f381a3",
+    "3043b46fe051368239ffb50f3fdc6ab6945112d4ef143d2b5942d820db57275d",
+    "314d977c80ac9f88d9382f3f43d6c8c37fed7937aa12e572f8df04bb714f9ae3",
+    "35b4e0d64f80ec8fbfb99882316bfd5733d43d753213ceebb3baea232f784a78",
+    "37380133c9bcbbefa1bd8503dbfea425d63a1b70ad1c90256306dddd4aef6e58",
+    "373c78e7fe3a4bc6a09d650e51b443741cc973e8284a8b6563a01a0f60ef1fea",
+    "37fda19be43296db92b69eb30fa3f2db73bc2b480ee20823e0b836e2d48f3806",
+    "3a5f1d5efb0c6002c6782c4fda442d06cc2f49eb026647c83a0ebf7874786a48",
+    "3aaecdd888026d403c22304a6af891b240faded93e2edfa7ee9731d36cd2b32b",
+    "3b0082637ee7718e6591761a234c63890c4fb6e838a663f55673123f3d946c8b",
+    "3b6999b07a879226761d8fd5d25f879ec07e934a8bfddcdcbbcfa46a7ce167ae",
+    "3ca06277faebc8e26a73de37ac1f002b026acc237c8bc1ebcf0e41b2c229ef83",
+    "3e48f5f29d4655120641544b91eaccaa00eb109c25dcfc4adf855d2c04df9965",
+    "3f99ca8bda3262dbbfdb9222ce93e10c497684f48c2d96070afad6302cc2b636",
+    "407334e8742498dd06cc22dfd1e33275aba8ec7d6d92322c1a235bbdd7940d70",
+    "40c412ef9f8434348a928a99cd986d3a801bc0f3a56c5629db3eddefec40ea65",
+    "414c6e9955874d522c8c525f8f92d1df8b5e4245536a27bb547c66f6bf7306c4",
+    "4224a459c76a6b19fd2c22bbd3905e5ae1fc598b9d594cbcc896e2a03ba41334",
+    "4236e361f9ca63aeb48d5aacc68e69df2e9e024b3cdcd5b4186f931caaadcfa9",
+    "42af7eb85dcc71d107abb53a504a5e02af576c7559ee9c0d591532ccb881ca8f",
+    "4396905a7417c467b1e1c97dfbe072fd65894b3f70017337d8aadc4344503791",
+    "47630ba43f002e5d29040d55b5d3ce8a630af8bc29eda6ab524e35f569ded381",
+    "491f0e79d092aa6892cdba9835125425ce609af1ed6da1bb443137baa18f107e",
+    "492b66fe856b142fc9ea679516f002f396cab2f463894a31e4441b865d573f82",
+    "4a119f564594a688e8862d3d5574e5914c1ad2aeee0c23a0e23997db1fe80bcd",
+    "4d5dc5917ecfe32b7341bc01bb17efd0859f293a2d14858c09ee9c23f6b05c4d",
+    "4deb84532c37043e0e8a322888b2230bf833fda4936732af43a280890565829c",
+    "4f7b17648df5d38fe47f40510dddced5e2cb17df5cc6f0b7830dd660ae65a91e",
+    "50b9cf894dce43d5f456f8cc31650437ff02d5321681cb2707ca932039c321bb",
+    "5162bfb143a57b2d4b0bf2bb5d0be9073c047b950d624dfef855adab324f259d",
+    "52c2de5a665ce298da80cc32c6863d3fd13fa01d0d620f3f7192f30ca0779e59",
+    "52f26294b95dd8bd8d55a7a31d064134da88fa5277429d9142686ee4369bcfa8",
+    "5500809813e6405d5b066250fc11e55ae6d54847d61f92072d040f8bbc345b83",
+    "5690d80425b7d8909b8706ad3daa8dec0b52c71ee6a16c1b8164a4ac4419a7c4",
+    "584b434cc77d260d6ba762b1a07339be5b488b73f5745871de383843a2e6db54",
+    "58f39667acb7e59f499fe71ec4fc69b5f8fb1e04caf2b7aef2aa1de080e8aadb",
+    "5ac5fea0c5ee45e135f6d964b343cdba5455fa34b3d7367bfce492e3dbd62747",
+    "5d060cf86ec709e0de96687d1131e85a100bcc6419cf30503a75ffa794a6e275",
+    "5f7af7f3b4614a5a164c74997130f934d5c4cfcdd0742015435c6ddb740a9da1",
+    "5fb8914b59130673f1d52992ea59150d404b94266eab66f852f3b7bf1ea4afeb",
+    "5fd9f7763a135b0de3baf272a996ef4f78c55d5549e61ded392fe6829ca4db96",
+    "604af19599d0eb60498a87f6b7e161dcb67f6005dd7759b0f74da40b42f0983b",
+    "616ffbed7a2f67bcfa530a0ac1f4258358e1fdf213a9980a2132b64788da5de3",
+    "62a45f1c3e18f1ad4934dbc3f434afb296d6e9a0e5168fc7b7b99ff470968497",
+    "652672815be0073956c9a13c7428128cb258a175343e9bb830a4929837457032",
+    "677897c827bd13a7951b42f76830945d59ab2d17f559305008357b667c37740f",
+    "6b0c6bca86e79fed241172267d5ef3898f34378f3a94e4afb6c09c41374edf89",
+    "6c4f8b7e7dd814caddafd5a2883495fd5212cc5f90e869bf7b0f7c3663011f86",
+    "6e1bd7ebf3cf801c8cf857a0158ee368f5c7920e6c46cc150fa7061e4a491584",
+    "7236923403302e64a63b7fd98da65a987be5e30a80b85d90a317790cc9d8c2d1",
+    "75b10f8370096cd628b53aa0b8a0df104075c2b8c5b9b28f48beddbcc7a81348",
+    "78d75a11ab78049df00157b2f30273ecbe47a5c984c2e19622b583e02a1eee03",
+    "79d93582265a5b5e1140b99ba6bcd945f20c53e292e28a2b0626be6792afe9df",
+    "7d63a3ec357c5b4dbfec3920a49d996a14fd9956dfab910776ab42d886cea5bc",
+    "7f8a2f43666b7a88d1ab5f2dd26abd7a0e49051a1d6c4a058606d90b1362901f",
+    "7f9dbef6aa0855f884d6cc464ce7276ea0be11ebdd3e42b477ee72f5096f3e42",
+    "811c574822206eb8d441f2a4a1710ad453e22b4d6c5451e19147a65001f9eb10",
+    "828edd135bfb3da8e1f9cb40fa74fd7ce48d40e807fcd8bac99c5630bd969190",
+    "82bba7ed941165865f7922db21e80f8b573112160af94757aa7cbdf31fe6b4c7",
+    "8387dfae251cb2faeb2767852b82a2f9bee389e8e6740828f01590a4dee8cf43",
+    "84242b5848e8bca687d606fa1e1fcd7322ee0229690af417b72441e6c8f532ec",
+    "847a7845f8db84e557669d764225a41bdb2e710387701d282aebc5286672d826",
+    "8546e2b48613ee71e76f27acf4ec589d4931ad22ca23603c5e6525157e486ecd",
+    "85ee95ac6418d1d47d3577c9ad99c69ade90426a997e8f517b16cb7c73f30f6e",
+    "8620e41208007317855b48b9715487278a32187ace5fd0fa3c7b87baeeea37e0",
+    "88fae6e8401b77e4b49a935a05459f47763e6c6a511793ec3d9c5504075edacd",
+    "898aa8a75e27fc11aed212d132a582bfb7ab66beb1a383d32cdcf8064b3bbc40",
+    "89e637d72eae6e1fb2db37c9df23f5686a717a865aea40df8ecbbe21e688b1b9",
+    "8a78d0af368340205ab3778667cd389a95b5f5cf4a084cc2de264455cdd0ca97",
+    "8a9008d6a67b58f7d85d2c7712dd87ffb4fd8383e557b324790603fef830b253",
+    "8af5ad6f582565f1bd93e77edd0930081bb642117b73b1396cdca83401ced576",
+    "8bbfb80fa6b6298265e6efcb48dd8ef8870a76e697ef30d0fd19b6e88c008502",
+    "9007e6699d7f83500a8f64e4864838846c88e2d4eebcb900eba21f42c63851a6",
+    "923a038fdd334752265bbb84c307b67c206f81dcbf65178535bc482be3503d73",
+    "9291a934c0e6884bcbf80cc8f00693d85c9991adc490db5fc91929b2c818b808",
+    "92c824f46e01f4a789b4198d2756ed3b3b7fe08d0e0ef7277e9b005f40e154bb",
+    "9348bcb5b22bcf21d49dc1436a5fa735396c697e46857bb340e16e7a7f44750d",
+    "94954a50ad9b58f0b81ef176a2f6582d3d336126cbd38eda3f5746add47f7e5b",
+    "96c22716ab76ca090faf5f122a75225ad33bcb6fc196249937acb9d2d34dcb07",
+    "9729a3346985c3e271eed7674cfbb66f781c6e2f024a7d987fa8b54d86cb07b8",
+    "97c90b56b22bde87cb68a39a0b6bd114618afb69d7424e7014d23f9317d451d2",
+    "980d380d7b6276769bb85059c28bc8eccbe12fb053ae52b41c4a0d535642fd62",
+    "99748b2d751a7a8ded40261560cd68495bf15b9f3d22649393fa6327a5b2846e",
+    "9a58f43b07bb9fd53db6f7f59e151330e6a456cdd8c91c942deffa8a82fdce86",
+    "9b955d399e20ab8cc789b5b9143d4bf6f0a5ebe108d4b0ea4bf8dae9f286da93",
+    "9df6706fc43cc9ae7626b34e99112247002d2ca9de95038f1c8a7f123ae50488",
+    "a0613e5de3967bbf53f86630694475ccad09f9866c34f03207fe340c620e4fc7",
+    "a0eb629ec2ffd4d2bb1fc9f7a18a6d9d5fbf7a7f5381976db50579e600aac510",
+    "a15834afb66c530fdb27650ad93f6fe1dcdfea6ac7e17371aabc27deeffc67fc",
+    "a1ecf0b44a31bbc9a53529e82452f145d7223695a2bd58f48f75ba3135049a42",
+    "a21c347e814b96083e23effadd462684a9f64a90f38ad3d2c874247c0d4cd4f9",
+    "a724d031650ce95b59112bd017b7f6746b132f4401eda4b6e9bd046cdf542303",
+    "a8e7fad7fb4ed3a708e700ce1bef056420fbc3c63d96204db3ed49482bd6b124",
+    "aa0bf7881797ddd56fb658cdcf4cb6e9be46df27ca6c1aacdd3a1cfd6f8e0bf3",
+    "aabc615d4dd7a483b3665e6d8c932ce58ad81f5ee1b4eece184afd91e2882537",
+    "adbbd50dbc95a593aecd7e816f26cc7a974912e7d113bfba57e37b1deee26a7f",
+    "ae871c064d71f1cf34a7abce215c33960f60fb7fd4de56c7f3fadfed83a7ceba",
+    "aea1b3d6c002052f147c1f922391c09df565046c117aa225ccbf9ba3f97cf97c",
+    "aeff8bd63990021ef4a247eddc8df5d672676cb57116ae60ff1d69b63f2f51a3",
+    "af6dde9b5260002efc11c42a52c68deee8f153f9c8ddc5faffe9ea821becdd4a",
+    "afb10a74cc6789ff4351a29b25faca6bcb11dd75b5ab67638110c2668332a126",
+    "b0350d647e6ce448be9f723db74ada794e6f6645891b8e030db0f0532c6efd49",
+    "b0d72b7305a69e28274116d0d3acf2c971eabbe58b036796c307a6771b8c5c25",
+    "b2e9bdf9ce1c54376e2168f76faf6119175e669a7b502f9cb250a2a030ba354e",
+    "b45afa754a41b18099e85f02cf2b6ae5fa542e7c3069750a256510c77fd45561",
+    "b54b7d4f6df3a7cd6c6050888fbc837aea8e29f22fa36398d32feb0e0c6bce4a",
+    "b884e84ca7f599383c223fd96a62ec8e22272cb7c30d2f5ab1a28ad704875535",
+    "b9abf85cf084666c2542759362dd565e515fc40ad13827fb7fa253af5f578e43",
+    "bab33a3876784bfac84e620f6b12b8f73c1dc30432fde308abb26af4e76b06be",
+    "baff97cbd6feb4ee25ba1f529020d871a8e6791ae708ad332c297a18823d212e",
+    "bb3e0485be95d84939ac6d51976aefa2d77f060c17beeefa673bd92585a6f902",
+    "bc41ca695a541a86723039de41607ec8c98e9322e98d7a12643809791bc00b60",
+    "bccd74f8cd7691d1a3012a5bc0e31b03cd037abcb425c08ecd48c8bbd31db6cb",
+    "be23f67df8f643e2022c93b0c0845d4805182cfe956e3db7b61ce82fef381e0a",
+    "c08bf8f3a195ed699f135118efc0291910e8e440a16708db12ee6c69d4614e6e",
+    "c0bcf37019ad8a7f3676b730eca5a14bdd33939b3180a9d5259c9364adf0d1e8",
+    "c23062db4df470ef62f732a886f944368e30fd32d45c516881e4fffe9a3cd91c",
+    "c28373f918d97e96d2d9f9b05771cb57ccf6aa9853e0abac7e3bcc514b44b8f2",
+    "c3226770a6097505adaaee89580e2c5da0b9189efa195174b86e1e27f9167c7a",
+    "c3292dacfd109bb4c5202696166b0e781d8051a24df2cd35d793bdf28fb4db02",
+    "c32ae53f27162c7c14eaec592dfd518b2a543c79590f52dd7623c524e7e0086c",
+    "c389c232b7c88b3506675e748e265b261aecb3646a26c68873cb8b8af1733d29",
+    "c392c0e3b0026cefb2ba08c322ed58982f434c367b31d9143066938826c038cf",
+    "c4ee67012e9043d2db012c27157b444cfe552570c1e9e97c81f605db6183f745",
+    "c65f1dcd01224aefad4595f4cb64bb3285b85fab46929e749187174426f25521",
+    "c798fd9c39669ef8b176152e28a3ba69d3fa93bf7b5c2c6426ac83a6e27a595d",
+    "c90df28c6b4eacac822eb97fe8627bab64e94c27366e01ceb07022363c36223f",
+    "ca846ae34e2958ea59fd8091f8b1622290e927390a5f8e7ff03c3a137234e71f",
+    "ca92ac15c899ac024981b09899f82a3c1e8b35af663981e0c56ac48ff9b826ad",
+    "cadf108bb0f44de56ad5245e2fd532eef3d388d6197555e9973d9f993cb16a40",
+    "cb598b4e18d87b7cf242a32566d504abd6300582c723b40e9050e2d262028034",
+    "cbfcb8be77ed46da008352633bfef29b944538b08561b6ed42cc4ccfbe037cea",
+    "cdb097fba7e2f2164f92a37fafcd0f9bd44c4c4458191d71a5fef5aca0e4d5a2",
+    "cf6270473f239f2e8f91ca9dbd0600584de7f8a5a49f2e97d1f89590ded7da21",
+    "d02849ad5a8c0ff35fc96bd690ab18fa7c38871c89cc4e5c1731d6e24cc2dbd0",
+    "d1032ef4efa420565e9849961904eb116a8a0e467216d8fe413c3d1248766af9",
+    "d5bb070d02e77dcc4c550b37b91a9c885624604280016a5d1d088abf8915c171",
+    "d771bc5ff2c6132e69ec7e9f84f95f571d1cbc7e7374efb733f816e2fe28cfcd",
+    "d7df11c65df434e2f667962fe84bb1a07baa2e738f13735e31f14f386bcea692",
+    "d875419388b392e3c770db195139157cab4ddc619f1c160542313743c213b56d",
+    "dbe075d11b496517d0ca7d6dec78c7c2b99c1a57c1e3e25ccc0c7deff2f31b98",
+    "dd441c0244cf9693178648e77e152d0cde4a310ee5d67323b3aba3c2934f58cc",
+    "dea371938c4f79cf68ec5e1304655049a9cefcab675ae348b6de3d73d22a8165",
+    "ded902ac48596428ec465f843230095becd5267662704468826b520d819cb3ae",
+    "df4b94e2b4ebff189669f79601ae5f04984433782325b0ef078ad1a2c4481790",
+    "e00d625659a6ec8b09130612bdab8fdf311f29a30120e937436124b5351bcc77",
+    "e023985e792f5d56e59a4ca50ea502be14fb013e0226018c4f7b0b7719a9cb1a",
+    "e149b648aef98fc463cca6a055160ca8b3bd7df177e1ca06790ca520af549637",
+    "e31b47cdc9cdb0a54e84d5fe18aed69bb45996861065a16d4baa9b8e4d9165b9",
+    "e6fdcb3d5f66ae63649921f9178789ffcc6aabfdc1cd4b9656ca3ede52c6e3a3",
+    "e88eff6936a708c06c2fbbea7d5e8a0e93cc2374c396a7b1e5500628a7f12104",
+    "ea0588c064602ab7ffd2581fb821f1bf20ae1592f92b67a8883a4818ef080a92",
+    "eb42f2a62fa3aeb4f72c9f6ba91c8aadc939c81ccd0f125e5924f601a5e00123",
+    "eb6aced99cd0cb61cbcd4e4b17718e6e2c4b575fae4e77cc8da4ab91a253558a",
+    "eea2d76d013a6ad40fef831ed4e40cc6406f615fb688dbf6b00c5bc080ea74c3",
+    "eeaaf442d176a59b06665ec179f32ae560ce1504be8244449b6e2114ecf6fffb",
+    "ef1f7356b52dbfc6201fe5c1130d84a227cd5d14a96522c8cd8c686a2e2ddf3f",
+    "f2cd120c449a4dfd70cadd28ece04a0f6382d889e757cbc5c153bcef6ca23e38",
+    "f35c888c9c2beb4432c0b98a2e741a4bb454def14a86c71239200d936f80a6d6",
+    "f395dfc8c82cab162d3e902d23b978bbcd7898554b7a192bdc85a2b3d54ca9b1",
+    "f592c335cc4ddb9fe60ce6ce72c613f5acbb8dd8ae2ef3ca91691f1a186fb93c",
+    "f60250caf61232f1e4c5b80ffecbabb664bae95793c5bc02a1d5887995be1117",
+    "f679241358faad5e527af12f1a3e9356028d5747c57a4e79cbaaa360fc54f728",
+    "f7e7677d5b44c105494367f11a2bc0031d9ccc9e7d4c05b94eb979b8d32c84c2",
+    "fa2cfe448e96fd511d980ce25fa7fa81a39d6258641f709f3464800b6960656b",
+    "fc3753cd7ebdfd45cc5dac421b2fc66323c07405287e73c540b29ab84f34c98c",
+    "fcc74e6a32b9df7a5d1db6d10c8190b8568f56cd07a78b37da6df66b0a206f6f",
+    "fded0e91a5a639fc5ebc535abb656a949cb7dc0096ef284090e467b74ba45218",
+})
+
+
+def _verified_sources(route, row, prior, steps):
+    """Allow neighbouring outdoor tiles only for paths signed with their complete ground evidence.
+    仅允许已登记完整地形凭据的路线经过相邻室外地块。
+    """
+    detour = row["stepDetour"]
+    seal = content_digest([route["id"], row["original"], row["guide"], detour])
+    tiles = {g["transition"]["map"] for g in prior + steps}
+    sources = route["sources"]
+    if "adjoining" not in detour:
+        if len(tiles) != 1 or seal not in _LOW_CROSSINGS:
+            raise ValueError(f"Unregistered low crossing: {route['id']}")
+        return sources
+
+    extra = detour["adjoining"]
+    if seal not in _ADJOINING_CROSSINGS or extra.keys() & sources.keys():
+        raise ValueError(f"Unregistered neighbouring tile: {route['id']}")
+    # Every new tile is on the same outdoor grid. A dungeon path may only use its original scene.
+    # 新地块必须属于同一室外网格。地下城路径只能使用原场景。
+    if len(tiles) > 1 or extra:
+        origin = prior[0]["transition"]["map"]
+        if (origin[:3] not in ("m60", "m61") or any(
+                name[:3] != origin[:3] or name[9:12] != origin[9:12]
+                for name in tiles | extra.keys())):
+            raise ValueError(f"Crossing leaves its map: {route['id']}")
+    # An added source must occur along a real seam, next to its original tile.
+    # 新增地块必须在步行轨迹中与相邻的原地块交接。
+    for tile in extra:
+        def connected(left, right):
+            start, end = left[0], right[0]
+            return (start[1:9] == tile[1:9] and any(end[1:9] == key[1:9] for key in sources)
+                    and max(abs(int(start[i:i + 2]) - int(end[i:i + 2])) for i in (4, 7)) == 1)
+        if not any(connected(a, b) or connected(b, a)
+                   for part in detour["parts"] for a, b in pairwise(part["faces"])):
+            raise ValueError(f"Unverified neighbouring seam: {route['id']}")
+    known = sources | extra
+    if any(known.get(g["transition"]["map"] + ".json.gz") != g["transition"]["digest"] for g in prior + steps):
+        raise ValueError(f"Changed detour mesh: {route['id']}")
+    return known
+
+
 def _measured_crossing(route, index, gap, survey, check_stances):
     """Check a projected drop or a short two-way step on its registered faces.
     在登记的地形面上复验单向下落或双向短跨步。
@@ -462,13 +708,12 @@ def rebuild_detour(route, row, original, check_stances):
             or not all(p["reverse"] for p in original["parts"]) or not prior or not steps
             or len(steps) + 1 != len(parts) or len(parts) != len(detour["anchors"])
             or any(g["reason"] != "native_transfer" for g in prior + steps)
-            or len({g["transition"]["map"] for g in prior + steps}) != 1
             or any(receipt.get(k) for k in ("trigger", "walls", "locks", "portcullis", "crossMap", "approachOnly"))
             or route["guide"]["length"] != row["priorMeters"] or route.get("fieldVerified")
-            or route.get("returnParts") or route.get("retrace")
-            or content_digest([key, row["original"], row["guide"], detour]) not in _LOW_CROSSINGS):
+            or route.get("returnParts") or route.get("retrace")):
         raise ValueError(f"Unregistered low crossing: {key}")
 
+    sources = _verified_sources(route, row, prior, steps)
     floors = []
     for part, anchors in zip(parts, detour["anchors"], strict=True):
         points, faces, trace = part["points"], part["faces"], part["trace"]
@@ -486,14 +731,14 @@ def rebuild_detour(route, row, original, check_stances):
 
     amended = dict(receipt, gaps=steps, count=sum(len(p["faces"]) for p in parts),
                    joins=sum(len(p["joins"]) for p in parts))
-    revised = dict(route, receipt=amended, guide=row["guide"], parts=parts)
+    revised = dict(route, receipt=amended, guide=row["guide"], parts=parts, sources=sources)
     links = [_measured_crossing(revised, i, gap, survey, check_stances)
              for i, (gap, survey) in enumerate(zip(steps, detour["surveys"], strict=True))]
     if (all(link["reverse"] for link in links) != all(link["reverse"] for link in original["links"])
             or row["guide"]["length"] != walk_meters(parts) or row["guide"]["relief"] != walk_relief(parts, links)):
         raise ValueError(f"Invalid low crossing length or direction: {key}")
 
-    route.update(receipt=amended, parts=parts)
+    route.update(receipt=amended, parts=parts, sources=sources)
     route.pop("terrain", None)
     route.pop("contours", None)
     return dict(original, parts=floors, links=links)
