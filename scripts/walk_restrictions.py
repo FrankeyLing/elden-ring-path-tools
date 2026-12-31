@@ -53,7 +53,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "c28aef8b34deffe8c6a725407adfaff56f1e1d806c24e69bc4c21394f3743f71"
+REVIEW_DIGEST = "2de42cdef6bd4fafaafcf22b5dc530ee753837ff9b7d00aa9e0748feec27c1e6"
 
 
 def _vector(values):
@@ -481,6 +481,21 @@ def _shared_paths(review, catalog, rules, *, proofs=None, outlets=None):
             if starts:
                 raise ValueError(f"One-way pickup at threshold: {origin}")
             keys, approved = _shared_threshold(origin, record, walks, limited, rules, proofs)
+        elif record.get("scope") == "reversible":
+            # The group has no gated path or outlet. Every selected span must work both ways.
+            # 组内仅收录无条件双向取物路，逐段核对往返权限。
+            keys = sorted(walks)
+            if (not keys or starts or limited.intersection(keys) or via.keys() & walks.keys()
+                    or set(record) != {"paths", "evidence", "scope"} or not proofs
+                    or not walks.keys() <= proofs.keys()):
+                raise ValueError(f"Invalid reversible pickup group: {origin}")
+            for key in keys:
+                proof = proofs[key]
+                if (proof["routeId"] != key or not proof["canDepart"]
+                        or not all(p["reverse"] for p in proof["parts"])
+                        or not all(p["forward"] and p["reverse"] for p in proof["links"])):
+                    raise ValueError(f"Incomplete reversible pickup proof: {key}")
+            approved = [[[k, proofs[k], review.pickups.get(k)] for k in keys], record["paths"]]
         elif limited.intersection(walks) or not starts or not helpers:
             raise ValueError(f"Invalid shared pickup group: {origin}")
         elif record.get("scope") in ("catalog", "outlet"):

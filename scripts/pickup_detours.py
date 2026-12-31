@@ -43,12 +43,19 @@ def _ledge_jump(route, prior, steps, detour, row, check_stone):
     # The two jumps share an isolated stone. Their combined rise is not a single jump limit.
     # 两次跳跃共用一处独立踏石，必须分别核对每一跳的高度。
     if beam:
-        if (old["map"] != "m12_02_00_00" or [old["edge"], old["opposite"]] != [10428, 10432]
-                or [old["fromFace"], old["toFace"]] != [10074, 11701] or stone["faces"] != [10073, 11779]
-                or stone["part"] != "AEG230_831_5025" or link["rise"] != -1.5906
-                or stone["legs"][0]["point"] != [1060.0866, -611.2715774, 1462.70765]
-                or any(not (-1.2 <= leg["rise"] < 0 and 1 < leg["run"] < 2) for leg in stone["legs"])):
-            raise ValueError(f"Invalid intermediate beam: {key}")
+        # Match the entire ledge, including its original crossing and intermediate foothold.
+        # 逐项核对两段跳跃经过的岩台、原始接缝和中间落脚点。
+        ledges = {
+            "m12_02_00_00": (10428, 10432, 10074, 11701, [10073, 11779], "AEG230_831_5025",
+                            -1.5906, [1060.0866, -611.2715774, 1462.70765]),
+            "m31_04_00_00": (4497, 4686, 295, 785, [295, 785], "AEG020_564_1000",
+                            -1.6411, [-9.5258, 216.8409168, -84.30645]),
+        }
+        actual = (old["edge"], old["opposite"], old["fromFace"], old["toFace"], stone["faces"],
+                  stone["part"], link["rise"], stone["legs"][0]["point"])
+        if actual != ledges.get(old["map"]) or any(
+                not (-1.2 <= leg["rise"] < 0 and 1 < leg["run"] < 2) for leg in stone["legs"]):
+            raise ValueError(f"Invalid intermediate ledge: {key}")
     elif staged:
         if (old["map"] != "m61_48_43_00" or [old["edge"], old["opposite"]] != [96916, 96397]
                 or [old["fromFace"], old["toFace"]] != [13527, 19346] or stone["faces"] != [23761, 19655]

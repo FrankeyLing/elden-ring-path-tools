@@ -608,6 +608,7 @@ def _projected_crossing(route, index, gap, event):
 # Verified crossings can be shared by routes that land on the same two faces.
 # 只有起落地形面完全相同的路线才能复用已核验的动作。
 _STONE_SURVEYS = LANDING_SURVEYS | frozenset({
+    "42616ba954ed9773d078020860fb0f03e70cacdf6f1ec3eaae6dcf4ee495a78b",
     "e662a48d6a745a314f8430abbd33ffdeddf7944f710add7464f1cec3d9d88d25",
     "07ac672ad7cf64d8b84c4421d111c8a01bc85c5956128bad426b2178043edcc1",
     "c24f6afc2d5e909d985fab0df031590dc74f06e2e46b065dbba57df5d46e192e",
@@ -1718,6 +1719,29 @@ _RIVER_SURVEYS = frozenset({
 })
 
 
+_GROTTO = "grace_altus_plateau_main_perfumer_s_grotto"
+
+
+def _grotto_guide(route, row):
+    """Keep the short step in the instructions and round only its contribution to the walk.
+    玩家在岩台上的挪步须保留在指引中，统计步行距离时才按米取整。
+    """
+    guide = deepcopy(route["guide"])
+    parts = route["parts"]
+    if (row["origin"] != route["origin"] or row["origin"] != _GROTTO
+            or set(row) != {"priorMeters", "caveCrossings", "original", "origin", "sites", "guide"}
+            or guide["length"] != row["priorMeters"] or guide["length"] != walk_meters(parts) + 1
+            or [i for i, part in enumerate(parts) if walk_meters([part]) == 0] != [3]):
+        raise ValueError(f"Changed grotto distance: {route['id']}")
+    start, end = parts[3]["points"]
+    cue, = [s for s in guide["steps"] if s[:2] == [3, 0]]
+    if (round(100 * dist(start, end)) != 20 or cue[4] != "从新起点出发，沿亮线走约 1 米。"):
+        raise ValueError(f"Changed grotto footing: {route['id']}")
+    cue[4] = "在第一处岩台上向北挪约 20 厘米，站稳后再下到第二处岩台。"
+    guide["length"] -= 1
+    return guide
+
+
 def _cave_crossings(route, row, original):
     """Verify complete chains of rock landings and projected native edges before restricting returns.
     先复核整段石阶和原生跨越的投影落点，再收紧返程权限。
@@ -1727,6 +1751,10 @@ def _cave_crossings(route, row, original):
     links = original["links"]
     gaps = receipt["gaps"]
     survey = row["caveCrossings"]
+    if route["origin"] == _GROTTO:
+        guide = _grotto_guide(route, row)
+        if guide["relief"] != walk_relief(parts, links):
+            raise ValueError(f"Changed grotto elevation: {key}")
     cues = [s for s in guide["steps"] if s[-1] == "衔接"]
     if (not original["canDepart"] or not all(p["reverse"] for p in original["parts"])
             or any(receipt.get(k) for k in ("crossMap", "locks", "walls", "portcullis"))
@@ -1786,7 +1814,10 @@ def _cave_crossings(route, row, original):
             raise ValueError(f"Wrong cave tile: {key}")
     claim = {"origin": route["origin"], "terrain": route["sources"], "ends": ends,
              "actions": gaps, "survey": survey}
-    if content_digest(claim) not in (_RIVER_SURVEYS if legacy else _CAVE_SURVEYS):
+    approved = _RIVER_SURVEYS if legacy else _CAVE_SURVEYS
+    if route["origin"] == _GROTTO:
+        approved = {"ea3df1cd594ab69252b83399fc2b84a00dae1bc9a8dfa2a87b08ee0f30bfdf0a"}
+    if content_digest(claim) not in approved:
         raise ValueError(f"Unknown cave survey: {key}")
     # Only the outward instructions have been replayed. Apply the restriction after every check succeeds.
     # 只核验了去程指引，全部检查通过后才能撤掉反向许可。
@@ -2114,6 +2145,10 @@ def register_pickups(records, catalog, featured, *, stationary=None):
     side_paths = {key: row for key, row in records.items() if "heroGate" in row}
     if side_paths and content_digest(side_paths) != "1febbd1ac86a8ad249d15b5beb2c0075bbb1c4e9e5e29828bbac9901e4603766":
         raise ValueError("Changed hero gate pickup roster")
+    grotto = {key: row for key, row in records.items()
+              if "caveCrossings" in row and row["origin"] == _GROTTO}
+    if grotto and content_digest(grotto) != "7d7209c9100a33b706abea14cb9bfdbc57d080268e44233ffd45e409ac8c3aca":
+        raise ValueError("Changed grotto pickup roster")
     openings = {key: row for key, row in records.items() if "openingSide" in row}
     if openings and content_digest(openings) != "fe237fd5e95064654d832fe18c5923727d105ab2b597e1d4876e9241d9e84779":
         raise ValueError("Changed pickup roster through opening side")
@@ -2137,7 +2172,7 @@ def register_pickups(records, catalog, featured, *, stationary=None):
             corridor = "corridor" in records.get(key, {})
             if site["siteId"] in selected[key] or access["level"] != ("walk" if corridor else "recorded"):
                 raise ValueError(f"Ambiguous pickup: {key}")
-            if (corridor or records.get(key, {}).keys() & {"branch", "stepDetour", "returnSeam", "returnCoast", "liftLanding", "stairDescent", "measuredFloor"}) and access["meters"] != records[key]["priorMeters"]:
+            if (corridor or key in grotto or records.get(key, {}).keys() & {"branch", "stepDetour", "returnSeam", "returnCoast", "liftLanding", "stairDescent", "measuredFloor"}) and access["meters"] != records[key]["priorMeters"]:
                 raise ValueError(f"Pickup distance changed: {key}")
             selected[key][site["siteId"]] = (source["sourceId"], access)
 

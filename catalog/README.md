@@ -1,9 +1,9 @@
 # 试装目录制作
 
-制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。制图时，`atlasOffset` 会按每张底图的裁切原点，将原图坐标换算为玩家地图坐标。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.111` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
+制作命令会从冻结的玩家目录、路线索引和地图登记表提取地点与奖励。制图时，`atlasOffset` 会按每张底图的裁切原点，将原图坐标换算为玩家地图坐标。运行环境需要 Node.js 22.18 或更新版本，并须安装 `@elden-ring-path/program` 的 `1.0.0-alpha.112` 版本。可以把本目录复制到独立工作目录，从本机安装包安装程序依赖，再执行命令。
 
 ```sh
-npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.111.tgz
+npm install --offline --no-save --ignore-scripts --no-fund --no-audit ./elden-ring-path-program-1.0.0-alpha.112.tgz
 node compile.mjs ./input/data ./all.json
 ```
 
@@ -15,7 +15,7 @@ node compile.mjs ./input/data ./all.json
 
 ```sh
 node compile.mjs ./input/data ./catalog.json --evidence ./review --geometry ./geometry --categories ./categories.json --categories-hash "$CATEGORY_DIGEST" --consequences ./consequences.json --consequences-hash "$CONSEQUENCE_DIGEST" --shared-grants ./shared-grants.json --shared-grants-hash "$SHARED_DIGEST" --grace-notes ./grace-notes.v2.json --grace-notes-hash "$GRACE_DIGEST" --reward-names ./reward-names.json --reward-names-hash "$REWARD_DIGEST"
-python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --audit ./geometry --program-version 1.0.0-alpha.111
+python -I -m scripts.build_route_packs --root ./input --output ./candidate --catalog ./catalog.json --audit ./geometry --program-version 1.0.0-alpha.112
 ```
 
 [类别证据](类别证据.md)列出了类别表的制作方法。命令中的 `CATEGORY_DIGEST` 取自复核过的类别表。制作器会在核对原始目录和取法之后检查类别表中的全部物品编号，再把类别写入对应条目。若要重放早期的试装，可以同时省略这两个类别参数。
@@ -64,4 +64,6 @@ python -I -m scripts.build_route_packs --root ./input --output ./candidate --cat
 
 ## 单向通路与通行条件
 
-保藏库内区通往七楼的路线包含一次跳落，制作工具只登记下行方向。巨人墓碑通往巨人战争的英雄墓地时，跨过裂谷需要灵马二段跳。地图会保留这项条件和两侧的地面轨迹，步行筛选会排除这段需要灵马的路线。
+保藏库内区通往七楼的路线包含一次跳落，制作工具只登记下行方向。从四楼沿外廊下到一楼时，玩家会绕开升降机关，从外廊跳到三楼回廊。制作工具会核对这次跳落的方向，再检查沿巨人标本上楼的路线是否保留了机关条件。
+
+巨人墓碑通往巨人战争的英雄墓地时，跨过裂谷需要灵马二段跳。地图会保留这项条件和两侧的地面轨迹，步行筛选会排除这段需要灵马的路线。
