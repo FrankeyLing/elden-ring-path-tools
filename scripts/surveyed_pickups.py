@@ -19,15 +19,15 @@ from scripts.snapshot_reader import content_digest
 
 
 def _check_stance(old, new, retained, key, *, landing):
-    """Check the ground up to the ladder and return the change in face count.
-    核对梯子旁的地面，返回地形面数量的变化。
+    """Check the ground around a stance and return the change in face count.
+    核对站位附近的地面，返回地形面数量的变化。
     """
     trace, points = new["trace"], new["points"]
     cursor = iter(trace)
     if (len(points) < 2 or len(trace) != len(new["faces"]) + 1
             or trace[0] != points[0] or trace[-1] != points[-1]
             or not all(point in cursor for point in points)):
-        raise ValueError(f"Inconsistent ladder trace: {key}")
+        raise ValueError(f"Inconsistent stance trace: {key}")
 
     before, after = len(old["faces"]), len(new["faces"])
     delta = after - before
@@ -35,7 +35,7 @@ def _check_stance(old, new, retained, key, *, landing):
     if (retained < 1 or retained > min(before, after) or max(before, after) - retained > 3
             or old["faces"][span] != new["faces"][span] or old["trace"][span] != trace[span]
             or new["joins"] != [j + (delta if landing else 0) for j in old["joins"]]):
-        raise ValueError(f"Changed ground beyond ladder: {key}")
+        raise ValueError(f"Changed ground beyond stance: {key}")
     return delta
 
 
@@ -1116,7 +1116,15 @@ _TIMED_DROPS = {
 }
 
 
+_HERO_RIDE = "ef64fed6fde0c2bcd10691595c6c7d15e56b07c54399360bc3b35fc67fd99a98"
+
 _PLATFORM_SEQUENCES = frozenset({
+    _HERO_RIDE,
+    "20cbb5b57bc9b481183b2671f69bb2c79eef18f2048fc4347365164c6d58ffb3",
+    "5c434af1b45dd203ee0cb323869937c742f1439cd5f07a42fa1b65afa3856312",
+    "88afec1097cda970d14d814822c5c32de5b5b352584567957d58a5264c447410",
+    "9bb06a17a2729d3b01b95ef1ee9770ae8d1cd41fbe6ff5501d77292dadff1714",
+    "a8871ff24f206c4ab5436e9fe8d0567740fb9da60d030a719ff96ce44fd5b778",
     "3a03975d3f0d965e3a7259cce9af4d3037fdbadd836fa0f27848e1b7a282fbf0",
     "37a1a6c7c73e1ae38ef956aa0d96fe8bfaabb20cdf8d7a8f398af5b3a0923519",
     "990b18d7b0e556de68d3dd14502e1254ecc1a7feb0215fcf6e2999397da19c72",
@@ -1152,6 +1160,57 @@ def _platform_sequence(route, proof, row):
             or len(parts) != len(receipt["gaps"]) + 1 or any(p["floor"] != receipt["map"] for p in parts)
             or any(link["reverse"] for link in proof["links"])):
         raise ValueError(f"Changed platform sequence: {key}")
+
+
+_FOG_STAIRS = (
+    "313a8c391b0ab14e14546ee46059a0ff9598bebe87066c7f64ab0f457995b020",
+    "01b6cfe57268c714ad151c6cdc02c717dc8d9606b0d444a2783c4e000dbf772a",
+)
+
+
+def _stair_descent(route, proof, row):
+    """Extend the Fog Rift stairs by one face and move the landing along the same hall.
+    雾谷的楼梯路线延长一个地形面，落脚点沿原来的大厅地面前移。
+    """
+    key, receipt, parts = route["id"], route["receipt"], route["parts"]
+    plan, gaps = row["stairDescent"], receipt["gaps"]
+    previous = [parts[1:3], proof["parts"][1:3], gaps[1], proof["links"][1]] if len(gaps) >= 3 else []
+    if (route["origin"] != "grace_shadow_realm_fog_rift_catacombs" or receipt["map"] != "m40_00_00_00"
+            or receipt["endMap"] != receipt["map"] or len(gaps) < 3
+            or row["priorMeters"] != route["guide"]["length"] or row["guide"]["length"] != row["priorMeters"] + 1
+            or (content_digest(plan), content_digest(previous)) != _FOG_STAIRS):
+        raise ValueError(f"Changed staircase survey: {key}")
+
+    gap, upper = plan["gap"], plan["walk"]
+    lower = dict(parts[2], points=plan["display"], trace=[gap["start"], *parts[2]["trace"][1:]])
+    if (_check_stance(parts[1], upper, len(parts[1]["faces"]), key, landing=False) != 1
+            or _check_stance(parts[2], lower, len(parts[2]["faces"]), key, landing=True)):
+        raise ValueError(f"Changed staircase approach: {key}")
+    link = transfer(gap, upper["points"][-1], lower["points"][0])
+    parts[1:3], gaps[1], route["guide"] = [upper, lower], gap, row["guide"]
+    receipt["count"] += 1
+    return dict(proof, parts=[proof["parts"][0], *plan["proof"], *proof["parts"][3:]],
+                links=[proof["links"][0], link, *proof["links"][2:]])
+
+
+def _lever_action(route, proof):
+    """Keep the pull even when the player stands still on both sides of it.
+    玩家拉动开关时站位不变，因此接续时须保留拉杆操作。
+    """
+    key = route["id"]
+    _, lever, gate, ride, _ = route["receipt"]["gaps"]
+    parts = proof["parts"]
+    before, after = parts[1]["anchors"][-1], parts[2]["anchors"][0]
+    if (route["receipt"]["map"] != "m30_08_00_00" or lever["start"] != lever["end"]
+            or before != "3d6edd717806a674d731d081" or after != before
+            or lever["mechanism"]["entity"] != 30081543 or gate["mechanism"]["entity"] != 30081542
+            or any(gap["mechanism"]["flag"] != 30080542 for gap in (lever, gate))
+            or ride["mechanism"]["entity"] != 30081500):
+        raise ValueError(f"Changed blade platform controls: {key}")
+    # Only the approach can be a junction. The second visit follows the lever action.
+    # 只在拉杆前允许换路。拉杆后的同一站位属于开门动作。
+    departure = dict(parts[2], anchors=[None, *parts[2]["anchors"][1:]])
+    return dict(proof, parts=[*parts[:2], departure, *parts[3:]])
 
 
 def _check_lifts(route, proof, row):
@@ -1201,7 +1260,8 @@ def _check_lifts(route, proof, row):
                 raise ValueError(f"Changed shared lift station: {key}")
             rides += 1
         elif "platformStep" in record:
-            if (gap["reason"] not in {"event_lift", "stone_steps"} or record != {"platformStep": content_digest(gap)}
+            lever = row.get("platformSequence") == _HERO_RIDE and i in (1, 2) and gap["reason"] == "switch_door"
+            if ((not lever and gap["reason"] not in {"event_lift", "stone_steps"}) or record != {"platformStep": content_digest(gap)}
                     or gap["end"] != route["parts"][i]["points"][-1] or gap["start"] != route["parts"][i + 1]["points"][0]
                     or cue[4] != gap["detail"] or ("directions" in gap and cue[3:7] != gap["directions"])):
                 raise ValueError(f"Changed platform step: {key}")
@@ -1423,6 +1483,79 @@ def _coast_return(route, proof, row):
         dict(first, anchors=first["anchors"][:-2] + west),
         dict(last, anchors=east + last["anchors"][1:]),
     ])
+
+
+# Both bridge approaches use the same two native edges. Keep the approval tied to each complete route.
+# 两条通往断桥的路共用同一对原生地形边。每条路线按各自的完整凭据验收。
+_BRIDGE_RETURNS = {
+    "walk-365d74ad19647c": "e7962bb3a19f9955b1a9f494544a0fb435b35aed2977516f2d8c345c1ef52edf",
+    "walk-8a0cca8ab619b4": "eebbc706727bdca113b7f2a3e7060224a6e413dae75ed3445dab714b8152b1e3",
+}
+
+
+def _bridge_return(route, proof, row):
+    key = route["id"]
+    survey = row["returnSeam"]
+    old, = route["receipt"]["gaps"]
+    link, = proof["links"]
+    edge = survey["boundary"]
+    a, b = survey["end"], survey["start"]
+    if (old["reason"] != "map_edge" or link["reverse"] or not link["forward"] or not proof["canDepart"]
+            or edge["record"] != old["boundary"]["record"] or row["priorMeters"] != route["guide"]["length"]
+            or dist(a, b) >= .1 or not all(dist(x, y) < .1 for x, y in
+                zip(edge["left"]["interval"], edge["right"]["interval"], strict=True))):
+        raise ValueError(f"Unmatched bridge edges: {key}")
+
+    # The non-planar hexagon on the southern bank is split along the diagonal from vertex 3 to 5.
+    # 南侧六边形不共面，沿第 3 号至第 5 号顶点的对角线分别核对进出两段。
+    north, south = survey["panels"]
+    left, right = route["parts"]
+    first = right["trace"][1]
+    pin = [u + (v - u) * survey["split"] for u, v in zip(b, first, strict=True)]
+    if (not 0 < survey["split"] < 1 or not _on_walkable_face(north, [left["trace"][-2], a, *edge["left"]["interval"]])
+            or not _on_walkable_face([south[3], south[5], south[0]], [b, pin, *edge["right"]["interval"]])
+            or not _on_walkable_face(south[3:6], [pin, first])):
+        raise ValueError(f"Unsupported bridge crossing: {key}")
+
+    updated = []
+    for side, index, point, part, evidence in zip(
+            ("left", "right"), (-1, 0), (a, b), route["parts"], proof["parts"], strict=True):
+        lip = edge[side]
+        u, v = lip["interval"]
+        if (lip != dict(old["boundary"][side], interval=[u, v]) or dist(u[::2], v[::2]) < .9
+                or not evidence["reverse"] or part["faces"][index] != [lip["file"], lip["face"]]
+                or lip["digest"] != route["sources"][lip["map"] + ".json.gz"]):
+            raise ValueError(f"Changed bridge support: {key}")
+        support = [[lip["digest"], lip["file"], lip["face"]]]
+        anchors = list(evidence["anchors"])
+        anchors[index] = content_digest([point, support])[:24]
+        updated.append(dict(evidence, anchors=anchors))
+        part["points"][index] = part["trace"][index] = point
+
+    # Both tails cross the same portal before they split. Keep their original final supports.
+    # 两段路线先经过同一处地面交界再分开，各自的终点仍落在原地形面上。
+    fork = survey["fork"]
+    tail, anchors = fork["tail"], fork["anchors"]
+    if (tail["trace"][:4] != right["trace"][:4] or tail["faces"][:4] != right["faces"][:4]
+            or tail["points"][0] != b or tail["points"][-1] != right["points"][-1]
+            or tail["faces"][-1] != right["faces"][-1] or tail["joins"] or right["joins"]
+            or len(tail["trace"]) != len(tail["faces"]) + 1 or len(anchors) != len(tail["points"])
+            or anchors[8] != "c8c6cddb51e6cfae3b262ba5"
+            or any(anchors[i] != updated[1]["anchors"][i] for i in (0, -1))):
+        raise ValueError(f"Changed bridge fork: {key}")
+    route["parts"][1] = tail
+    updated[1] = dict(updated[1], anchors=anchors)
+    gap = dict(old, boundary=edge, end=a, start=b, distance=round(dist(a, b), 2),
+               height=round(b[1] - a[1], 2), horizontal=round(dist(a[::2], b[::2]), 2))
+    links = [transfer(gap, a, b, reversible_seam=True)]
+    if (content_digest([proof, old, row, updated, links]) != _BRIDGE_RETURNS.get(key)
+            or walk_meters(route["parts"]) != row["guide"]["length"]
+            or walk_relief(route["parts"], links) != row["guide"]["relief"]):
+        raise ValueError(f"Bridge return changed: {key}")
+    route["receipt"]["gaps"] = [gap]
+    route.pop("terrain", None)
+    return dict(proof, parts=updated, links=links)
+
 
 
 def _align_seam(route, proof, row):
@@ -1693,7 +1826,7 @@ def _well_door(route, row, original):
 
 def _rebuild(route, row, original):
     key = route["id"]
-    surveys = ("wellDoor", "openingSide", "passagePrefix", "branch", "stepDetour", "caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam",
+    surveys = ("wellDoor", "openingSide", "passagePrefix", "branch", "stepDetour", "caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam", "returnSeam",
                "landing", "ladder", "ladderEvents", "descent", "corridor")
     returns = row.keys() & {"returnRides", "returnClimbs"}
     if returns and (len(returns) != 1 or not row.keys() & {"ladder", "ladderEvents", "liftEvents"}):
@@ -1727,6 +1860,8 @@ def _rebuild(route, row, original):
         return rebuild_detour(route, row, original, _projected_crossing, _stone_survey)
     if "caveCrossings" in row:
         return _cave_crossings(route, row, original)
+    if "returnSeam" in row:
+        return _bridge_return(route, original, row)
     if "alignedSeam" in row:
         if "returnCoast" in row:
             prior = _align_seam(route, original, dict(row, guide=route["guide"]))
@@ -1760,11 +1895,16 @@ def _rebuild(route, row, original):
             return dict(original, links=[permit])
         return original
     if "liftEvents" in row:
-        if "liftLanding" in row:
+        if "stairDescent" in row:
+            original = _stair_descent(route, original, row)
+            row = {k: v for k, v in row.items() if k not in {"priorMeters", "stairDescent"}}
+        elif "liftLanding" in row:
             if not returns:
                 raise ValueError(f"Missing lift return: {key}")
             original = _lift_stop(route, row, original)
         _check_lifts(route, original, row)
+        if row.get("platformSequence") == _HERO_RIDE:
+            return _lever_action(route, original)
         return _return_links(route, row, original) if returns else original
     if "surveyedLeap" in row:
         return _surveyed_leap(route, row, original)
@@ -1855,6 +1995,10 @@ def register_pickups(records, catalog, featured, *, stationary=None):
         111: "e72bb90f68e300eec56a9f34a5a4094c8503da333271a0edf2016a6d6bb09b5e",
         9: "af7df71d2520af064b403424820467cf028a3ee450da769429a04ff4213a4f43",
         120: "007045adb9442fef8856e407da28cecaa3dceb4ff88e0c099462139ee049002b",
+        41: "b4ee6fdc37e16c358827dbd00d0f54cbe5ac563f7624bb1bfe2bca8c2ae2fb1a",
+        161: "f403e470adc2ca367c4777f14082d0aa6994ed89da245be670589e509bdc7565",
+        11: "9705a4f201522d49dbcbefaf64d566fbe466eb6f82214fdb9a555c9068a4ef96",
+        172: "cfc3b03732699c3851ac560568d1375e48a9329aa66f12b9844c12b09bc70e7b",
     }
     if sequences and content_digest(sequences) != rosters.get(len(sequences)):
         raise ValueError("Changed platform sequence roster")
@@ -1883,7 +2027,7 @@ def register_pickups(records, catalog, featured, *, stationary=None):
             corridor = "corridor" in records.get(key, {})
             if site["siteId"] in selected[key] or access["level"] != ("walk" if corridor else "recorded"):
                 raise ValueError(f"Ambiguous pickup: {key}")
-            if (corridor or records.get(key, {}).keys() & {"branch", "stepDetour", "returnCoast", "liftLanding"}) and access["meters"] != records[key]["priorMeters"]:
+            if (corridor or records.get(key, {}).keys() & {"branch", "stepDetour", "returnSeam", "returnCoast", "liftLanding", "stairDescent"}) and access["meters"] != records[key]["priorMeters"]:
                 raise ValueError(f"Pickup distance changed: {key}")
             selected[key][site["siteId"]] = (source["sourceId"], access)
 
@@ -2023,6 +2167,7 @@ def apply_pickup(route, stamp, proofs, row):
             allowed = kind in {"native_transfer", "stone_steps"} and not link["reverse"]
         elif "liftEvents" in row:
             allowed = (kind in {"paired_lift", "event_lift", "ladder", "map_edge"}
+                       or (kind == "switch_door" and row.get("platformSequence") == _HERO_RIDE and not link["reverse"])
                        or (kind in {"stone_steps", "native_transfer"} and "platformSequence" in row and not link["reverse"]))
         elif "groundEvents" in row:
             allowed = kind in {"native_transfer", "stone_steps", "ladder"} or (
