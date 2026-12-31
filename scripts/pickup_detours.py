@@ -139,6 +139,110 @@ def _measured_crossing(route, index, gap, survey, check_stances):
     return link
 
 
+# Each seal binds a lever, an approved lower drop and the exact pickup and source.
+# 每项摘要都绑定拉杆、经核验的低处落点、取物站位和物品出处。
+_SLUICE_DETOURS = frozenset({
+    "f77c64549d7c77f04f2de80fbb9d345c584ad3a5e63c9d061b25d4c74bf65b22",
+    "77049224aae44134c5448d79673cb04ce5de7ecf32ba123c0870eee739c65409",
+    "9fa3bc829ed1decadf36e7bc802139fe7b1033a3e8eecce64b8e6e1469cddcc9",
+    "341f05aec32cd702792636a5bf23e009cc904f87f36503f9eba11b856f48e895",
+    "bbc4d556ed7dc35d49c23786702a0af0936394ff1bd751d9a93537eac687144f",
+    "6089c4c00a868f13e9ba00ae5b90fc42dbaa7e9cba7490a56b45f30b3b3af019",
+    "b26171291cf5593da2153a64077378a30bb4f0b710a0bdfd2048348a3de89345",
+    "a56afa44fabf6d385cbcb21121f46ae6b82685b17650b5af71dd0c8d4f409f02",
+    "437ddbe7f5eec10e409779dfac40b7b79367e982fd680d254a238f132d4f652c",
+    "b043ae0e3380767d92c8bd43c90f613eb88d8a0b313a12b86849daf124c28bce",
+    "a4182a2a43241b936d8a3f17e0d2c1de5f390a8d3f49fd12b4d36e9c2764826e",
+    "16f7e1442d9da6b38c73d1616d0f5c05653ce1c2c8842532277155ff159cdd64",
+    "bc8067844d549945c62c563b536d3493b94ca4be9d0d5be69f3a33e47ad155d1",
+    "fc62cabe06cf5de6c29bf0a7bf69f83455db2608bd79448443284052e17e4a24",
+    "49efc93e44b6c74481fe55363396cfaccc0ba18413add818fd97d903a6829582",
+    "6deed79dbc84b2f92aad1b65120dce2f51c182952c560e4bf086db0fe2eaa1e8",
+    "544b01335b7049c501b9be8bb3c68c740527c49844993b22623da96c89bebf3c",
+    "e565f006a0976dbe78f8294f4fd5fa47c93df4db850e43c6d53be35f2874f7cd",
+    "7712f3277b3802da82d0c661329262dbfeada7bee8c72a19873ebcd035102aa3",
+    "51a63ac3229c9a55790bff8b17b6251a806a04fc33ed42353f06ea04d9c1236c",
+    "60a939f02c54db74a7899465f7cf127e70766913e046e5a8c3b40747b55f4249",
+    "0edd363de860f6f4b43cc5102103b8b97f742789d72df4aba480c204e73d844b",
+    "b908cd0bd696eefeda63f4e94665851e6d56c5884070ab0a05ccda754a2259e3",
+    "f7e351d0088a40a0fed8f9f062ff0975ab55245e5484267ab478945843db567c",
+    "957be50ca22ce15850f084a91b5692dcde38414f3417e7d66cd5c31c8dc12a51",
+    "4320821bde754137c022992ccbf3e68dbd032725e393fad764290bdba3c112d2",
+    "ad2edef497f422c6fe3a107a2d1b9423eb1be3eff1667867221f5fedb691256d",
+    "2994af69ebe035b7c9467a3cf7dc9faf2c87ef328f9bc15367c163a6ce4ad031",
+    "af193156162f2db931f7cfe5bc5028236f60d71725b02f4e6db692c4d3acfad4",
+    "c010ad2921f71bd2097b4f71e9916890a0563425c058ac3f6dafc838b27b0e59",
+    "bc36665b9eba3ef2b699a60bb389076b9241f6ec58ea1ada866d649629e9a9b3",
+})
+
+
+# Enemy encounters use their existing floor and trigger after the ladder.
+# 长梯上方的遭遇沿用原来的触发区域和站位。
+_SLUICE_TRIGGERS = {
+    "walk-11558dab66c2dc": "b2224a5fb606138154a301553820c44549c50b182b2c2e05e27e37433ce6a30e",
+    "walk-14364c6cc05cbb": "fbaf26a02485174a122ac9df744abe9b451006e52d34753ea03d1f954d194d09",
+    "walk-35396c970d8a68": "6a4c9a7ad8f8902a2d3b329aadfaef15d30763fb1a03f782a605338ce11c7bba",
+    "walk-4c0d11a0160ca3": "43d1cf78a14426ba1ae1140d2efb1cf17ebad6c7fe88748f579db70699f3b1f4",
+    "walk-9ba01a1ed080c2": "f21ee6a3592055a068d716852a46237aff7e6adb67962935471826fe37330528",
+    "walk-a593295d9a2260": "62283df8daf64a59eac0c122956d4f7e5bddcdab66e140a8c7b52b64006d0a17",
+    "walk-bb2e7f813a7152": "a2d2ab5c1f02003db4b2a71a4157710887cf58b1e74e4d8a46a21660e056f86b",
+    "walk-f1ce7b789d1a66": "deec689b93d908e7e954e149a883a6bdecfb70d84464926acf2a8f4ec859f69b",
+    "walk-faad013f0b4ee2": "7f71d3bbbf73427f5b5efb1e61838cd4c79e14c4c5b878f1d0c5a1661dd804ea",
+}
+
+
+def _sluice_trigger(route, row):
+    key = route["id"]
+    trigger = route["receipt"].get("trigger")
+    expected = _SLUICE_TRIGGERS.get(key)
+    if not expected:
+        return not trigger
+    return (content_digest(trigger) == expected
+            and row["sites"] == {trigger["sites"][0]: trigger["source"]}
+            and row["guide"]["steps"][-1] == route["guide"]["steps"][-1]
+            and row["guide"]["labels"][-1] == route["guide"]["labels"][-1]
+            and row["stepDetour"]["parts"][3:] == route["parts"][3:]
+            and route["parts"][-1]["points"][-1] == trigger["stand"])
+
+
+def _sluice_links(route, prior, row, check_stances):
+    """Retain the lever action through the first sluice and the optional climb beyond it.
+    从第一道门前的拉杆到穿门之间必须按顺序走。通往上层时沿用原来的长梯。
+    """
+    key, detour = route["id"], row["stepDetour"]
+    steps, parts, anchors = detour["steps"], route["parts"], detour["anchors"]
+    tile = "m42_02_00_00"
+    # A shared stone before the gate must not let a shorter route skip the lever.
+    # 门前的石地也通往别处。穿过闸门后才能在不同取物路线之间转向。
+    stop = detour["sluice"]
+    if (content_digest([key, row]) not in _SLUICE_DETOURS
+            or route["origin"] != "grace_shadow_realm_ruined_forge_starfall_past"
+            or len(prior) != len(steps) or len(steps) not in (2, 3)
+            or any(anchors[1]) or not 0 < stop < len(anchors[2])
+            or any(anchors[2][:stop]) or not anchors[2][stop]
+            or prior[0]["stones"] != steps[0]["stones"] or prior[2:] != steps[2:]
+            or prior[1]["transition"]["edge"] != 1703 or steps[1]["transition"]["edge"] != 1659
+            or steps[1]["transition"]["map"] != tile or steps[1]["transition"]["flags"] != [20, 52]
+            or route["sources"] != {tile + ".json.gz": steps[1]["transition"]["digest"]}):
+        raise ValueError(f"Unregistered sluice or shifted crossing: {key}")
+    lever = steps[0]["stones"]
+    if (lever["part"] != "AEG449_011_0500" or lever["starfall"] != 1
+            or lever["kind"] != "lever" or lever["map"] != tile or lever["faces"] != [714, 714]
+            or lever["departure"] != steps[0]["end"] or lever["legs"][-1]["point"] != steps[0]["start"]):
+        raise ValueError(f"Wrong sluice lever: {key}")
+    survey, = detour["surveys"]
+    links = [transfer(steps[0], parts[0]["points"][-1], parts[1]["points"][0]),
+             _measured_crossing(route, 1, steps[1], survey, check_stances)]
+    if len(steps) == 3:
+        ladder = steps[2]["ladder"]
+        if ladder["entity"] != 42021582 or ladder["scene"] != tile or ladder["up"] is not True:
+            raise ValueError(f"Wrong sluice ladder: {key}")
+        links.append(transfer(steps[2], parts[2]["points"][-1], parts[3]["points"][0]))
+    if any(not link["forward"] or link["reverse"] for link in links):
+        raise ValueError(f"Unexpected sluice return: {key}")
+    return links
+
+
 def rebuild_detour(route, row, original, check_stances, check_stone):
     """Rebuild a path through lower ledges without opening an original one-way return.
     经较低的岩沿重建步行路径，保留原有单向限制。
@@ -147,12 +251,14 @@ def rebuild_detour(route, row, original, check_stances, check_stone):
     receipt = route["receipt"]
     prior = receipt["gaps"]
     steps, parts = detour["steps"], detour["parts"]
+    sluice = "sluice" in detour
     jump = any(g["reason"] == "stone_steps" for g in steps)
     if (not original["canDepart"] or not all(link["forward"] for link in original["links"])
             or not all(p["reverse"] for p in original["parts"]) or not prior or not steps
             or len(steps) + 1 != len(parts) or len(parts) != len(detour["anchors"])
-            or any(g["reason"] != "native_transfer" for g in (prior if jump else prior + steps))
-            or any(receipt.get(k) for k in ("trigger", "walls", "locks", "portcullis", "crossMap", "approachOnly"))
+            or (not sluice and any(g["reason"] != "native_transfer" for g in (prior if jump else prior + steps)))
+            or (not _sluice_trigger(route, row) if sluice else receipt.get("trigger"))
+            or any(receipt.get(k) for k in ("walls", "locks", "portcullis", "crossMap", "approachOnly"))
             or route["guide"]["length"] != row["priorMeters"] or route.get("fieldVerified")
             or route.get("returnParts") or route.get("retrace")):
         raise ValueError(f"Unregistered low crossing: {key}")
@@ -178,7 +284,9 @@ def rebuild_detour(route, row, original, check_stances, check_stone):
                    joins=sum(len(p["joins"]) for p in parts))
     revised = dict(route, receipt=amended, guide=row["guide"], parts=parts, sources=sources)
     narrowed = False
-    if jump and bypass:
+    if sluice:
+        links = _sluice_links(revised, prior, row, check_stances)
+    elif jump and bypass:
         gap, = steps
         survey, = detour["surveys"]
         check_stone(revised, 0, gap, survey)

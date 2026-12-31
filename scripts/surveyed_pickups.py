@@ -605,6 +605,9 @@ def _projected_crossing(route, index, gap, event):
 # Verified crossings can be shared by routes that land on the same two faces.
 # 只有起落地形面完全相同的路线才能复用已核验的动作。
 _STONE_SURVEYS = LANDING_SURVEYS | frozenset({
+    "1398600811768f3bb331269d833b6e751e06a68690a45df1604beddd617076bf",
+    "4be69c1a8d9dd71b0fd36464e3082b9bc1c000fbb31db96581c54c7a2c39b4e4",
+    "a8292315acb8a1fbdbbf73849dd661bcb7cc9b2f101dfcc38578eb784d05a6ca",
     "ca941e7aa7986d99afc459aa4fa84087a08d891fccb9112a70971dae7c108c7f",
     "4444408d0224f1623a71767bbf55941e906eea9527ce6c8c8f08b94b011944e6",
     "a8cfaca0b22c21a1dfa2468219c854972eb8d47d551ec974f89d577eb6f0c6bf",
@@ -754,6 +757,20 @@ _STONE_SURVEYS = LANDING_SURVEYS | frozenset({
 })
 
 
+def _stone_face(route, tile, file):
+    """A changed exterior can keep its old mesh name. The survey still binds the changed file.
+    变化后的室外地块可能保留旧网格名。测量凭据仍须绑定变化后的地形原件。
+    """
+    name = "m" + file[1:12]
+    if tile == name:
+        return True
+    if (tile[:4] not in ("m60_", "m61_") or not tile.endswith("_10")
+            or name != tile[:-2] + "00" or route["receipt"].get("variant") is not True):
+        return False
+    variants = [key for key in route["sources"] if key[:10] == tile[:10] and key[11:] == "0.json.gz"]
+    return variants == [tile + ".json.gz"]
+
+
 def _stone_survey(route, index, gap, survey):
     """Bind the measured action to both adjacent faces and the displayed crossing.
     按实测记录核对两端的地形面及交给玩家的衔接提示。
@@ -795,7 +812,7 @@ def _stone_survey(route, index, gap, survey):
             or a != left["points"][-1] or b != right["points"][0]
             or directions != cue[3:7] or not cue[4] or not cue[5]
             or any(type(n) is not int or n < 0 for n in offsets)
-            or any("m" + name[1:12] != tile for name, _ in ends)
+            or any(not _stone_face(route, tile, name) for name, _ in ends)
             or faces != stones["faces"]):
         raise ValueError(f"Invalid stone landing: {key}")
     length = 0
@@ -1603,6 +1620,9 @@ def register_pickups(records, catalog, featured, *, stationary=None):
     shared = {key: row for key, row in records.items() if "passagePrefix" in row}
     if shared and content_digest(shared) != "69dd4bc64f83d05d92cefd74f8ecfd969f94b4939fb3344b194224d52849859d":
         raise ValueError("Changed pickup roster on shared passages")
+    sluices = {key: row for key, row in records.items() if "sluice" in row.get("stepDetour", {})}
+    if sluices and content_digest(sluices) != "d8468dbbc3d27b0941f72fbca3ea7292426dd6e6dd1dff10a32c43fd2db9e705":
+        raise ValueError("Changed Starfall sluice roster")
     selected = defaultdict(dict)
     for source in catalog["sources"]:
         for site in source["sites"]:
@@ -1742,7 +1762,8 @@ def apply_pickup(route, stamp, proofs, row):
         elif "branch" in row:
             allowed = kind in {"native_transfer", "stone_steps", "ladder", "switch_door"} and not link["reverse"]
         elif "stepDetour" in row:
-            allowed = ((kind == "stone_steps" and link["reverse"] == ("returnLeap" in gap or "returnSlope" in gap))
+            allowed = ((kind == "ladder" and "sluice" in row["stepDetour"] and not link["reverse"])
+                       or (kind == "stone_steps" and link["reverse"] == ("returnLeap" in gap or "returnSlope" in gap))
                        or (kind == "native_transfer" and gap["transition"]["flags"] == [20, 20 if link["reverse"] else 52]))
         elif "caveCrossings" in row:
             allowed = kind in {"native_transfer", "stone_steps"} and not link["reverse"]

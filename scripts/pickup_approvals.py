@@ -1076,6 +1076,12 @@ PAIRED_JUMPS = frozenset({
 # Replacements for archived bidirectional edges allow only the tested descent.
 # 若存档中的双向断口改用实测跳落，就只批准已经通过核验的下行方向。
 SURVEYED_DESCENTS = REPLACED_PAIRS | frozenset({
+    "103bb55a75264b70c83692179af590ba987c8da5d9e9881e5bebaafbdd2eb3ef",
+    "4d9281f1e86f14f12d6afa831527c194fa88c281914780fee7e33dcb721829a8",
+    "70c482ecc0e21b477e62b7edc9559760ff4e0d2af64c7d9ee56c213a423c2641",
+    "84f23b13d722b283d5c9afb91b9a309efcfeee5b51cc8e5e296279068696b50b",
+    "9a16239420e30a942ced1c72a00c85c33f55a2c23adcd483bd8750e59aead3d8",
+    "9d6998ea494ddd482bdcc885080364934e6ca3b4298452a2c799fde5510df06a",
     "002c9d2609bf8a6f66646f01702d758041db391551155f5d04de2c11bfbd6b7b",
     "00c20fc13b861fb2d6297ab1af8d482157a35865a8d63ab3d60bfc3f190e9b4b",
     "065051b8ad35da144d8d343d7d2da1cb20e0629be8a1e2afdf2ea09971459f96",
