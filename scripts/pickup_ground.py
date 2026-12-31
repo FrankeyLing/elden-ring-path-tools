@@ -4,6 +4,7 @@
 
 from scripts.connection_proofs import walk_meters, walk_relief
 from scripts.snapshot_reader import content_digest
+from scripts.pickup_moat import HIGH_BANK, TUNNEL
 
 
 # Pin the common survey and the exact branches it reaches, separately from the edition digest.
@@ -36,6 +37,14 @@ def rebind_origins(records, starts, routes, notices):
     原起点沿原有的有向实线接入新起点，旧行程仍可从原赐福出发。
     """
     for key, row in records.items():
+        if "moatBranch" in row:
+            # The high bank was never reachable on foot. Keep its registered directions separate.
+            # 高岸原先只有分段指引。替换低处步道时不更改高岸的通行条件。
+            if (starts.get(key) != HIGH_BANK or row["priorOrigin"] != HIGH_BANK or row["origin"] != TUNNEL
+                    or key in notices or "survey" not in row):
+                raise ValueError(f"Invalid moat departure: {key}")
+            starts[key] = TUNNEL
+            continue
         if "groundApproach" not in row:
             continue
         if (starts.get(key) != row["priorOrigin"] or row["priorOrigin"] != _RIVER

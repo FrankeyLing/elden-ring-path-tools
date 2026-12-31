@@ -126,7 +126,7 @@ def iter_walks(root: Path, starts: dict, guides: dict, snapshot: str, expected=N
         # Read the frozen route under its old grace, then pack the new approach with its true neighbours.
         # 按原赐福核对冻结路线，再按新赐福将同一入口的步道放入同一分包。
         pickup = restrictions.review.pickups.get(key, {}) if restrictions else {}
-        source_origin = pickup["priorOrigin"] if "groundApproach" in pickup else origin
+        source_origin = pickup.get("priorOrigin", origin)
         raw = canonical_bytes(crossings[key]) if crossings and key in crossings else read_walk(
             root, key, source_origin, snapshot, guides)
         if expected is not None and key in expected and digest(raw) != expected[key]:

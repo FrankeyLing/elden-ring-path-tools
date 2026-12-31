@@ -17,6 +17,7 @@ from scripts.pickup_branches import rebuild_branch
 from scripts.pickup_arcade import rebuild_arcade
 from scripts.pickup_floors import rebuild_floor
 from scripts.pickup_ground import rebuild_approach
+from scripts.pickup_moat import rebuild_moat
 from scripts.snapshot_reader import content_digest
 
 
@@ -2221,7 +2222,10 @@ def register_pickups(records, catalog, featured, *, stationary=None):
               if any(event["action"] == _FIRST_STAIR for event in walks[key]["groundEvents"])}
     if stairs and content_digest(stairs) != "2018a846c57737e58c25a067ac6b8bb5dd2154e8189250afe964610b2712273d":
         raise ValueError("Changed Belurat stair descent")
-    if walks and content_digest(walks) != "ca1e9f289abb490cbc7ab1ef06e12764c986ee22774a0c0908db5b53553ec5e7":
+    if walks and content_digest(walks) not in {
+        "ca1e9f289abb490cbc7ab1ef06e12764c986ee22774a0c0908db5b53553ec5e7",
+        "37b13abe2e48df8251c5b4c92a0cc2915fdad46fafd280dce95d5b1c1e2cacb4",
+    }:
         raise ValueError("Changed measured stone walks")
     sluices = {key: row for key, row in records.items() if "sluice" in row.get("stepDetour", {})}
     if sluices and content_digest(sluices) != "d8468dbbc3d27b0941f72fbca3ea7292426dd6e6dd1dff10a32c43fd2db9e705":
@@ -2272,7 +2276,7 @@ def register_pickups(records, catalog, featured, *, stationary=None):
         elif fixed:
             raise ValueError(f"Featured pickup binding changed: {key}")
         for _, access in sites.values():
-            if "groundApproach" in row:
+            if "groundApproach" in row or "moatBranch" in row:
                 if (access["origin"] != row["priorOrigin"] or access["meters"] != row["priorMeters"]
                         or "survey" not in row):
                     raise ValueError(f"Pickup departure changed: {key}")
@@ -2352,12 +2356,14 @@ def apply_pickup(route, stamp, proofs, row):
     """
     key = route["id"]
     check_connection(proofs[key], stamp, route)
-    prior = row["priorOrigin"] if "groundApproach" in row else row["origin"]
+    prior = row.get("priorOrigin", row["origin"])
     if stamp != row["original"] or route["origin"] != prior:
         raise ValueError(f"Pickup source changed: {key}")
 
     if "groundApproach" in row:
         proof = rebuild_approach(route, row, proofs[key])
+    elif "moatBranch" in row:
+        proof = rebuild_moat(route, row, proofs[key])
     else:
         rebuild = _return_step if "returnStep" in row else _rebuild
         proof = rebuild(route, row, proofs[key])
@@ -2371,7 +2377,9 @@ def apply_pickup(route, stamp, proofs, row):
     # 原有和重建的接续凭据都交给分包程序复验。步行只接入已经核实的地面衔接。
     for gap, link in zip(route["receipt"].get("gaps", ()), proof["links"], strict=True):
         kind = gap["reason"]
-        if "measuredFloor" in row:
+        if "moatBranch" in row:
+            allowed = kind == "map_edge" and link["reverse"] and "subedge" in gap and gap["frameRow"] == 219
+        elif "measuredFloor" in row:
             allowed = kind == "stone_steps" and not link["reverse"] and not proof["canDepart"]
         elif "arenaExit" in row:
             allowed = kind == "encounter_gate" and link["reverse"] == ("returnArena" in row)

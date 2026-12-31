@@ -68,7 +68,7 @@ node 工具测试/运行.mjs ../tools
 
 ## 离线安装
 
-安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a118` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
+安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a119` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
 
 ```powershell
 python -m venv .venv
@@ -110,6 +110,8 @@ $candidate = Join-Path $root $path
 
 同一处赐福可以通往多个传送落点。审核目录的 `sharedPaths` 可在赐福编号下按顺序列出多组记录，每组使用独立的地面锚点和编号。制图工具会先在组内核对轨迹和岔路，再将各组编号转换成同一份索引中的位置。劳弗古遗迹下层的同一物品在两个场景中都有记录，因此工具会分开核对两份轨迹，保留原来的取物链接。
 
+从亚基尔湖北方和习战者的破屋出发，玩家可以分别跳到低约 14.2 米和 11.6 米的石台上。工具会逐条核对两处石台上 6 个取物点的来源、落脚位置和动作方向。玩家可以在同一处石台上往返，但不能沿原路跳回崖顶。
+
 贝瑞特监牢下层的 15 条取物路线共用第一处楼梯。工具会核对原始路线、动作顺序、坍塌事件和触发区，再把楼梯完好的条件登记在上层台阶到下层落脚点之间。只有跨过这一步才需要确认，反向上楼始终不通。楼梯坍塌后，玩家可以从下层取物点继续步行。
 
 如果取物攻略前段的跨步或踏石路线尚未核实，工具可以单独登记末段的步道。审核时要核对每个取物点的原始站位、出处和双向地面记录。玩家到达这片地面后就能在已接通的地点之间步行，但从赐福出发时，攻略会保留前段的通行提示。
@@ -119,7 +121,7 @@ $candidate = Join-Path $root $path
 已有完整地图和步行资料的安装目录可以用来制作静态分包。打包器按赐福起点分组，并把超过目标大小的单条路线独立装包。制作网页试装版时，先按[目录制作说明](catalog/)生成 `catalog.json`。打包器会核对三个输入文件的内容摘要，把目录压缩后写入清单，并登记解压后的准确字节数。
 
 ```powershell
-& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.120 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
+& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.121 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
 ```
 
 要提供折返与岔口预览，制作人员须按[路线核验说明](itineraries/)准备精选路线和连接证据。制作岔口时须输入同版的实测过点表及已核准的文件摘要，工具会核对玩家绕开障碍时经过的位置。打包器会逐条比对原路摘要、地形锚点和换层方向。
