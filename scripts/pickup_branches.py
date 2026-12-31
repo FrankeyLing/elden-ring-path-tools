@@ -121,6 +121,57 @@ _APPROACH = {
 }
 
 
+# A turn borrows the exact approach to a signed landing. The final span stays on its floor.
+# 取物支路沿原赐福路线抵达已核准的落脚点，从此处到终点始终走在同一片地面上。
+_PASSAGE_TURNS = {
+    "grace-73ac17329dcb8c": ("m22_00_00_00", {
+        5: "34500ba23829d36003664a194e8111464fbbe363eb057ee2ba8b82bc8571fb8e",
+        7: "1e5738d5c833b4e3dcac47359526884d6350dadf45dcc28fb81d88d5e44ca404",
+        8: "9df1b8b781e4444dac2048a138d09f9e31dc08da10c4d54a9305b5bc3bf56e78",
+        9: "c31e7acdb5f121b86cc63f274e71a87aa74792237f9811be89324f46687fc921",
+        10: "f70b51a4da3660b2178fff4b35394edffc8e4552aa1fb5b759414ea995ce0ed2",
+    }),
+}
+_PASSAGE_BRANCHES = frozenset({
+    "015c33f5d9ba82e5be31678593b4ccc296671969699bff8880be735594b4af6e",
+    "0ae77dee13abef90d954707866b271d9708002b9f7eca10f743b7d1e4259ea88",
+    "0cebaaa0458721c37f092f29b0b33af09fc7f5eb1c9b7c472a5ca5d06c2da940",
+    "113e67223dc43e13d89495c58e61efe1954cb87ba5ab078b257fbec20febae93",
+    "1174ff8e17ec8c2085a3df65060f539fd0232687f805a95b2aa08c0c8904c01b",
+    "12df071a8e4916997b72ce4582f84227053b0730417af7a72a0b971d71fef62e",
+    "1753a4e0a6d125da8dfd96021273e824ef1cd346ccb94272e23def272938a3fb",
+    "1ef491562e1a6ea20410ac87123f899141c1a06d0f2cbf2669938a9637a999cb",
+    "20aca1d092bcfb7311c75e96282249b9ae14477e3cd147fa2673b05d13c91f6b",
+    "2ec63abe8ebd1a6ce2cc1badbd9c5d6d066b5fb0cb318fcb8096e70e2ce316be",
+    "36df5c1f7bc1aeeaec7aee00468d3efbbedff1899e520794eaf3a09fed13b6fa",
+    "4e86d407a8f4fe2a4838a9446905f67508a937c40d2a0144d4c8b2e6985a5f52",
+    "4f455d646538dc34ea814b183aef4cea87e231a2e2b261f7786775cf5f101d7c",
+    "601c19467c9c56df6bdcf6e3505b708207c9e9129d259f8d157c3e9e63f109ca",
+    "77782bb20822e3f81a8db846aa268ef452d43c0ec876e2b3ee7bea557b8b3ed3",
+    "7d4b1b6f8527246fd843f70600905bfdca33ee35842481e6e494ed23c6bd4bff",
+    "89c1c311d4878ce72301f69e44b8c3d532e28eb7bad9256b3f2cfc88a762ec3a",
+    "92b1cdd3c1bb33dc19e1d319383a2facf1fb6b75fe0a25d471f8e119ce20894a",
+    "a21971bdb9f44af3cc072b953320bd8fd4a0f67e4f67310b7697f837a5bfa029",
+    "a9c34ec358afd6bbe87bc30eb9faf71659cd19e0e88c2333d01d26ebb2c81668",
+    "af08ad327db9c696f994d9a3a8a0ea3172885a84cfffe7892b7bb8c67f984f68",
+    "b13490bec95b06840e044687c184cb075cc5925bb7ba231b594dfbba5473e928",
+    "b592446d93e15dc8f1014da690f969d5ccfd44b91b210f691f55918920e897c5",
+    "b63c889aeb7f80740d084dcade31b4187e9bc489ba875efa1620c6c09f83ed6d",
+    "b87d8ec0cc830d555140cd430755235acfe053b7fa435812939b13d7f47d1849",
+    "befed2c2ac64360cc6e5152b4af463794fea430605b7720873327a8e942e634f",
+    "c77ae33258e6ae0981c614d3b09cdcf2d8bc3e8747f3237b9599b5d01b17bc59",
+    "d81b1837634f6eca20a073c11c932a53ee57c4017485539793b9f25a176d8a03",
+    "ded8a8baf76d62040de99096a60d65b0b249b59c2a6649bb13c987a4462b2461",
+    "e335c450ed150f8f5108cd54426db67f861728fe29d0fdfed84cbf53842d1012",
+    "e9cdaddb435fe8c348599ad5c8ca7769e43153897f5b8a3a7f731a79555a868f",
+    "f116afdb9d8f7971438a63d3f63f1d462b02ab0a135f3f513c5bfbaa75ed43b8",
+    "f184abe5584194c27f87be65296ce83caaf0447860017f692e5c75e006fb68db",
+    "f30251661d3bc445a2efff949088c4cd9da78231d14864244fc99ca77bcb7918",
+    "f694a8da8c58dc947dd034598006936620e02c1aa6a9869a2a38fec0fd6a9b7c",
+    "fcefe6567385b7398d3c03cf2bdb3eb8c0e6c6d83fa45407530e4c9c9dbcf2a3",
+})
+
+
 def _action(gap):
     if gap["reason"] == "ladder":
         return gap["ladder"]["entity"]
@@ -135,7 +186,9 @@ def rebuild_branch(route, row, original):
     key = route["id"]
     receipt = route["receipt"]
     sewer = route["origin"] == _ROADSIDE
-    roster = _SEWER if sewer else _APPROVED
+    branch = row["branch"]
+    passage = branch.get("passage")
+    roster = _PASSAGE_BRANCHES if passage else _SEWER if sewer else _APPROVED
     if (content_digest([key, row]) not in roster or route["origin"] != row["origin"]
             or not original["canDepart"] or not all(link["forward"] for link in original["links"])
             or all(link["reverse"] for link in original["links"]) or route.get("fieldVerified")
@@ -143,15 +196,24 @@ def rebuild_branch(route, row, original):
             or any(receipt.get(k) for k in ("trigger", "walls", "locks", "portcullis", "crossMap", "variant"))):
         raise ValueError(f"Unapproved pickup branch: {key}")
 
-    branch = row["branch"]
     parts, anchors, gaps = branch["parts"], branch["anchors"], branch["steps"]
-    approach = _PIPE[:len(gaps)] if sewer else _APPROACH[route["origin"]]
+    if len(gaps) + 1 != len(parts) or len(anchors) != len(parts):
+        raise ValueError(f"Unexpected pickup spans: {key}")
+    if passage:
+        floor, turns = _PASSAGE_TURNS[passage]
+        stamp = content_digest([passage, route["origin"], parts[:-1], gaps,
+                                parts[-1]["faces"][0], parts[-1]["points"][0], anchors[-1][0]])
+        if (turns.get(len(gaps)) != stamp or receipt["map"] != floor or receipt["endMap"] != floor
+                or not anchors[-1][0] or not all(p["reverse"] for p in original["parts"])):
+            raise ValueError(f"Unverified pickup turn: {key}")
+    else:
+        floor = "m35_00_00_00" if sewer else "m60"
+        approach = _PIPE[:len(gaps)] if sewer else _APPROACH[route["origin"]]
     if sewer and gaps[0]["reason"] == "ladder":
         approach = _EAST[:len(gaps)]
         if parts != route["parts"] or any(gap.get("forwardOnly") is not True for gap in gaps[1:]):
             raise ValueError(f"Unconfirmed pipe jump: {key}")
-    if (tuple(map(_action, gaps)) != approach
-            or len(gaps) + 1 != len(parts) or len(anchors) != len(parts)):
+    if not passage and tuple(map(_action, gaps)) != approach:
         raise ValueError(f"Unexpected pickup actions: {key}")
     for end in (0, -1):
         if (anchors[end][end] != original["parts"][end]["anchors"][end]
@@ -165,13 +227,12 @@ def rebuild_branch(route, row, original):
             or row["guide"]["length"] != walk_meters(parts)
             or row["guide"]["relief"] != walk_relief(parts, links)):
         raise ValueError(f"Invalid pickup branch: {key}")
-    floor = "m35_00_00_00" if sewer else "m60"
     floors = []
     for part, stops in zip(parts, anchors, strict=True):
         faces = part["faces"]
         joins = [i for i, (a, b) in enumerate(zip(faces, faces[1:])) if a[0] != b[0]]
-        if sewer:
-            aligned = all(mesh.startswith("n35_00_00_00_") for mesh, _ in faces)
+        if sewer or passage:
+            aligned = all(mesh.startswith("n" + floor[1:] + "_") for mesh, _ in faces)
         else:
             aligned = all(mesh == "n60_39_54_00_395400.hkx" for mesh, _ in faces)
         if (len(stops) != len(part["points"]) or part["joins"] != joins or len(part["trace"]) != len(faces) + 1
@@ -215,6 +276,16 @@ def index_outlets(records, catalog, rules):
     """Keep helper routes scoped to the same unrestricted one-way approaches.
     辅助轨迹只在同一起点、没有额外门槛的单向取物路线中查找。
     """
+    for key, row in records.items():
+        passage = row.get("branch", {}).get("passage")
+        if not passage:
+            continue
+        # Keep the exit conditional on an exact turn. Never manufacture a reverse jump.
+        # 出口必须匹配已核准的转向点，不能把跳落反向当作上行。
+        if (rules.get("returnVia", {}).get(key) != [passage] or key not in rules["oneWay"]
+                or any(name in rules.get(kind, {}) for name in (key, passage)
+                       for kind in ("gates", "terrain", "thresholds", "returns"))):
+            raise ValueError(f"Changed pickup passage exit: {key}")
     outlets = [(key, row["outlet"]["via"]) for key, row in records.items() if "outlet" in row]
     if not outlets:
         return

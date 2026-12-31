@@ -1008,6 +1008,44 @@ _WHEEL_PICKUPS = frozenset({
 })
 
 
+# The same platform can serve multiple heights. Bind the precise exit, including the jump.
+# 同一平台可以通往不同高度，须把离开平台的跳跃和落脚处一起核对。
+_MOVING_EXITS = {
+    "04aad937526fc2a4722835f763181beb3c6a1c64d58982422c914fbf466b6058":
+        ("m30_05_00_00", "cryptRide", "c003e228a4382a7f9b6964e6"),
+    "71e8f7f03822c9bfe5efa7b501ac2ad65bb4134f679ca14213d1a58c75de50af":
+        ("m32_01_00_00", "limgraveLift", "7a443219b340f85bbc582b5b"),
+    "c7b5591f4f97299fbdfbaceb4fd42497312bc9bfde0e79ba5434025a8df56f18":
+        ("m32_01_00_00", "limgraveLift", "b9e34c9319a205d4015de28f"),
+    "063a401f0708871264cd85a21514add3bee383152ec26494a5afc74b8da26b62":
+        ("m40_01_00_00", "spikeCeiling", "18281f79f7c165b7b53b02e2"),
+    "a57a4af0a857e154f1fb2ca5294257a50402ca6aba1b26e879946a31413343bc":
+        ("m40_01_00_00", "spikeCeiling", "33d417f50e479033d66a16ed"),
+    "34e3b73a98366d85fdcc2b5c2cda3e60a4eb5b89e93b507e63f14c7c71d80315":
+        ("m40_01_00_00", "spikeCeiling", "4af25b2cb223bc1ac73426e8"),
+    "f07fd22dd9ab05adb27423492ba4eab5076ce536170263a9a4dd9ead076c8b07":
+        ("m30_06_00_00", "crystalLift", "9d7f1e7752045c4f5a10d88d"),
+    "ee928ce0082b7f455375f8655a8756855674465037270de8a83ebbee288f8f56":
+        ("m30_01_00_00", "impalerFloor", "d1228c55711ff616cc3c5a84"),
+    "d490f47663f66f72b45e69d48d9b3e2496c7d1a6ea66b46efea595502ed99487":
+        ("m30_07_00_00", "crystalLift", "e7e98d8f7017c4bfad6ea05e"),
+}
+
+
+def _moving_exit(route, proof, row, gap, cue, record):
+    receipt, key = route["receipt"], route["id"]
+    mechanism = gap["mechanism"]["kind"]
+    sequence = ["ladder", "event_lift"] if mechanism == "spikeCeiling" else ["event_lift"]
+    exit_id = content_digest(gap)
+    landing = proof["parts"][-1]["anchors"][0]
+    if (_MOVING_EXITS.get(exit_id) != (receipt["map"], mechanism, landing)
+            or record != {"movingExit": exit_id} or any(link["reverse"] for link in proof["links"])
+            or [step["reason"] for step in receipt["gaps"]] != sequence
+            or row.keys() != {"original", "origin", "sites", "guide", "liftEvents"}
+            or cue[3:7] != gap["directions"] or cue[4:6] != [gap["detail"], gap["cue"]]):
+        raise ValueError(f"Changed moving platform exit: {key}")
+
+
 def _check_wheel(route, proof, row, gap, cue):
     """The paddle only descends. The cemetery exit uses a separate grace walk.
     这块踏板只供下行。墓地出口借用通往杜鹃教堂的另一段步道。
@@ -1021,6 +1059,93 @@ def _check_wheel(route, proof, row, gap, cue):
         raise ValueError(f"Unverified cemetery paddle: {key}")
 
 
+# Each stop is an existing edge on the original floor. The rider never crosses the shaft on foot.
+# 停靠点取自原有地面的边界，升降井内的位移不计入步行。
+_LIFT_STOPS = {
+    13002512: (1, 2, [-170.1795, -44.023, 203.5445]),
+    13002517: (1, 8, [-69.096, -50.0, 507.6379]),
+    11002526: (0, 2, [-199.7362, 20.55, -362.6774]),
+    11052526: (1, 2, [-199.9087, 20.55, -362.7357]),
+}
+
+
+def _lift_stop(route, row, proof):
+    """Trim the shaft end of one trace and keep every intervening floor and seam.
+    只从井口一端截短原始轨迹，沿途地面和接缝都必须保留。
+    """
+    key, receipt = route["id"], route["receipt"]
+    gaps, plan = receipt["gaps"], row["liftLanding"]
+    side, cut, display = plan["side"], plan["trim"], plan["display"]
+    if ([g["reason"] for g in gaps] not in (["paired_lift"], ["paired_lift", "ladder"])
+            or row["priorMeters"] != route["guide"]["length"] or side not in (0, 1)
+            or set(plan) != {"side", "trim", "display", "anchors"} or not proof["canDepart"]
+            or any(receipt.get(k) for k in ("variant", "crossMap", "trigger", "walls", "locks", "portcullis"))):
+        raise ValueError(f"Unexpected lift approach: {key}")
+    ride = gaps[0]
+    mark = ride["landmarks"][side]
+    part = route["parts"][side]
+    path, trace, joins = part["faces"], part["trace"], part["joins"]
+    keep = slice(cut, None) if side else slice(None, -cut)
+    anchor = trace[keep][0 if side else -1]
+    if (_LIFT_STOPS.get(mark["entity"]) != (side, cut, anchor)
+            or anchor[1] != ride["start" if side else "end"][1] or len(path) <= cut
+            or len(path) + 1 != len(trace) or not display or display[0] != 0
+            or display[-1] != len(path) - cut or display != sorted(set(display))
+            or any(j <= cut if side else j >= len(path) - cut for j in joins)):
+        raise ValueError(f"Unreviewed lift stop: {key}")
+    retained = trace[keep]
+    part.update(faces=path[keep], trace=retained, points=[retained[n] for n in display],
+                joins=[j - cut if side else j for j in joins])
+    receipt["count"] -= cut
+    ride["start" if side else "end"] = anchor
+    a, b = ride["start"], ride["end"]
+    ride.update(distance=round(dist(a, b), 2), horizontal=round(dist(a[::2], b[::2]), 2))
+    route["guide"] = row["guide"]
+    parts = proof["parts"].copy()
+    parts[side] = dict(parts[side], anchors=plan["anchors"])
+    if (receipt["count"] != sum(len(p["faces"]) for p in route["parts"])
+            or route["guide"]["relief"] != walk_relief(route["parts"], proof["links"])):
+        raise ValueError(f"Inconsistent landing trace: {key}")
+    return dict(proof, parts=parts)
+
+
+# Each approved sequence binds all landings and directions, including the intervening walks.
+# 每份实测记录要同时核对各段步行两端的落脚点及经过机关的方向。
+_PLATFORM_SEQUENCES = frozenset({
+    "102e8a2fa5d4d391f0a6f426ab65b44abe28dc9b4a7cd1a8ad817bc55fca0df5",
+    "11cc387b7648aca24c16db8f6fc53c0e80e01708358efd48049d052f714dc481",
+    "36222f1e5da8b33f19cbf3fbcb9ac13dd9093c35cd018f559f5f10af2fbe3c84",
+    "40adc237e81391888cfc587b2e8977985d29c88ef24dac93627608b84943ca5d",
+    "58dfd53c86ad9537fd590d2b1e80d37f4da8a132269a246d37acc0208360a9c2",
+    "68ebdcd562c2feb272933fc6dc95550d16e6a8c43ffffb9133c633239c645993",
+    "6d275c91ae7928370372ce7a725c7b6bb5282621bfa957b0f90c4ceb4ce3f495",
+    "722e51ec662e156249cf43f302f893a52682b5bb72f777c0a0e293d0942d8d56",
+    "8c0712ae8791f4c44cbad2ef9ebac38b390eef032efbb7038747887f7d7cccf0",
+    "8f3f05687836f7fee187c606670eb969fe8e0a88204175e855f15702351757db",
+    "a0f8c3abdc0d74bddba54bec82ae6e388d96216818adb550b9638a536266c704",
+    "b23b0bdb4a70fada06dddc131507b59fda9ca207f3b32b07fce56fc3cc84a62a",
+    "b5d14c85c8ca5ed304ec6a14374cdb5d7c60231659b91b1981d8166ce0cd28a1",
+    "bc0a5b6933c723b6b91b670e6208302740f52942f993394a93160e12344a82d1",
+    "bdf2e4ab146e495a8090b5ac824ee091f9084318e1c519429d7b95551d2b51cf",
+    "c192ecd5069c8b308bcdae6b33bdc8c54cf0d224364ee9a6cd0b1d6a1fe666f5",
+    "ccf7e7f6df280ceda7171583124322de46f1054f25943f7209b65d28bf3d25ec",
+    "d565e5bddd3046ca9688f97314aa1f41b3384b08e1e8f59e294e4a41a5ad1a5c",
+    "ec58f488cbd46e5420835a7ba8ef14120b09ec688365a330db2d3333f89a09aa",
+    "ff684e1219c65d0a77084297c4a492a05a3a2ed6f7a9439a0befef160d7c6552",
+})
+
+
+def _platform_sequence(route, proof, row):
+    key, receipt, parts = route["id"], route["receipt"], proof["parts"]
+    anchors = [[a["anchors"][-1], b["anchors"][0]] for a, b in zip(parts, parts[1:])]
+    signature = content_digest([receipt["map"], route["origin"], receipt["gaps"], proof["links"], anchors])
+    if (signature not in _PLATFORM_SEQUENCES or signature != row.get("platformSequence")
+            or row.keys() != {"original", "origin", "sites", "guide", "liftEvents", "platformSequence"}
+            or len(parts) != len(receipt["gaps"]) + 1 or any(p["floor"] != receipt["map"] for p in parts)
+            or any(link["reverse"] for link in proof["links"])):
+        raise ValueError(f"Changed platform sequence: {key}")
+
+
 def _check_lifts(route, proof, row):
     """Check the outbound proof before considering a separately surveyed return.
     先核实原始去程凭据，再单独检查返程登记。
@@ -1032,6 +1157,8 @@ def _check_lifts(route, proof, row):
             or not proof["canDepart"] or not all(p["reverse"] for p in proof["parts"])
             or any(receipt.get(k) for k in ("crossMap", "locks", "walls", "portcullis"))):
         raise ValueError(f"Unverified lift walk: {key}")
+    if "platformSequence" in row or any("platformStep" in event for event in row["liftEvents"]):
+        _platform_sequence(route, proof, row)
     rides = 0
     for i, (gap, link, cue, record) in enumerate(zip(
             receipt["gaps"], proof["links"], steps, row["liftEvents"], strict=True)):
@@ -1046,6 +1173,15 @@ def _check_lifts(route, proof, row):
         elif gap["reason"] == "map_edge":
             if record != _lift_seam(route, i, gap) or cue[4] != gap["detail"]:
                 raise ValueError(f"Changed seam before or after lift: {key}")
+        elif "platformStep" in record:
+            if (gap["reason"] not in {"event_lift", "stone_steps"} or record != {"platformStep": content_digest(gap)}
+                    or gap["end"] != route["parts"][i]["points"][-1] or gap["start"] != route["parts"][i + 1]["points"][0]
+                    or cue[4] != gap["detail"] or ("directions" in gap and cue[3:7] != gap["directions"])):
+                raise ValueError(f"Changed platform step: {key}")
+            rides += int(gap["reason"] == "event_lift")
+        elif "movingExit" in record:
+            _moving_exit(route, proof, row, gap, cue, record)
+            rides += 1
         elif gap.get("mechanism", {}).get("kind") == "wheel":
             _check_wheel(route, proof, row, gap, cue)
             rides += 1
@@ -1569,6 +1705,10 @@ def _rebuild(route, row, original):
             return dict(original, links=[permit])
         return original
     if "liftEvents" in row:
+        if "liftLanding" in row:
+            if not returns:
+                raise ValueError(f"Missing lift return: {key}")
+            original = _lift_stop(route, row, original)
         _check_lifts(route, original, row)
         return _return_links(route, row, original) if returns else original
     if "surveyedLeap" in row:
@@ -1649,6 +1789,16 @@ def register_pickups(records, catalog, featured, *, stationary=None):
     stationary = {} if stationary is None else stationary
     if records.keys() & stationary.keys():
         raise ValueError("Conflicting pickup reviews")
+    exits = {key: row for key, row in records.items()
+             if any("movingExit" in event for event in row.get("liftEvents", ()))}
+    if exits and content_digest(exits) != "40faecf5176f73008227da0aa93ebfc629a2b03533096aeb55bc57d0407ef53c":
+        raise ValueError("Changed moving platform roster")
+    sequences = {key: row for key, row in records.items() if "platformSequence" in row}
+    if sequences and content_digest(sequences) != "6cfe3990fdc98cd28625b7e21c5e14f18df35e5256f571595aaed11966c38869":
+        raise ValueError("Changed platform sequence roster")
+    stops = {key: row for key, row in records.items() if "liftLanding" in row}
+    if stops and content_digest(stops) != "db3fffa720021aaaaba7f230edbdeb5e5c5b725b1b5055d2c2ca22aeb34f792f":
+        raise ValueError("Changed lift stop survey")
     openings = {key: row for key, row in records.items() if "openingSide" in row}
     if openings and content_digest(openings) != "fe237fd5e95064654d832fe18c5923727d105ab2b597e1d4876e9241d9e84779":
         raise ValueError("Changed pickup roster through opening side")
@@ -1668,7 +1818,7 @@ def register_pickups(records, catalog, featured, *, stationary=None):
             corridor = "corridor" in records.get(key, {})
             if site["siteId"] in selected[key] or access["level"] != ("walk" if corridor else "recorded"):
                 raise ValueError(f"Ambiguous pickup: {key}")
-            if (corridor or records.get(key, {}).keys() & {"branch", "stepDetour", "returnCoast"}) and access["meters"] != records[key]["priorMeters"]:
+            if (corridor or records.get(key, {}).keys() & {"branch", "stepDetour", "returnCoast", "liftLanding"}) and access["meters"] != records[key]["priorMeters"]:
                 raise ValueError(f"Pickup distance changed: {key}")
             selected[key][site["siteId"]] = (source["sourceId"], access)
 
@@ -1805,7 +1955,8 @@ def apply_pickup(route, stamp, proofs, row):
         elif "caveCrossings" in row:
             allowed = kind in {"native_transfer", "stone_steps"} and not link["reverse"]
         elif "liftEvents" in row:
-            allowed = kind in {"paired_lift", "event_lift", "ladder", "map_edge"}
+            allowed = (kind in {"paired_lift", "event_lift", "ladder", "map_edge"}
+                       or (kind == "stone_steps" and "platformSequence" in row and not link["reverse"]))
         elif "groundEvents" in row:
             allowed = kind in {"native_transfer", "stone_steps", "ladder"} or (
                 kind == "map_edge" and (not link["reverse"] or
