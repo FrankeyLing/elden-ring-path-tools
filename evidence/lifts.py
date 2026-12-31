@@ -10,6 +10,7 @@ from struct import iter_unpack
 from typing import NamedTuple
 
 from evidence.scene import COMMON, event_calls, read_scene, scene_point
+from scripts.snapshot_reader import content_digest
 
 
 def _require(ok, message):
@@ -55,13 +56,43 @@ class _Drive(NamedTuple):
         return cls(platform, (top, bottom), (pull_top, pull_bottom), [*args[2:7], bottom, args[12]])
 
 
+# A default lever has no explicit action number. Match its model and both original parameter rows.
+# 默认拉杆没有明写动作编号，必须核对其模型以及动作表和按键表的原始记录。
+_RECALL_ACTIONS = {
+    "AEG027_002": (27002, "99217dc944e73bddd7236d6cb75e017d0e87dc357b1523b3b91374466945f264"),
+    "AEG099_026": (99026, "4e0a022c6e420df2e9678eadf921e051b36f20a006880272336eb37c1310649f"),
+}
+_RECALL_BUTTON = "7f24d8d60ae5a97819888045bfc10f644bb970f5c7106e18189419ed31893625"
+
+
+def _default_recall(params, action, lever):
+    model = lever["model_name"]
+    _require(params and model in _RECALL_ACTIONS and action["ObjActID"] == -1
+             and action["StateType"] == 0 and action["EventFlagID"] == 0
+             and lever["name"].startswith(model + "_"), "Unknown recall action")
+    number, stamp = _RECALL_ACTIONS[model]
+
+    def row(name, key, expected):
+        table, _ = read_scene(params / (name + ".json"))
+        value = _single((r for r in table["rows"] if r["id"] == key), name)
+        _require(content_digest(value) == expected, "Changed recall parameters")
+        return value["cells"]
+
+    operation = row("ObjActParam", number, stamp)
+    button = row("ActionButtonParam", 8301, _RECALL_BUTTON)
+    _require(operation["actionButtonParamId"] == 8301 and operation["spQualifiedPassEventFlag"] == 0
+             and button["invalidFlag"] == button["grayoutFlag"] == 0, "Restricted recall")
+    return dict(model=model, action=number, parameter=stamp, button=_RECALL_BUTTON)
+
+
 class LiftSurvey:
     """Read each scene once when rebuilding its signed pickup records.
     重建取物登记时，同一场景只需读取一次。
     """
 
-    def __init__(self, maps: Path, events: Path, tile: str):
+    def __init__(self, maps: Path, events: Path, tile: str, *, params: Path | None = None):
         _require(re.fullmatch(r"m\d\d(?:_\d\d){3}", tile), "Invalid map")
+        self.params = params
         self.tile = tile
         self.scene, self.scene_digest = read_scene(maps / (tile + ".json"))
         script, self.event_digest = read_scene(events / (tile + ".json"))
@@ -131,7 +162,10 @@ class LiftSurvey:
                          and dist(pull, floor) < 4, "Unmatched recall position")
             action = _single((e["extra"] for e in self.scene["events"] if e["type"] == "ObjAct"
                               and e["extra"]["ObjActEntityID"] == control.actions[n]), "recall")
-            _require(action["ObjActPartName"] == lever["name"] and action["ObjActID"] > 0
+            if action["ObjActID"] <= 0:
+                recall = _default_recall(self.params, action, lever)
+                record.setdefault("recalls", {})[str(n)] = recall
+            _require(action["ObjActPartName"] == lever["name"]
                      and abs(pull[1] - floor[1]) < .6 and dist(pull, floor) < 8, "Wrong recall lever")
             _require(point[1] <= floor[1] <= point[1] + shape["Height"]
                      and dist(center[::2], point[::2]) < min(shape["Width"], shape["Depth"])/2
@@ -145,6 +179,14 @@ def validate_ride(tile, gap, record):
     """Bind a reviewed controller to this exact departure and landing during packing.
     制包时把已复核的驱动事件与本次登梯和离梯的站位逐一对应。
     """
+    if "recalls" in record:
+        recalls = record["recalls"]
+        _require(recalls and set(recalls) <= {"0", "1"}, "Wrong lift recall station")
+        for evidence in recalls.values():
+            model = evidence["model"]
+            _require(model in _RECALL_ACTIONS and evidence["button"] == _RECALL_BUTTON
+                     and (evidence["action"], evidence["parameter"]) == _RECALL_ACTIONS[model],
+                     "Changed recall action")
     scene, digest, marks = _stops(gap)
     control = _Drive.parse(record["drive"], [m["entity"] for m in marks])
     _require(tile == scene and re.fullmatch("[a-f0-9]{64}", digest)
@@ -167,3 +209,25 @@ def validate_ride(tile, gap, record):
                  and tuple(m["actions"]) == control.actions and m["control"] == {
                      "index": record["setup"], "event": 0, "call": 90005501,
                      "args": control.setup}, "Unmatched lift event")
+
+
+
+def return_ride(tile, gap, record):
+    """Bind a second ride to the same driver and both original stations.
+    将返程绑定到同一套升降机驱动事件以及原有的两处站位。
+    """
+    validate_ride(tile, gap, record)
+    action = gap.get("mechanism") or {}
+    _require(not any(key in source for source in (gap, action)
+                     for key in ("firstVisit", "forwardOnly", "flag", "requires", "returnRide")),
+             "Restricted return ride")
+    back = dict(gap, end=gap["start"], start=gap["end"], height=-gap["height"])
+    # Paired stops follow travel order. Event controls always list the upper station first.
+    # 成对地标按行进顺序排列，驱动事件中的控制器始终从上层排起。
+    if gap["reason"] == "paired_lift":
+        back["landmarks"] = gap["landmarks"][::-1]
+    else:
+        back["mechanism"] = dict(action, floorFrom=gap["start"], floorTo=gap["end"],
+                                 ascend=not action["ascend"])
+    validate_ride(tile, back, record)
+    return content_digest([tile, gap, back, record])

@@ -9,7 +9,8 @@ import json
 from pathlib import Path
 import re
 
-from scripts.snapshot_reader import within
+from evidence.lifts import return_ride
+from scripts.snapshot_reader import content_digest, within
 
 
 def _require(condition, message):
@@ -150,6 +151,31 @@ def load_connections(folder: Path, source: Path, registries, map_digest):
     return records, sha256(summary).hexdigest()
 
 
+def return_climb(tile, gap, survey):
+    """Check the standing point and the interaction prompt at each end of a registered ladder.
+    按原始登记核对梯子两端的站位和攀爬提示范围。
+    """
+    actor = gap.get("ladder", {})
+    _require(gap["reason"] == "ladder" and actor.keys() == {
+        "scene", "registration", "entity", "model", "part", "up"
+    } and actor["scene"] == tile and len(actor["registration"]) == 4
+        and all(type(n) is int and n >= 0 for n in actor["registration"])
+        and actor["entity"] > 0 and actor["part"].startswith(actor["model"] + "_")
+        and not any(k in gap for k in ("forwardOnly", "firstVisit", "frameOffset", "portal")),
+        "wrong ladder registration")
+    _require(type(survey["call"]) is int and survey["call"] >= 0 and len(survey["points"]) == 4
+             and all(re.fullmatch("[0-9a-f]{64}", survey[k]) for k in ("model", "scene", "event")),
+             "missing ladder source")
+    low, high = (gap["end"], gap["start"]) if actor["up"] else (gap["start"], gap["end"])
+    _require(type(actor["up"]) is bool and high[1] - low[1] > 2, "wrong climb direction")
+    for i, foot in enumerate((low, high)):
+        anchor, prompt = survey["points"][i], survey["points"][i+2]
+        _require(len(anchor) == len(prompt) == len(foot) == 3 and dist(foot, anchor) <= .2801
+                 and abs(foot[1] - prompt[1]) <= .2301 and dist(foot, prompt) <= 1.4501,
+                 "unreachable ladder prompt")
+    return content_digest([tile, gap, survey])
+
+
 def check_connection(proof, digest, route):
     key = route["id"]
     parts = route["parts"]
@@ -177,6 +203,21 @@ def check_connection(proof, digest, route):
         gap = receipt["gaps"][i]
         seam = row["reverse"] and any(name in gap for name in ("boundary", "subedge", "nokronSeam"))
         expected = transfer(gap, parts[i]["points"][-1], parts[i + 1]["points"][0], reversible_seam=seam)
+        if "returnRide" in gap or "returnClimb" in gap:
+            action = gap.copy()
+            climb = gap["reason"] == "ladder"
+            field = "returnClimb" if climb else "returnRide"
+            _require(field in action and not ("returnClimb" in action and "returnRide" in action),
+                     f"ambiguous return evidence {key}")
+            record, stamp = action.pop(field)
+            validate = return_climb if climb else return_ride
+            approaches = proof["parts"][i:i+2]
+            _require(proof["canDepart"] and all(p["reverse"] for p in approaches)
+                     and approaches[0]["floor"] == approaches[1]["floor"] == space(receipt["map"])
+                     and not any(receipt.get(k) for k in ("crossMap", "walls", "locks", "portcullis"))
+                     and not any(p.get("frame") for p in parts[i:i+2])
+                     and stamp == validate(receipt["map"], action, record), f"unverified return {key}")
+            expected["reverse"] = True
         _require(row == expected and all(type(row[k]) is bool for k in ("forward", "reverse")),
                  f"unverified direction {key}")
     if proof["canDepart"]:

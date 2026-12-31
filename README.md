@@ -34,6 +34,8 @@
 
 [取物路线复核](scripts/surveyed_pickups.py)会核对原路线的摘要、出发赐福和同一站位上的全部奖励。调整接缝或跳落位置时，复核人员必须保留起终点和原有地形面。如果原始轨迹已经包含梯子，复核表就用 `ladderEvents` 按顺序登记每次攀爬的场景、实体、事件和方向，沿用原件中的轨迹与指引。如果现场有已登记的梯子但原件把它记成了下落，可以用 `ladder` 记录替换一处原生下落。复核记录中的 `retained` 要分别写明从起点和终点向梯子方向保留了多少个地形面。梯子两端各自最多可以改动三个地形面，附近伏击的触发位置必须保持不变。分包程序会重新核验通行方向，并把指引和接续凭据绑定到实际发布的轨迹。单向跳落会阻止玩家沿原路跳回上层。
 
+玩家取物后可以沿已复核的梯子或升降机原路返回。制包器会逐段核对[返程记录](scripts/README.md#原轨迹的通行复核)，确认玩家站在返程起点时也能操作对应的梯子或召回平台。
+
 如果两次动作之间的落脚点和出发点完全重合，制包程序就可以按已核对的[原地站位记录](scripts/README.md#取物路线的原地站位)更正里程和落脚提示。玩家保存的进度仍会指向原来的步骤。仅登记地点的路线保留原来的通行等级。
 
 如果原始轨迹登记了史东薇尔正门的铁闸，制包程序就会把升闸条件写入对应的取物路线或赐福路线。遇到未识别的铁闸或拉杆编号，制包程序会报错。
@@ -60,7 +62,7 @@ node 工具测试/运行.mjs ../tools
 
 ## 离线安装
 
-安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a91` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
+安装需要 Python 3.12 或更新版本。请把程序包 `1.0.0a7` 和工具包 `1.0.0a92` 放进指定的安装包目录。示例用 PowerShell 从本地目录安装。
 
 ```powershell
 python -m venv .venv
@@ -103,7 +105,7 @@ $candidate = Join-Path $root $path
 已有完整地图和步行资料的安装目录可以用来制作静态分包。打包器按赐福起点分组，并把超过目标大小的单条路线独立装包。制作网页试装版时，先按[目录制作说明](catalog/)生成 `catalog.json`。打包器会核对三个输入文件的内容摘要，把目录压缩后写入清单，并登记解压后的准确字节数。
 
 ```powershell
-& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.93 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
+& $python -I -m scripts.build_route_packs --root ./installation --output ./packed --program-version 1.0.0-alpha.94 --target 1048576 --catalog ./catalog.json --audit ./geometry --itineraries ./itineraries --connections ./connections
 ```
 
 要提供折返与岔口预览，制作人员须按[路线核验说明](itineraries/)准备精选路线和连接证据。制作岔口时须输入同版的实测过点表及已核准的文件摘要，工具会核对玩家绕开障碍时经过的位置。打包器会逐条比对原路摘要、地形锚点和换层方向。

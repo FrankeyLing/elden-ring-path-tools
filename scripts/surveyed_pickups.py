@@ -10,6 +10,7 @@ import re
 from evidence.arenas import exit_record
 from evidence.lifts import validate_ride
 from scripts.connection_proofs import check_connection, transfer, walk_meters, walk_relief
+from scripts.pickup_detours import rebuild_detour
 from scripts.snapshot_reader import content_digest
 
 
@@ -559,6 +560,16 @@ def _surveyed_stances(route, index, gap, event):
     """Bind the two projected stances to the recorded short step and its cue.
     核对短跨步两侧的投影站位、原始衔接和对应指引。
     """
+    t = gap["transition"]
+    if not 0.1 < dist(t["depart"], t["arrival"]) <= 2.5:
+        raise ValueError(f"Unverified projected step: {route['id']}")
+    return _projected_crossing(route, index, gap, event)
+
+
+def _projected_crossing(route, index, gap, event):
+    """Verify both landings after the specific step or drop limits have passed.
+    跨步或下落符合各自的距离限制后，再复核两侧落点。
+    """
     upper, lower = route["parts"][index:index + 2]
     file, face = upper["faces"][-1]
     t = gap["transition"]
@@ -569,7 +580,6 @@ def _surveyed_stances(route, index, gap, event):
             or lower["faces"][0] != [file, t["toFace"] - offset] or t["fromFace"] == t["toFace"]
             or route["sources"][t["map"] + ".json.gz"] != t["digest"]
             or a != upper["points"][-1] or b != lower["points"][0]
-            or not 0.1 < dist(t["depart"], t["arrival"]) <= 2.5
             or len(cues) != 1 or cues[0][1] != len(upper["points"]) - 1 or cues[0][4] != gap["detail"]
             or abs(gap["distance"] - dist(a, b)) >= 0.01
             or abs(gap["height"] - (b[1] - a[1])) >= 0.01
@@ -812,9 +822,36 @@ def _ground_events(route, proof, surveyed=()):
     return events
 
 
+def _lift_seam(route, index, gap):
+    """Follow an existing two-way seam without granting a reverse lift ride.
+    续走已核准的双向共边，乘梯方向仍按原凭据单独核验。
+    """
+    key = route["id"]
+    tile = route["receipt"]["map"]
+    left, right = route["parts"][index:index+2]
+    boundary = gap["boundary"]
+    a, b = boundary["left"], boundary["right"]
+    if (not boundary["record"].get("forward") or not boundary["record"].get("reverse")
+            or a["file"] == b["file"] or gap.get("frameOffset") or gap.get("surfaceCheck")
+            or gap["end"] != left["points"][-1] or gap["start"] != right["points"][0]
+            or dist(gap["end"], gap["start"]) >= .10
+            or any(dist(u, v) > .0001 for u, v in zip(a["interval"], b["interval"], strict=True))):
+        raise ValueError(f"Changed lift seam: {key}")
+    for side, face, point in ((a, left["faces"][-1], gap["end"]), (b, right["faces"][0], gap["start"])):
+        u, v = side["interval"]
+        if (side["map"] != tile or side["digest"] != route["sources"][tile + ".json.gz"]
+                or [side["file"], side["face"]] != face or dist(u, v) <= 0):
+            raise ValueError(f"Changed lift seam floor: {key}")
+        line = list(zip(u, v, point, strict=True))
+        t = sum((p-x)*(y-x) for x, y, p in line) / dist(u, v)**2
+        if not 0 < t < 1 or dist(point, [x + t*(y-x) for x, y, _ in line]) >= .05:
+            raise ValueError(f"Changed lift seam station: {key}")
+    return {"seam": content_digest(gap)}
+
+
 def _check_lifts(route, proof, row):
-    """Keep the original proof and only use its signed direction, even for a callable lift.
-    即使两层都能召回平台，取物轨迹也只沿原凭据核准的方向通行。
+    """Check the outbound proof before considering a separately surveyed return.
+    先核实原始去程凭据，再单独检查返程登记。
     """
     key = route["id"]
     receipt = route["receipt"]
@@ -823,12 +860,27 @@ def _check_lifts(route, proof, row):
             or not proof["canDepart"] or not all(p["reverse"] for p in proof["parts"])
             or any(receipt.get(k) for k in ("crossMap", "locks", "walls", "portcullis"))):
         raise ValueError(f"Unverified lift walk: {key}")
+    rides = 0
     for i, (gap, link, cue, record) in enumerate(zip(
             receipt["gaps"], proof["links"], steps, row["liftEvents"], strict=True)):
-        if (link["kind"] != gap["reason"] or not link["forward"] or link["reverse"]
-                or cue[:2] != [i, len(route["parts"][i]["points"]) - 1] or "升降机" not in cue[3]):
+        if (link["kind"] != gap["reason"] or not link["forward"] or link["reverse"] != (gap["reason"] == "map_edge")
+                or cue[:2] != [i, len(route["parts"][i]["points"]) - 1]):
             raise ValueError(f"Invalid lift direction: {key}")
-        validate_ride(receipt["map"], gap, record)
+        if gap["reason"] == "ladder":
+            event = _ladder_event(gap, key)
+            if ("梯" not in cue[3] or "攀爬" not in cue[4] or record != {"ladder": event}
+                    or gap.get("frameOffset") or ("上" if event["up"] else "下") not in cue[3]):
+                raise ValueError(f"Changed ladder before or after lift: {key}")
+        elif gap["reason"] == "map_edge":
+            if record != _lift_seam(route, i, gap) or cue[4] != gap["detail"]:
+                raise ValueError(f"Changed seam before or after lift: {key}")
+        else:
+            if "升降机" not in cue[3]:
+                raise ValueError(f"Invalid lift cue: {key}")
+            validate_ride(receipt["map"], gap, record)
+            rides += 1
+    if not rides:
+        raise ValueError(f"Missing lift ride: {key}")
 
 
 def _surveyed_leap(route, row, original):
@@ -1073,10 +1125,42 @@ def _cave_crossings(route, row, original):
     return dict(original, links=[dict(link, reverse=False) for link in links])
 
 
+def _return_links(route, row, original):
+    """Bind each authorized return to its own action without changing the next one.
+    各段返程逐一绑定到原动作，保留相邻动作的独立凭据。
+    """
+    key = route["id"]
+    gaps = route["receipt"]["gaps"]
+    climbs = any(g["reason"] == "ladder" for g in gaps)
+    field = "returnClimbs" if climbs else "returnRides"
+    if field not in row:
+        raise ValueError(f"Mismatched return itinerary: {key}")
+    kinds = [gap["reason"] for gap in gaps]
+    if climbs and set(kinds) != {"ladder"} and kinds != ["ladder", "event_lift"]:
+        raise ValueError(f"Unexpected ladder sequence: {key}")
+    links = original["links"].copy()
+    for i, (gap, source) in enumerate(zip(gaps, row[field], strict=True)):
+        if gap["reason"] == "map_edge" and source is None:
+            continue
+        if gap["reason"] == "ladder":
+            if not isinstance(source, list) or len(source) != 2:
+                raise ValueError(f"Missing climb survey: {key}")
+            gaps[i] = dict(gap, returnClimb=source)
+        elif gap["reason"] in ("paired_lift", "event_lift"):
+            gaps[i] = dict(gap, returnRide=[row["liftEvents"][i], source])
+        else:
+            raise ValueError(f"Unexpected return itinerary: {key}")
+        links[i] = dict(links[i], reverse=True)
+    return dict(original, links=links)
+
+
 def _rebuild(route, row, original):
     key = route["id"]
-    surveys = ("caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam",
+    surveys = ("stepDetour", "caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam",
                "landing", "ladder", "ladderEvents", "descent", "corridor")
+    returns = row.keys() & {"returnRides", "returnClimbs"}
+    if returns and (len(returns) != 1 or not row.keys() & {"ladderEvents", "liftEvents"}):
+        raise ValueError(f"Missing return evidence: {key}")
     if sum(name in row for name in surveys) > 1:
         raise ValueError(f"Conflicting pickup surveys: {key}")
     if "corridor" in row:
@@ -1086,6 +1170,8 @@ def _rebuild(route, row, original):
     if (route.get("returnParts") or route.get("retrace") or route["receipt"].get("approachOnly")
             or not gaps or len(gaps) + 1 != len(parts)):
         raise ValueError(f"Unexpected pickup structure: {key}")
+    if "stepDetour" in row:
+        return rebuild_detour(route, row, original, _projected_crossing)
     if "caveCrossings" in row:
         return _cave_crossings(route, row, original)
     if "alignedSeam" in row:
@@ -1106,7 +1192,7 @@ def _rebuild(route, row, original):
         return original
     if "liftEvents" in row:
         _check_lifts(route, original, row)
-        return original
+        return _return_links(route, row, original) if returns else original
     if "surveyedLeap" in row:
         return _surveyed_leap(route, row, original)
     if "groundEvents" in row:
@@ -1123,7 +1209,7 @@ def _rebuild(route, row, original):
         if (events != row["ladderEvents"] or row["guide"] != route["guide"]
                 or not original["canDepart"]):
             raise ValueError(f"Inconsistent ladder survey: {key}")
-        return original
+        return _return_links(route, row, original) if returns else original
     if "ladder" in row:
         return _ladder_descent(route, row["ladder"])
     proof = original
@@ -1173,7 +1259,7 @@ def register_pickups(records, catalog, featured, *, stationary=None):
             corridor = "corridor" in records.get(key, {})
             if site["siteId"] in selected[key] or access["level"] != ("walk" if corridor else "recorded"):
                 raise ValueError(f"Ambiguous pickup: {key}")
-            if corridor and access["meters"] != records[key]["priorMeters"]:
+            if (corridor or "stepDetour" in records.get(key, {})) and access["meters"] != records[key]["priorMeters"]:
                 raise ValueError(f"Pickup distance changed: {key}")
             selected[key][site["siteId"]] = (source["sourceId"], access)
 
@@ -1287,10 +1373,12 @@ def apply_pickup(route, stamp, proofs, row):
         kind = gap["reason"]
         if "arenaExit" in row:
             allowed = kind == "encounter_gate" and not link["reverse"]
+        elif "stepDetour" in row:
+            allowed = kind == "native_transfer" and gap["transition"]["flags"] == [20, 20 if link["reverse"] else 52]
         elif "caveCrossings" in row:
             allowed = kind in {"native_transfer", "stone_steps"} and not link["reverse"]
         elif "liftEvents" in row:
-            allowed = kind in {"paired_lift", "event_lift"} and not link["reverse"]
+            allowed = kind in {"paired_lift", "event_lift", "ladder", "map_edge"}
         elif "groundEvents" in row:
             allowed = kind in {"native_transfer", "stone_steps", "ladder"} or (
                 kind == "map_edge" and (not link["reverse"] or
@@ -1298,7 +1386,8 @@ def apply_pickup(route, stamp, proofs, row):
         elif kind == "stone_steps" and "surveyedLeap" in row:
             allowed = "stoneSurvey" in row["surveyedLeap"] and not link["reverse"]
         elif kind == "ladder":
-            allowed = (("ladder" in row or "ladderEvents" in row) and not link["reverse"]
+            allowed = (("ladder" in row or "ladderEvents" in row)
+                       and link["reverse"] == ("returnClimb" in gap)
                        and guide["length"] == walk_meters(route["parts"]))
         elif kind == "map_edge":
             allowed = (link["reverse"] or "alignedSeam" in row) and dist(gap["end"], gap["start"]) < .10
