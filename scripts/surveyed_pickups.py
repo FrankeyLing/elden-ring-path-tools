@@ -605,6 +605,9 @@ def _projected_crossing(route, index, gap, event):
 # Verified crossings can be shared by routes that land on the same two faces.
 # 只有起落地形面完全相同的路线才能复用已核验的动作。
 _STONE_SURVEYS = LANDING_SURVEYS | frozenset({
+    "3c78d8ef26ac47940d1f9cb642ace5530c6fc074b72da52122c7f3ec3e5fd048",
+    "c367dc3d908fdf7f4873dd7aa39247648b742a58261c5868b2b18c66d373c6d8",
+    "db6fa19b6fdfc3c4e8a3cb7a3be5b4839b734b4fb33dcd59a465ca67bb321c14",
     "1398600811768f3bb331269d833b6e751e06a68690a45df1604beddd617076bf",
     "4be69c1a8d9dd71b0fd36464e3082b9bc1c000fbb31db96581c54c7a2c39b4e4",
     "a8292315acb8a1fbdbbf73849dd661bcb7cc9b2f101dfcc38578eb784d05a6ca",
@@ -1798,6 +1801,38 @@ def _opening_side(route, row, proof):
     return proof
 
 
+# The cellar exists on two terrain sheets. Each has its own faces and event archive.
+# 驿站街遗迹地下室有两份地形，各自核对地面和事件原件。
+_BATTLE_PASSAGES = {
+    "ca79827dcaf175745a1d5e7a14042068efe42e3b72d9d3db54eed445cbe51437",
+    "e328de75a831cce7c712105576b4b9afbc0d42f4d334a9fefa8cb8f627afd5c6",
+    "f517da5fe72264d0feb2f89da1329014974b33ab62e925cb888c161bda022e6b",
+    "79209a3d0767aa82180dddfcae678b5157cb6e481a2a10ade1742f1637469292",
+}
+
+
+def _battle_passage(route, row, original):
+    key = route["id"]
+    parts, receipt = route["parts"], route["receipt"]
+    gaps, survey = receipt["gaps"], row["battlePassage"]
+    digest = content_digest([route["origin"], route["sources"], gaps, survey, original["links"]])
+    if (set(row) != {"original", "origin", "sites", "guide", "battlePassage"}
+            or digest not in _BATTLE_PASSAGES or row["guide"] != route["guide"]
+            or not original["canDepart"] or not all(p["reverse"] for p in original["parts"])
+            or receipt["map"] != receipt["endMap"] or receipt["variant"] != receipt["map"].endswith("_10")):
+        raise ValueError(f"Changed battle passage: {key}")
+    crossings = []
+    for i, (gap, marks, stamp) in enumerate(zip(gaps, survey["marks"], survey["stamps"], strict=True)):
+        first, second = original["parts"][i:i + 2]
+        if (marks != [first["anchors"][-1], second["anchors"][0], parts[i]["faces"][-1], parts[i + 1]["faces"][0]]
+                or gap["mechanism"]["map"] != receipt["map"]):
+            raise ValueError(f"Displaced battle passage: {key}")
+        label = "returnThreshold" if gap["reason"] == "switch_door" else "returnArena"
+        crossings.append({**gap, label: stamp})
+    receipt["gaps"] = crossings
+    return dict(original, links=[dict(link, reverse=True) for link in original["links"]])
+
+
 def _well_door(route, row, original):
     # A confirmed climb grants access to the shaft. The key gate guards only the next crossing.
     # 核准井梯只允许上下井，进入毒沼时单独核对铁门。
@@ -1826,7 +1861,7 @@ def _well_door(route, row, original):
 
 def _rebuild(route, row, original):
     key = route["id"]
-    surveys = ("wellDoor", "openingSide", "passagePrefix", "branch", "stepDetour", "caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam", "returnSeam",
+    surveys = ("battlePassage", "wellDoor", "openingSide", "passagePrefix", "branch", "stepDetour", "caveCrossings", "arenaExit", "liftEvents", "groundEvents", "surveyedLeap", "alignedSeam", "returnSeam",
                "landing", "ladder", "ladderEvents", "descent", "corridor")
     returns = row.keys() & {"returnRides", "returnClimbs"}
     if returns and (len(returns) != 1 or not row.keys() & {"ladder", "ladderEvents", "liftEvents"}):
@@ -1848,6 +1883,8 @@ def _rebuild(route, row, original):
     if (route.get("returnParts") or route.get("retrace") or route["receipt"].get("approachOnly")
             or not gaps or len(gaps) + 1 != len(parts)):
         raise ValueError(f"Unexpected pickup structure: {key}")
+    if "battlePassage" in row:
+        return _battle_passage(route, row, original)
     if "wellDoor" in row:
         return _well_door(route, row, original)
     if "openingSide" in row:
@@ -2005,6 +2042,9 @@ def register_pickups(records, catalog, featured, *, stationary=None):
     stops = {key: row for key, row in records.items() if "liftLanding" in row}
     if stops and content_digest(stops) != "db3fffa720021aaaaba7f230edbdeb5e5c5b725b1b5055d2c2ca22aeb34f792f":
         raise ValueError("Changed lift stop survey")
+    battles = {key: row for key, row in records.items() if "battlePassage" in row}
+    if battles and content_digest(battles) != "606f9338b47de23d87a3382a1842e20dc5c32a5474d73118a93cc42cdc9432d2":
+        raise ValueError("Changed battle passage roster")
     wells = {key: row for key, row in records.items() if "wellDoor" in row}
     if wells and content_digest(wells) != "6fff6a7dd0f98cbd29d81cf15add669439ff8bb1292516aba66a5eca9d79654d":
         raise ValueError("Changed well survey")
@@ -2151,6 +2191,8 @@ def apply_pickup(route, stamp, proofs, row):
         kind = gap["reason"]
         if "arenaExit" in row:
             allowed = kind == "encounter_gate" and link["reverse"] == ("returnArena" in row)
+        elif "battlePassage" in row:
+            allowed = kind in {"encounter_gate", "switch_door"} and link["reverse"]
         elif "wellDoor" in row:
             allowed = kind in {"ladder", "switch_door"} and link["reverse"]
         elif "openingSide" in row:

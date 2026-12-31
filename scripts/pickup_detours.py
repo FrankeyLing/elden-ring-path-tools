@@ -29,16 +29,26 @@ def _ledge_jump(route, prior, steps, detour, row, check_stone):
     old = prior[0]["transition"]
     gap = steps[0]
     stone = gap["stones"]
-    if (gap["reason"] != "stone_steps" or gap.get("landmarks") or stone["kind"] != "leap"
+    staged = paired and stone["kind"] == "climb"
+    if (gap["reason"] != "stone_steps" or gap.get("landmarks") or stone["kind"] != ("climb" if staged else "leap")
             or stone["map"] != old["map"] or route["sources"].get(old["map"] + ".json.gz") != old["digest"]
-            or len(stone["legs"]) != 1 or (not paired and stone["legs"][0]["rise"] >= 0)):
+            or len(stone["legs"]) != (2 if staged else 1) or (not paired and stone["legs"][0]["rise"] >= 0)):
         raise ValueError(f"Wrong ledge or direction: {key}")
     # The signed stone survey binds the contact meshes and both ends of the jump.
     # 岩台测量凭据绑定碰撞面、起跳点和落点。
     check_stone(route, 0, gap, detour["surveys"][0])
     a, b = route["parts"]
     link = transfer(gap, a["points"][-1], b["points"][0])
-    if paired and not (0 < link["rise"] <= 1 and 2.5 < dist(gap["end"][::2], gap["start"][::2]) <= 3):
+    # The two jumps share an isolated stone. Their combined rise is not a single jump limit.
+    # 两次跳跃共用一处独立踏石，必须分别核对每一跳的高度。
+    if staged:
+        if (old["map"] != "m61_48_43_00" or [old["edge"], old["opposite"]] != [96916, 96397]
+                or [old["fromFace"], old["toFace"]] != [13527, 19346] or stone["faces"] != [23761, 19655]
+                or stone["legs"][0]["point"] != [12506.285, 386.61257664, 11206.18]
+                or link["rise"] != 1.9394 or any(not (.8 < leg["rise"] <= 1.2 and 1 < leg["run"] < 1.6)
+                                                for leg in stone["legs"])):
+            raise ValueError(f"Invalid stepping stone: {key}")
+    elif paired and not (0 < link["rise"] <= 1 and 2.5 < dist(gap["end"][::2], gap["start"][::2]) <= 3):
         raise ValueError(f"Invalid uphill approach: {key}")
     if not link["forward"] or link["reverse"] != paired:
         raise ValueError(f"Invalid ledge return: {key}")

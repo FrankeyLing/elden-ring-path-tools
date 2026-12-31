@@ -86,6 +86,9 @@ def _check_stands(gap, departure, landing, *, destination_frame=False):
 # Each digest covers one exact gap and its independent return sweep on both collision layers.
 # 每份摘要锁定一次跳跃及其反向轨迹在两档碰撞模型上的复测结果。
 _LEDGE_RETURNS = {
+    "084f37a11cf9b773549a41114eeea45f25c47c5bf99eda871d3c3ff2e38164ca",
+    "3e76fa9c76ade834b2a856871256cdd7479380714c37bb0b0631cf6119278e8e",
+    "f054248152cd6c332d84ecff587f82e66e312e092f2f69deab56925cfad8e01e",
     "5ed6c6e34c922ddb79697890501bb2afac35523de61f3c12c2b54dbddaddc4ba",
     "81485f1f9cd855c4e227a2a4ecc9eeed0fb97f042f17267f3ef89f50eecbc6a5",
     "97bdd14327f8e5b886f727a7f1331d905627477fcbfb7d8e3558c0be928fbb93",
@@ -102,6 +105,9 @@ _LEDGE_RETURNS = {
 # Both crypt approaches share a doorway but carry different instructions.
 # 两条墓道共用同一扇门，指引不同，所以要分别核对原始动作。
 _THRESHOLD_RETURNS = {
+    "278ddfc6a4829fb725857ae5f9ee3555d67d0be0a4122628e49941f923409b3c",
+    "a4fc17e4208f0670270335b455f02e959efae040cd80bf3b77806c2a8442ca8c",
+    "b0302492b8c09ff7f3a1a5751e3f1e6fbd5c47d98588d6aa992485906f739c79",
     "8380b2157113011ddc218ed6c4ddc5ff677cea74da7bdd819ba6fa743e6df97f",
     "3588475b11e2cc6535c65a95b46597140e94659325fa6b765f391865ffce266e",
     "4e7fde57783645c56d252fc119189aa6a9f977070cf06f55725aaeebf8757659",
@@ -115,6 +121,7 @@ _THRESHOLD_RETURNS = {
 # Each signature pairs a complete outward crossing with its return survey and victory event.
 # 每份摘要同时绑定去程穿门动作、返程测量和战斗胜利事件。
 _ARENA_RETURNS = {
+    "dc5b58721eba20983fdcf7550cfdca1a92f1568d0503d15c613761536d5c7110",
     "3f5efa37bcaf6577cf4c2b1fec52edd359a4e8a6fbaafa66910128e6bb8587de",
     "83713700fe6cbff4c6c59bd540ae803b1f0b454228dc8e27ec0e5a5edf411ab0",
     "8f3ab369cda2aea872970099be87bd63fa7c612f91f45c234fde2f0fd2c25d8a",

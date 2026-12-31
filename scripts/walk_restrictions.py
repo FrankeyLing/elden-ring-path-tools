@@ -53,7 +53,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "76c2cebece6d463f5968ac856eef88e71f9d15e98886135612eadd184e9fde46"
+REVIEW_DIGEST = "fbe2f454b7c443244ce02549987b0b687eb81cb08146483228e840105556ecef"
 
 
 def _vector(values):
@@ -160,6 +160,22 @@ def _collect_conditions(route, restrictions, review, required=()):
     thresholds = []
     # Attach the victory flag to the gap itself. A branch before the gate stays accessible.
     # 战斗条件只绑定跨过雾门的那一步，在门前转弯的路线可以直接走。
+    battle = review.pickups.get(key, {}).get("battlePassage")
+    if battle:
+        # Victory enables the action on the battlefield side. Return trips cross an already open door.
+        # 战胜首领后可以从战场侧推门。返程必须核实这扇门已经打开。
+        end = 0
+        gaps = route["receipt"]["gaps"]
+        for i, (gap, stamp) in enumerate(zip(gaps, battle["stamps"], strict=True)):
+            end += len(route["parts"][i]["points"])
+            label = "returnThreshold" if "opened" in stamp else "returnArena"
+            if gap.get(label) != stamp:
+                raise ValueError(f"Missing battle threshold: {key}")
+            gate = f"flag:{stamp['victory']}"
+            flags.add(gate)
+            thresholds.extend(([gate, end - 1, end], [gate, end, end - 1]))
+            if "opened" in stamp:
+                thresholds.append([f"flag:{stamp['opened']}", end, end - 1])
     well = review.pickups.get(key, {}).get("wellDoor")
     if well:
         # A trip between two swamp sites can stay on the same side of the locked door.
