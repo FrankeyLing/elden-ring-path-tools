@@ -592,6 +592,11 @@ def _projected_crossing(route, index, gap, event):
 # Verified crossings can be shared by routes that land on the same two faces.
 # 只有起落地形面完全相同的路线才能复用已核验的动作。
 _STONE_SURVEYS = frozenset({
+    "065deed461809fda9845bd51f0d702e77569561a73d201a2a154475afe034160",
+    "603565bf06acbf98e116656a8ac0efab05db4b248fc18bf444abb7219e068c4c",
+    "23d56d35ef05470828dfe30ee9d4361576785c8969833bdf88683207713514b1",
+    "cda5bc3b193f96b7f804760e6c64c2f2e95d83148d15473f64168d42cdd8bb0f",
+    "0371c06d3d8ba19a29917dc2723dbd07eaa919279aed03323ffc1fdabbccb655",
     "24ffc2be8d2edf6128721125d2b10735abf853e16595de72be8b4c3ccf0de543",
     "098965894df275e7437af37dee0c466441fad7f6466a6f496820ec4520aad914",
     "0b9d4b3c23871874ba962d0ddd681a8312ef39fd3ee6f1703697bf077af8fe32",
@@ -884,8 +889,8 @@ def _check_lifts(route, proof, row):
 
 
 def _surveyed_leap(route, row, original):
-    """Check both collision surveys for a measured ascent. No descent was surveyed.
-    复核上跳的两档碰撞测量。记录中没有反向下落的测量。
+    """Check each ascent before admitting its separately measured return.
+    逐段核验上跳动作，再按各自的返程复测记录核对向下跳跃。
     """
     key = route["id"]
     survey = row["surveyedLeap"]
@@ -942,6 +947,21 @@ def _surveyed_leap(route, row, original):
                     or not arc["vertical"] or arc["slices"] < 160 or not 0 < low < high <= 1.20
                     or arc["coefficients"] != survey["coefficients"]):
                 raise ValueError(f"Unverified leap clearance: {key}")
+    if "returnLeaps" in row:
+        # A second ledge needs its own reverse sweep before either segment enters the pack.
+        # 连续两次跳跃必须分别通过反向碰撞复测，才能把整段返程写入分包。
+        stamps = row["returnLeaps"]
+        if (not isinstance(stamps, list) or len(stamps) != count
+                or any(part.get("frame") for part in route["parts"])):
+            raise ValueError(f"Missing ledge return: {key}")
+        checked = []
+        for action, prior, stamp in zip(gaps, links, stamps, strict=True):
+            current = dict(action, returnLeap=stamp)
+            if transfer(current, action["end"], action["start"]) != dict(prior, reverse=True):
+                raise ValueError(f"Changed ledge return: {key}")
+            checked.append(current)
+        gaps[:] = checked
+        return dict(original, links=[dict(source, reverse=True) for source in links])
     gap["forwardOnly"] = True
     return dict(original, links=[dict(link, reverse=False), *links[1:]])
 
@@ -1163,6 +1183,10 @@ def _rebuild(route, row, original):
     returns = row.keys() & {"returnRides", "returnClimbs"}
     if returns and (len(returns) != 1 or not row.keys() & {"ladderEvents", "liftEvents"}):
         raise ValueError(f"Missing return evidence: {key}")
+    if "returnThreshold" in row and "groundEvents" not in row:
+        raise ValueError(f"Missing doorway survey: {key}")
+    if "returnLeaps" in row and "surveyedLeap" not in row:
+        raise ValueError(f"Missing ledge survey: {key}")
     if sum(name in row for name in surveys) > 1:
         raise ValueError(f"Conflicting pickup surveys: {key}")
     if "corridor" in row:
@@ -1173,7 +1197,7 @@ def _rebuild(route, row, original):
             or not gaps or len(gaps) + 1 != len(parts)):
         raise ValueError(f"Unexpected pickup structure: {key}")
     if "stepDetour" in row:
-        return rebuild_detour(route, row, original, _projected_crossing)
+        return rebuild_detour(route, row, original, _projected_crossing, _stone_survey)
     if "caveCrossings" in row:
         return _cave_crossings(route, row, original)
     if "alignedSeam" in row:
@@ -1201,6 +1225,18 @@ def _rebuild(route, row, original):
         if (row["guide"] != route["guide"] or row["guide"]["length"] != walk_meters(parts)
                 or row["groundEvents"] != _ground_events(route, original, row["groundEvents"])):
             raise ValueError(f"Changed ground evidence: {key}")
+        if "returnThreshold" in row:
+            # A doorway survey cannot authorize any other gap in the route.
+            # 门洞的复测只覆盖门槛本身，不适用于同一路线上其他落差。
+            if (len(gaps) != 1 or gaps[0].get("stones", {}).get("kind") != "threshold"
+                    or any(part.get("frame") for part in parts)):
+                raise ValueError(f"Unexpected doorway: {key}")
+            crossing = dict(gaps[0], returnThreshold=row["returnThreshold"])
+            link = transfer(crossing, crossing["end"], crossing["start"])
+            if original["links"] != [dict(link, reverse=False)] or not link["reverse"]:
+                raise ValueError(f"Changed doorway return: {key}")
+            gaps[0] = crossing
+            return dict(original, links=[link])
         return original
     if "descent" in row:
         return _native_descent(route, row, original)
@@ -1376,7 +1412,8 @@ def apply_pickup(route, stamp, proofs, row):
         if "arenaExit" in row:
             allowed = kind == "encounter_gate" and not link["reverse"]
         elif "stepDetour" in row:
-            allowed = kind == "native_transfer" and gap["transition"]["flags"] == [20, 20 if link["reverse"] else 52]
+            allowed = ((kind == "stone_steps" and not link["reverse"])
+                       or (kind == "native_transfer" and gap["transition"]["flags"] == [20, 20 if link["reverse"] else 52]))
         elif "caveCrossings" in row:
             allowed = kind in {"native_transfer", "stone_steps"} and not link["reverse"]
         elif "liftEvents" in row:
@@ -1385,6 +1422,8 @@ def apply_pickup(route, stamp, proofs, row):
             allowed = kind in {"native_transfer", "stone_steps", "ladder"} or (
                 kind == "map_edge" and (not link["reverse"] or
                     [event["kind"] for event in row["groundEvents"]] == ["map_edge", "native_transfer"]))
+        elif "returnLeaps" in row:
+            allowed = kind in {"native_transfer", "stone_steps"} and link["reverse"] and "returnLeap" in gap
         elif kind == "stone_steps" and "surveyedLeap" in row:
             allowed = "stoneSurvey" in row["surveyedLeap"] and not link["reverse"]
         elif kind == "ladder":

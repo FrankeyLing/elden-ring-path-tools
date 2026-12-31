@@ -82,6 +82,26 @@ def _check_stands(gap, departure, landing, *, destination_frame=False):
     _require(departure == left and landing == right, "action does not match walk endpoints")
 
 
+# Each digest covers one exact gap and its independent return sweep on both collision layers.
+# 每份摘要锁定一次跳跃及其反向轨迹在两档碰撞模型上的复测结果。
+_LEDGE_RETURNS = {
+    "9612e6798f0eb34ee6955ee8aa954abb0c75bdcfbe8c887ca6c60f4be4707b2c",
+    "d9366ba908a8d58d0544b986f3cf78c84b6f0c458e47b9a0c9c312e6abf3609a",
+    "1f9fe7983c52cca5c5d1e4f054cb3a68f305ead7226f58ee4a8699b5c1c48ac7",
+}
+
+
+# Both crypt approaches share a doorway but carry different instructions.
+# 两条墓道共用同一扇门，指引不同，所以要分别核对原始动作。
+_THRESHOLD_RETURNS = {
+    "4e7fde57783645c56d252fc119189aa6a9f977070cf06f55725aaeebf8757659",
+    "6a24816615137fd8b9f48055a5dda11acb509a37a3029216dee3be0c0ddd57b9",
+    "a77d2a0c13353463512f8d30de79cbcd48884535bb67909a9ae88c4aee746b9c",
+    "c2ba26c4adf3ce07863b4b346141a46e30ea62c63cb044139e21a5116b304f10",
+    "ea69893b63711a64dae0f72c8ba1739b9d594d135162a33771d657954e2a1e5f",
+}
+
+
 def transfer(gap, left, right, *, reversible_seam=False):
     """Count the walk on each floor and keep the intervening action separate.
     距离按各层实际折线统计，跨层动作单独标记。
@@ -120,6 +140,16 @@ def transfer(gap, left, right, *, reversible_seam=False):
         _require(kind in {"ladder", "stone_steps", "switch_door", "encounter_gate", "spirit_spring",
                            "portal", "paired_lift", "event_lift", "different_level", "separate_floor"},
                  "unknown transfer")
+    if "returnLeap" in gap:
+        action = gap.copy()
+        stamp = action.pop("returnLeap")
+        _require(content_digest([action, stamp]) in _LEDGE_RETURNS, "unverified ledge return")
+        reverse = True
+    if "returnThreshold" in gap:
+        action = gap.copy()
+        stamp = action.pop("returnThreshold")
+        _require(content_digest([action, stamp]) in _THRESHOLD_RETURNS, "unverified doorway return")
+        reverse = True
     row = {"kind": kind, "forward": kind not in ("different_level", "separate_floor"),
            "reverse": reverse, "meters": 0, "rise": rise}
     if offset:
