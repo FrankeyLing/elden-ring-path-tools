@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from scripts.pickup_arcade import arcade_meshes
-from scripts.pickup_branches import index_outlets
+from scripts.pickup_branches import bind_passages, index_outlets
 from scripts.pickup_ground import bind_ground
 from scripts.pickup_moat import bind_moat
 from scripts.snapshot_reader import DIGEST, content_digest, read_manifest
@@ -55,7 +55,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "ec98e8485ac828cc595d4e9c09da533d7916a7e967a8a334ef960dd6f5667799"
+REVIEW_DIGEST = "cd9cbce30d370a531e853e3bc1891f48602165694ae96cfda76022e1f16979ec"
 
 
 def _vector(values):
@@ -114,6 +114,7 @@ class WalkReview(NamedTuple):
         pickups = bind_descents(pickups, data.get("descents", {}))
         pickups = bind_ground(pickups, data.get("pickupGround"))
         pickups = bind_moat(pickups, data.get("pickupMoat"))
+        pickups = bind_passages(pickups)
         encounters = data.get("encounters", {})
         if not isinstance(encounters, dict) or any(not k.startswith("walk-") for k in encounters):
             raise ValueError("Invalid encounter routes")

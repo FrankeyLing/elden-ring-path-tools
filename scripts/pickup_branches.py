@@ -1,6 +1,8 @@
 """Rebuild pickup branches from approved actions on two connecting grace walks.
 按相接的赐福路线中已核准的动作，重建取物分支。
 """
+from typing import NamedTuple
+
 from scripts.connection_proofs import check_connection, transfer, walk_meters, walk_relief
 from scripts.snapshot_reader import content_digest
 
@@ -121,70 +123,61 @@ _APPROACH = {
 }
 
 
-# A turn borrows the exact approach to a signed landing. The final span stays on its floor.
-# 取物支路沿原赐福路线抵达已核准的落脚点，从此处到终点始终走在同一片地面上。
+# One passage can feed several pickup walks. Each approved turn ends at a specific landing.
+# 一条赐福路线可接出多条取物支路。每个分叉都对应已经核准的落脚点。
+class _Passage(NamedTuple):
+    floor: str
+    roster: str
+    turns: dict[int, str]
+    tiles: tuple[str, str] | None = None
+    meshes: tuple[str, ...] = ()
+
+
 _CHAMBER = "grace-a05bf539342577"
-_PASSAGE_TURNS = {
-    _CHAMBER: ("m16_00_00_00", {
-        1: "54ec7ee177428446e7cdf2647f96e75b965516f33b0f08bf49e0f46951a4416b",
-    }),
-    "grace-73ac17329dcb8c": ("m22_00_00_00", {
-        5: "34500ba23829d36003664a194e8111464fbbe363eb057ee2ba8b82bc8571fb8e",
-        7: "1e5738d5c833b4e3dcac47359526884d6350dadf45dcc28fb81d88d5e44ca404",
-        8: "9df1b8b781e4444dac2048a138d09f9e31dc08da10c4d54a9305b5bc3bf56e78",
-        9: "c31e7acdb5f121b86cc63f274e71a87aa74792237f9811be89324f46687fc921",
-        10: "f70b51a4da3660b2178fff4b35394edffc8e4552aa1fb5b759414ea995ce0ed2",
-    }),
+_PASSAGES = {
+    "grace-6849066c297629": _Passage(
+        "m61", "dd8ec9943ed415be6ef832cf2f799473af6bd671813cef22f501dc592df4c772",
+        {3: "06e2881b8ee1daebeff37a62cd1c3cc661219129f56cfa0793ecba9350575431"},
+        tiles=("m61_47_47_00", "m61_46_47_00"),
+        meshes=("n61_47_47_00_474700.hkx", "n61_46_47_00_464700.hkx"),
+    ),
+    _CHAMBER: _Passage(
+        "m16_00_00_00", "4a6737afafbe87badb4895cdd8d81f7fcfc647c64b7da05be8af2fdf9178709b",
+        {1: "54ec7ee177428446e7cdf2647f96e75b965516f33b0f08bf49e0f46951a4416b"},
+    ),
+    "grace-73ac17329dcb8c": _Passage(
+        "m22_00_00_00", "f6c56846834b7a899ee0f2d67c35460800ce14f534c7c878b5973f2b93865de2",
+        {
+            5: "34500ba23829d36003664a194e8111464fbbe363eb057ee2ba8b82bc8571fb8e",
+            7: "1e5738d5c833b4e3dcac47359526884d6350dadf45dcc28fb81d88d5e44ca404",
+            8: "9df1b8b781e4444dac2048a138d09f9e31dc08da10c4d54a9305b5bc3bf56e78",
+            9: "c31e7acdb5f121b86cc63f274e71a87aa74792237f9811be89324f46687fc921",
+            10: "f70b51a4da3660b2178fff4b35394edffc8e4552aa1fb5b759414ea995ce0ed2",
+        },
+    ),
 }
-_PASSAGE_BRANCHES = frozenset({
-    "015c33f5d9ba82e5be31678593b4ccc296671969699bff8880be735594b4af6e",
-    "0ae374d08af54a96f82192d259281473c7b6aaa12efb6d5d5b14d947c86a3c88",
-    "0ae77dee13abef90d954707866b271d9708002b9f7eca10f743b7d1e4259ea88",
-    "0cebaaa0458721c37f092f29b0b33af09fc7f5eb1c9b7c472a5ca5d06c2da940",
-    "113e67223dc43e13d89495c58e61efe1954cb87ba5ab078b257fbec20febae93",
-    "1174ff8e17ec8c2085a3df65060f539fd0232687f805a95b2aa08c0c8904c01b",
-    "1212b8c0d4fd85dcac794a0e1fb61d3a0f893793c11031362c05b6ddc716fd06",
-    "12df071a8e4916997b72ce4582f84227053b0730417af7a72a0b971d71fef62e",
-    "1753a4e0a6d125da8dfd96021273e824ef1cd346ccb94272e23def272938a3fb",
-    "1a1a1d03917b6578be4e0cb7330b8c547315cb74f60d985669d720c0465f0baf",
-    "1ef491562e1a6ea20410ac87123f899141c1a06d0f2cbf2669938a9637a999cb",
-    "20aca1d092bcfb7311c75e96282249b9ae14477e3cd147fa2673b05d13c91f6b",
-    "2ec63abe8ebd1a6ce2cc1badbd9c5d6d066b5fb0cb318fcb8096e70e2ce316be",
-    "31deac436a510388459b48cb34a15e9c0a243ee42a254252bc9c056c5c3b1191",
-    "331067bb7669b6cbd57f8336d6f2118d85368cb7f4d5c1f05e27a0b4b62d25d0",
-    "36df5c1f7bc1aeeaec7aee00468d3efbbedff1899e520794eaf3a09fed13b6fa",
-    "4e86d407a8f4fe2a4838a9446905f67508a937c40d2a0144d4c8b2e6985a5f52",
-    "4f455d646538dc34ea814b183aef4cea87e231a2e2b261f7786775cf5f101d7c",
-    "54d270f370d3cd7d7a99d5ac24d469a82c9ece11b3f44e0a05ea7b3feea4e42d",
-    "55252bce01d0974e66c6196852550e5898c2ebcb3972d43479575c6f0968b317",
-    "601c19467c9c56df6bdcf6e3505b708207c9e9129d259f8d157c3e9e63f109ca",
-    "77782bb20822e3f81a8db846aa268ef452d43c0ec876e2b3ee7bea557b8b3ed3",
-    "7d4b1b6f8527246fd843f70600905bfdca33ee35842481e6e494ed23c6bd4bff",
-    "8048a7bbefe1bcec0279eab83c4b1f7f30680f48efe30281cdbf76e1192b8950",
-    "89c1c311d4878ce72301f69e44b8c3d532e28eb7bad9256b3f2cfc88a762ec3a",
-    "92b1cdd3c1bb33dc19e1d319383a2facf1fb6b75fe0a25d471f8e119ce20894a",
-    "9a0623bba32f68ae478c58db0fb7a081c035c193193c881a2d950f2031956ab6",
-    "a21971bdb9f44af3cc072b953320bd8fd4a0f67e4f67310b7697f837a5bfa029",
-    "a476268778be2f9838e7ccd418c33a540366b8a3b8216436c4662c0a676864e9",
-    "a9c34ec358afd6bbe87bc30eb9faf71659cd19e0e88c2333d01d26ebb2c81668",
-    "af08ad327db9c696f994d9a3a8a0ea3172885a84cfffe7892b7bb8c67f984f68",
-    "b13490bec95b06840e044687c184cb075cc5925bb7ba231b594dfbba5473e928",
-    "b592446d93e15dc8f1014da690f969d5ccfd44b91b210f691f55918920e897c5",
-    "b63c889aeb7f80740d084dcade31b4187e9bc489ba875efa1620c6c09f83ed6d",
-    "b87d8ec0cc830d555140cd430755235acfe053b7fa435812939b13d7f47d1849",
-    "befed2c2ac64360cc6e5152b4af463794fea430605b7720873327a8e942e634f",
-    "c77ae33258e6ae0981c614d3b09cdcf2d8bc3e8747f3237b9599b5d01b17bc59",
-    "c8df3b298b8a2544a3f4616e9d7aebe3650621882432cf81d14a4cde8f21f1a1",
-    "d81b1837634f6eca20a073c11c932a53ee57c4017485539793b9f25a176d8a03",
-    "ded8a8baf76d62040de99096a60d65b0b249b59c2a6649bb13c987a4462b2461",
-    "e335c450ed150f8f5108cd54426db67f861728fe29d0fdfed84cbf53842d1012",
-    "e9cdaddb435fe8c348599ad5c8ca7769e43153897f5b8a3a7f731a79555a868f",
-    "f116afdb9d8f7971438a63d3f63f1d462b02ab0a135f3f513c5bfbaa75ed43b8",
-    "f184abe5584194c27f87be65296ce83caaf0447860017f692e5c75e006fb68db",
-    "f30251661d3bc445a2efff949088c4cd9da78231d14864244fc99ca77bcb7918",
-    "f694a8da8c58dc947dd034598006936620e02c1aa6a9869a2a38fec0fd6a9b7c",
-    "fcefe6567385b7398d3c03cf2bdb3eb8c0e6c6d83fa45407530e4c9c9dbcf2a3",
-})
+
+
+def bind_passages(records):
+    """Check each complete branch roster before rebuilding individual routes.
+    先核对每条赐福路线下的整组取物支路，再逐条重建。
+    """
+    groups = {}
+    for key, row in records.items():
+        passage = row.get("branch", {}).get("passage")
+        if passage is not None:
+            if passage not in _PASSAGES or "branchRoster" in row:
+                raise ValueError(f"Unexpected pickup passage: {key}")
+            groups.setdefault(passage, {})[key] = row
+
+    bound = records.copy()
+    for passage, group in groups.items():
+        roster = tuple(sorted(content_digest([key, row]) for key, row in group.items()))
+        if content_digest(roster) != _PASSAGES[passage].roster:
+            raise ValueError(f"Changed pickup passage roster: {passage}")
+        for key, row in group.items():
+            bound[key] = dict(row, branchRoster=roster)
+    return bound
 
 
 def _action(gap):
@@ -203,7 +196,13 @@ def rebuild_branch(route, row, original):
     sewer = route["origin"] == _ROADSIDE
     branch = row["branch"]
     passage = branch.get("passage")
-    roster = _PASSAGE_BRANCHES if passage else _SEWER if sewer else _APPROVED
+    survey = _PASSAGES.get(passage)
+    roster = _SEWER if sewer else _APPROVED
+    if passage is not None:
+        roster = row.get("branchRoster")
+        if not survey or not isinstance(roster, tuple) or content_digest(roster) != survey.roster:
+            raise ValueError(f"Unverified pickup passage: {key}")
+        row = {name: value for name, value in row.items() if name != "branchRoster"}
     if (content_digest([key, row]) not in roster or route["origin"] != row["origin"]
             or not original["canDepart"] or not all(link["forward"] for link in original["links"])
             or all(link["reverse"] for link in original["links"]) or route.get("fieldVerified")
@@ -214,11 +213,12 @@ def rebuild_branch(route, row, original):
     parts, anchors, gaps = branch["parts"], branch["anchors"], branch["steps"]
     if len(gaps) + 1 != len(parts) or len(anchors) != len(parts):
         raise ValueError(f"Unexpected pickup spans: {key}")
-    if passage:
-        floor, turns = _PASSAGE_TURNS[passage]
+    if survey:
+        floor, turns = survey.floor, survey.turns
         stamp = content_digest([passage, route["origin"], parts[:-1], gaps,
                                 parts[-1]["faces"][0], parts[-1]["points"][0], anchors[-1][0]])
-        if (turns.get(len(gaps)) != stamp or receipt["map"] != floor or receipt["endMap"] != floor
+        tiles = survey.tiles or (floor, floor)
+        if (turns.get(len(gaps)) != stamp or (receipt["map"], receipt["endMap"]) != tiles
                 or not anchors[-1][0] or not all(p["reverse"] for p in original["parts"])):
             raise ValueError(f"Unverified pickup turn: {key}")
     else:
@@ -246,7 +246,9 @@ def rebuild_branch(route, row, original):
     for part, stops in zip(parts, anchors, strict=True):
         faces = part["faces"]
         joins = [i for i, (a, b) in enumerate(zip(faces, faces[1:])) if a[0] != b[0]]
-        if sewer or passage:
+        if survey and survey.meshes:
+            aligned = all(mesh in survey.meshes for mesh, _ in faces)
+        elif sewer or passage:
             aligned = all(mesh.startswith("n" + floor[1:] + "_") for mesh, _ in faces)
         else:
             aligned = all(mesh == "n60_39_54_00_395400.hkx" for mesh, _ in faces)
