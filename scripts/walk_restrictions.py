@@ -55,7 +55,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "cca9b74369570aa08c2216aabe65ff73b949d57bd66eba9038a8f1c983b33b8d"
+REVIEW_DIGEST = "40c21048c7bb08b7b7fe03c394db875a54fc8578669ff4ec140cdecb6cb63cab"
 
 
 def _vector(values):
@@ -664,7 +664,7 @@ def _shared_paths(review, catalog, rules, *, proofs=None, outlets=None):
                     row.append(rules["thresholds"].get(row[0]))
         elif limited.intersection(walks) or not starts or not helpers:
             raise ValueError(f"Invalid shared pickup group: {origin}")
-        elif record.get("scope") in ("catalog", "outlet", "guardedOutlet"):
+        elif record.get("scope") in ("catalog", "outlet", "guardedOutlet", "mixedOutlet"):
             # A complete group includes ordinary two-way paths and landings with no way out.
             # Bind each to its rebuilt proof, any changed survey and the exact return policy.
             # 整组索引包含普通双向路和无出口站位。逐条绑定重建凭据、复测记录和返程规则。
@@ -673,7 +673,21 @@ def _shared_paths(review, catalog, rules, *, proofs=None, outlets=None):
                     or any(proofs[k]["routeId"] != k for k in keys)):
                 raise ValueError(f"Incomplete pickup proofs: {origin}")
             approved = [[k, proofs[k], review.pickups.get(k), k in starts, via.get(k)] for k in keys]
-            if record["scope"] in ("outlet", "guardedOutlet"):
+            if record["scope"] == "mixedOutlet":
+                # Replay all eligible turns, including walks that can reach both an item and a crossing.
+                # 对整组重算交接点，保留同一条步道通往取物支路和单向通道的两种走法。
+                crossings = helpers - walks.keys()
+                if (not crossings or not helpers & walks.keys() or not crossings <= _PICKUP_OUTLETS.keys()
+                        or crossings & (limited | rules["returns"].keys())):
+                    raise ValueError(f"Invalid mixed pickup outlet: {origin}")
+                sites = [site for source in catalog["sources"] for site in source["sites"]
+                         if site["access"]["routeId"] in walks]
+                expected = _return_via({"sources": [{"sites": sites}]}, proofs, starts, rules, outlets=outlets)
+                if expected != {key: via[key] for key in keys if key in via}:
+                    raise ValueError(f"Changed mixed pickup outlets: {origin}")
+                signed = [[k, _PICKUP_OUTLETS[k]] for k in sorted(crossings)]
+                approved = [approved, signed, record["paths"]]
+            elif record["scope"] in ("outlet", "guardedOutlet"):
                 # A crossing remains a one-way exit. Only pickup tracks may be branch helpers.
                 # 赐福通道仍是单向出口，岔路索引只能引用取物轨迹。
                 pins = (outlets or {}).get(origin, {})
