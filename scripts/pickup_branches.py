@@ -135,6 +135,15 @@ class _Passage(NamedTuple):
 
 _CHAMBER = "grace-a05bf539342577"
 _PASSAGES = {
+    "grace-52dde6705aef97": _Passage(
+        "m61", "765c079c80cfde31ced69b8b06f90de030a7f7e337e45f27c74f9323849fea88",
+        {
+            2: "4effbf1da40106f40a35f4385c10516bd11628d0824c700d8b117156af5c6d25",
+            3: "d8d718e39d9956244b1ff4823099ff9c13841b278e6d2e8d8c4476cb2708430e",
+        },
+        tiles=(("m61_47_45_00", "m61_47_44_00"),),
+        meshes=("n61_47_45_00_474500.hkx", "n61_47_44_00_474400.hkx"),
+    ),
     "grace-606ceafffe5b70": _Passage(
         "m60", "155c3e43389819c78cf8557a91cccec0dd908142d593892d6833c15683c7d7f2",
         {2: "de5a5339c51d6df8e979da3a12405de9c531e8411281b6eaa663f9de9b140451"},
