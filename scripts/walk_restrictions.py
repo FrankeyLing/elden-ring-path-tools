@@ -55,7 +55,7 @@ class _Seal(NamedTuple):
 
 # Pin the normalized private input, without including scene measurements in the tool.
 # 公开工具只登记私有输入规范化后的摘要，场景测量值留在资料仓。
-REVIEW_DIGEST = "38f3593874bd61a45a871bddde1821879a1dde9e29a0097b98137400d6734605"
+REVIEW_DIGEST = "ec98e8485ac828cc595d4e9c09da533d7916a7e967a8a334ef960dd6f5667799"
 
 
 def _vector(values):
@@ -503,6 +503,10 @@ def _append_paths(result, origin, keys, rows):
     entry["paths"].extend([[offset + n for n in refs] for refs in rows])
 
 
+_APPROACH_MECHANISMS = {"ladder", "event_lift", "paired_lift", "switch_door", "spirit_spring"}
+_APPROACH_STEPS = {"native_transfer", "stone_steps"}
+
+
 def register_landings(review, catalog, proofs):
     """Register the final walkable floor without granting a walk from its grace.
     登记最后一段可步行的地面，原赐福不接入这片步道。
@@ -518,8 +522,15 @@ def register_landings(review, catalog, proofs):
         keys = row.get("keys")
         unverified = row.get("approach") == "unverified"
         fields = {"scope", "landing", "keys", "paths", "evidence"}
+        prefix = row.get("prefix")
         if unverified:
             fields.add("approach")
+            if prefix is not None:
+                fields.add("prefix")
+                if (not isinstance(prefix, list) or not all(isinstance(k, str) for k in prefix)
+                        or not _APPROACH_MECHANISMS.intersection(prefix)
+                        or set(prefix) - _APPROACH_MECHANISMS - _APPROACH_STEPS):
+                    raise ValueError(f"Invalid landing approach: {origin}")
         if (set(row) != fields
                 or not isinstance(keys, list) or not keys or keys != sorted(set(keys))
                 or not row["landing"] or not set(keys) <= proofs.keys() or set(keys) & (blocked | selected.keys())):
@@ -530,8 +541,11 @@ def register_landings(review, catalog, proofs):
             # The guide may include an unverified approach. Never infer a crossing from its last floor.
             # 攻略会保留尚未核实的前段。最后一段地面可走，不能据此接通前段。
             if unverified:
-                approach = len(keys) >= 2 and all(link["kind"] in ("native_transfer", "stone_steps")
-                                                   and link["forward"] for link in links)
+                # Match the entire prefix before omitting it from the final floor.
+                # 先核对前段全部动作，再从最后一片地面开始规划。
+                kinds = [link["kind"] for link in links]
+                approach = (len(keys) >= 2 and all(link["forward"] for link in links)
+                            and (kinds == prefix if prefix else set(kinds) <= _APPROACH_STEPS))
             else:
                 approach = links and links[-1]["kind"] == "portal" and links[-1]["forward"] and not links[-1]["reverse"]
             if (proof["routeId"] != key or not proof["canDepart"] or not links or len(parts) != len(links) + 1
@@ -613,6 +627,8 @@ def _shared_paths(review, catalog, rules, *, proofs=None, outlets=None):
             if any(site["access"].get("approach") != record.get("approach") for _, site in bindings):
                 raise ValueError(f"Changed pickup approach: {origin}")
             approved = [bindings, [proofs[k] for k in keys], record["paths"]]
+            if "prefix" in record:
+                approved.append(record["prefix"])
         elif record.get("scope") == "threshold":
             if starts:
                 raise ValueError(f"One-way pickup at threshold: {origin}")
@@ -699,7 +715,10 @@ def _shared_paths(review, catalog, rules, *, proofs=None, outlets=None):
         _append_paths(result, origin, keys, rows)
         if record.get("approach") == "unverified":
             entry = result[origin]
-            entry.setdefault("floors", []).append([len(entry["keys"]) - len(keys), len(keys), record["landing"]])
+            floor = [len(entry["keys"]) - len(keys), len(keys), record["landing"]]
+            if "prefix" in record:
+                floor.append(record["prefix"])
+            entry.setdefault("floors", []).append(floor)
     return result
 
 
