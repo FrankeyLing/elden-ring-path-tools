@@ -13,7 +13,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "df4eee66c71b025f8a6724805cd5c2df62548ed91949495679207c31e250a4be"
+REVIEW_DIGEST = "b526e48f4a8aa8031f0b8a57a9d30013859e53a9da61adbba6919bc5ff7f7dfa"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -524,7 +524,7 @@ _PICKUP_OUTLETS = {
     "grace-3fcfa9d8593b75": "131fccab626455d091200db89491d888b5754f36bd00b3fe0035ffdd5ac245db",
     "grace-42bd89eb900728": "01710089381d793cffd829413bebead7d8a23e57e2cbba986c066f3a24739da0",
     "grace-5b98d2d871902d": "2eb70e6b433d2f6ba25781ce9af82c423a6cd3037ebf2ebd36a4f9e3455f1a82",
-    "grace-606ceafffe5b70": "98596dd44d63e641d61611eb4b2a909a2ee9998ce5441bffd1214d9c94de64a2",
+    "grace-606ceafffe5b70": "66c66d7c8c91965373c45c68892c1ff20a49254440beb12bd0767c69b5458e07",
     "grace-6dd0de1bf8eae1": "fa23253d129681c28e3ac061ee3158aec7cfdc434c3dc618139eb33563fbd828",
     "grace-73ac17329dcb8c": "82ebf315322e2e6c6c994e823a1d7d55ef2e0a49de742db500ef8ee26b938bbe",
     "grace-87c3b75f7a4fa5": "5952ba10a8d0abf07d25cb73ef48f4265dd5fea06ad3b0875d1448b7cd307c25",

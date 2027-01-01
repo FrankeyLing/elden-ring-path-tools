@@ -129,16 +129,22 @@ class _Passage(NamedTuple):
     floor: str
     roster: str
     turns: dict[int, str]
-    tiles: tuple[str, str] | None = None
+    tiles: tuple[tuple[str, str], ...] = ()
     meshes: tuple[str, ...] = ()
 
 
 _CHAMBER = "grace-a05bf539342577"
 _PASSAGES = {
+    "grace-606ceafffe5b70": _Passage(
+        "m60", "155c3e43389819c78cf8557a91cccec0dd908142d593892d6833c15683c7d7f2",
+        {2: "de5a5339c51d6df8e979da3a12405de9c531e8411281b6eaa663f9de9b140451"},
+        tiles=(("m60_39_51_00", "m60_39_52_00"), ("m60_39_51_00", "m60_39_53_00")),
+        meshes=("n60_39_51_00_395100.hkx", "n60_39_52_00_395200.hkx", "n60_39_53_00_395300.hkx"),
+    ),
     "grace-6849066c297629": _Passage(
         "m61", "dd8ec9943ed415be6ef832cf2f799473af6bd671813cef22f501dc592df4c772",
         {3: "06e2881b8ee1daebeff37a62cd1c3cc661219129f56cfa0793ecba9350575431"},
-        tiles=("m61_47_47_00", "m61_46_47_00"),
+        tiles=(("m61_47_47_00", "m61_46_47_00"),),
         meshes=("n61_47_47_00_474700.hkx", "n61_46_47_00_464700.hkx"),
     ),
     _CHAMBER: _Passage(
@@ -217,8 +223,12 @@ def rebuild_branch(route, row, original):
         floor, turns = survey.floor, survey.turns
         stamp = content_digest([passage, route["origin"], parts[:-1], gaps,
                                 parts[-1]["faces"][0], parts[-1]["points"][0], anchors[-1][0]])
-        tiles = survey.tiles or (floor, floor)
-        if (turns.get(len(gaps)) != stamp or (receipt["map"], receipt["endMap"]) != tiles
+        tiles = survey.tiles or ((floor, floor),)
+        # The approved exits lie on neighboring tiles. Match each endpoint to its own supporting face.
+        # 核准的终点分布在相邻地块，逐条核对各自的落脚地面与终点地块。
+        if survey.meshes and "m" + parts[-1]["faces"][-1][0][1:12] != receipt["endMap"]:
+            raise ValueError(f"Unexpected pickup endpoint tile: {key}")
+        if (turns.get(len(gaps)) != stamp or (receipt["map"], receipt["endMap"]) not in tiles
                 or not anchors[-1][0] or not all(p["reverse"] for p in original["parts"])):
             raise ValueError(f"Unverified pickup turn: {key}")
     else:
