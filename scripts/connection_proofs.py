@@ -11,7 +11,7 @@ import re
 
 from evidence.lifts import return_ride
 from scripts.pickup_approvals import CAVE_SLOPE
-from scripts.pickup_arcade import check_arcade
+from scripts.pickup_arcade import check_arcade, check_descent
 from scripts.snapshot_reader import content_digest, within
 
 
@@ -36,6 +36,9 @@ def object_floor(file, tile):
 
 
 def crossing_floor(trace, index):
+    if "arcade" in trace["parts"][index]:
+        check_descent(trace, index)
+        return "m60"
     file = trace["parts"][index]["faces"][0][0]
     if not file.startswith(("aeg", "h", "l")):
         return space(file)

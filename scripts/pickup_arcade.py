@@ -76,14 +76,34 @@ def _backtrack(points, guide, east, west):
     return {"steps": turns, "labels": labels, "length": guide["length"]}
 
 
+_DESCENT = "grace-b4a33724111416"
+_DESCENT_DIGEST = "71c69236f6f46e142881b1e93318bb734db5744dd2639614be23a16740fdde24"
+
+
+def check_descent(route, index):
+    """Bind the complete arcade and its two approaches to the audited onward descent.
+    核对下崖前穿过整条拱廊的路线，连同两侧山路一起验证。
+    """
+    key = route["id"]
+    _require(key == _DESCENT and index == 0 and route["origin"] == _ORIGIN
+             and len(route["parts"]) == 2 and route["parts"][0].get("arcade") == _ARCHIVE
+             and content_digest(route) == _DESCENT_DIGEST, key)
+    points = route["parts"][0]["points"]
+    start = points.index(_PROFILE[0])
+    _require(points[start:start + len(_PROFILE)] == _PROFILE, key)
+
+
 def arcade_meshes(route):
     """Check seals on both approaches without inventing navigation faces over the arcade.
     检查两端山路上的封印，拱廊中段沿用实测点，不虚构导航面。
     """
-    part, = route["parts"]
     key = route["id"]
-    _require(key in _SIGNED and part.get("arcade") == _ARCHIVE
-             and route["sources"].keys() == {f"m60_{tile}_00.json.gz" for tile in _TILES}, key)
+    if key == _DESCENT:
+        check_descent(route, 0)
+    else:
+        part, = route["parts"]
+        _require(key in _SIGNED and part.get("arcade") == _ARCHIVE
+                 and route["sources"].keys() == {f"m60_{tile}_00.json.gz" for tile in _TILES}, key)
     return {f"n60_{tile}_00_{tile.replace('_', '')}00.hkx" for tile in _TILES}
 
 
@@ -132,6 +152,15 @@ def arcade(route, original):
 
 def check_arcade(route, proof):
     key = route["id"]
+    if key == _DESCENT:
+        # A grace-to-grace crossing has no intermediate pickup junctions or certified reverse span.
+        # 这条赐福间的下行步道不提供中途岔路或原路折返。
+        check_descent(route, 0)
+        _require(not proof["canDepart"] and all(
+            row == {"floor": "m60", "reverse": False, "anchors": [None] * len(part["points"])}
+            for part, row in zip(route["parts"], proof["parts"], strict=True)
+        ), key)
+        return
     part, = route["parts"]
     record, = proof["parts"]
     anchors = record["anchors"]

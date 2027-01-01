@@ -13,7 +13,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "b526e48f4a8aa8031f0b8a57a9d30013859e53a9da61adbba6919bc5ff7f7dfa"
+REVIEW_DIGEST = "2247025258a53454892e0b7781ba05b29f36aeed6c95df408f0cfbdaf60d2a0c"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -570,8 +570,13 @@ def register_crossings(records, registries, proofs, frames):
         key, start, end = trace["id"], trace["origin"], record["destination"]
         parts, guide, receipt = trace["parts"], trace["guide"], trace["receipt"]
         gaps = receipt["gaps"]
+        # A second walk must identify the exact direction it supplements.
+        # 新增同向步道时须指明原路线，避免覆盖原路线的通行条件。
+        original = book["pairs"].get(start, {}).get(end)
+        if ("alternativeOf" in record) != (original is not None) or record.get("alternativeOf") != original:
+            raise ValueError(f"Invalid or duplicate crossing: {key}")
         if (key in proofs or key in book["routes"] or not key.startswith("grace-")
-                or start == end or end in book["pairs"].get(start, {})
+                or start == end or key == original
                 or trace["version"] != book["snapshotId"] or receipt.get("approachOnly")
                 or len(parts) != len(gaps) + 1 or not record["sources"]):
             raise ValueError(f"Invalid or duplicate crossing: {key}")
@@ -605,7 +610,10 @@ def register_crossings(records, registries, proofs, frames):
                 raise ValueError(f"Invalid crossing notice: {key}")
             book["notices"][key] = notice
         book["routes"][key] = [start, end, guide["length"], guide["relief"]]
-        book["pairs"].setdefault(start, {})[end] = key
+        if original is None:
+            book["pairs"].setdefault(start, {})[end] = key
+        else:
+            book.setdefault("alternatives", {})[key] = original
         routes[key] = trace
     return routes
 
