@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createPlanner, openFootpaths} from '@elden-ring-path/program/journey';
+import {attachSeamTurns, seamGroups} from './seam-turns.mjs';
 import {openEdition} from '@elden-ring-path/program/release';
 
 // Keep one planner per origin. A search on the transposed graph shares its
@@ -19,7 +20,7 @@ function routesFrom(edges, from, fulfilled) {
   };
 }
 
-export function selectPaths(network, sites, graces, returnVia) {
+export function selectPaths(network, sites, graces, returnVia, seams = new Map()) {
   const entries = new Map(), regions = new Map(), choices = new Map(), passages = new Map();
   // A local walk has its own landing index. Its guide origin may have no approach on foot.
   // 当地步道按落脚点单独索引，攻略起点可能没有通往这里的步行路线。
@@ -89,24 +90,35 @@ export function selectPaths(network, sites, graces, returnVia) {
         }
       }
     }
+    const groups = seams.get(origin);
+    if (groups) attachSeamTurns(groups, keys, choices, from => routesFrom(roads, from, new Set()));
   }
   return choices;
 }
 
 export async function survey(source, sha256) {
   const raw = await readFile(join(source, 'manifest.json'));
-  const {programVersion, projection} = JSON.parse(raw);
+  const {programVersion, projection, resources} = JSON.parse(raw);
   assert.equal(projection, 'player');
   const read = key => readFile(join(source, key));
   const edition = await openEdition(read, {programVersion, audience: 'public', manifest: {size: raw.length, sha256}});
   const catalog = await edition.registry('catalog');
   const book = await edition.registry('grace-walks');
   const graces = new Set(catalog.graces.map(g => g.id)), sites = catalog.sources.flatMap(s => s.sites);
+  const candidates = new Map();
+  for (const name of Object.keys(resources)) {
+    if (!name.startsWith('connections/')) continue;
+    const table = JSON.parse(Buffer.from(await edition.resource(name)));
+    for (const [id, proof] of Object.entries(table)) {
+      if (proof.links.length === 1 && proof.links[0].kind === 'map_edge') candidates.set(id, proof);
+    }
+  }
   const plan = new Map();
   for (const layer of ['M00', 'M01', 'M10']) {
     const graph = await openFootpaths(edition, layer);
     const active = sites.filter(site => site.position.layer === layer);
-    for (const [id, refs] of selectPaths(graph, active, graces, book.restrictions.returnVia ?? {})) {
+    const seams = seamGroups(active, book.restrictions, candidates);
+    for (const [id, refs] of selectPaths(graph, active, graces, book.restrictions.returnVia ?? {}, seams)) {
       assert(!plan.has(id), id);
       plan.set(id, [...refs].sort());
     }
