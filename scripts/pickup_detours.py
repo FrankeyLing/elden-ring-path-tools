@@ -381,6 +381,76 @@ def _sluice_links(route, prior, row, check_stances):
     return links
 
 
+# A riverbank detour replaces the entire cliff approach. Never reverse the former drop.
+# 沿河床绕行时须连同陡坎前后的步道一起更换，原跳落点仍禁止逆行。
+_RIVER_WALKS = frozenset({
+    "fdf972215966ac00d2ff2644d9b59bbd61a0214edfe3df70db9ce57ab0b4f345",
+    "8841e787ab7ade3513e8cf44adeca7b5e60acbf64a79632252dbd1fd5fb6c055",
+    "059b7063342ed40f04eb19dc2ab128d3799e1f47873581506a22a26a6bce02c3",
+    "f4e638394fbbc9768d9b2cac1a440e56f66cc7797372bce80776a2599ff7830d",
+    "286af4ed834f07b16b192cce57fb20302b34001d85c604fcff782748750f5a48",
+    "aa4cfd4f7e2ca513921937590dcf712253a62d431dee2f9c178b6c762a05cc08",
+    "f4b6e262c54c81c037c3e1851cb94605f584cd08b32adfd1d51b22d93bda5131",
+    "7238a5ab55e4b564a07ad54a8acadf50bbdef1bd51e96eda10e3ec2207b2207a",
+    "e08d9bc469ba43ee8d046ecf003c8e3ddaede3699c0b8c39403401a5afa63068",
+    "3a3dcadfe003ec1496b576e91f3520866644b4ecef560de70f62381277453b5f",
+    "59718e30d2e514db1bfc22423f9d9bab8b5c68b0cb1078d817a5b38ec571adec",
+    "77c44f03a82d86f9ee8c6bdd56d88af7831619a1642ebdc8e50486d19d3219f1",
+    "94fdf8cd2329fdef498967158d17cd6b9aa8dab428a342e58771e3da19c91e6b",
+    "5b7089c5bc3c0b5e379783da280a606fcbd6cdb5a193ac568ca65d65cd9c48a6",
+    "c3f99b8a102ff4e1ac7a583ebd67744e93aec1b74a15a79fe780c388feb80c84",
+    "c4f3db8c6ccca669d48d932d1a4a3725ca4eaa5dcd1d24398c4556fab57b1b98",
+    "91908210e62632298e8ac7ce709cfbcc8ebe886a154dd9041fc5cc316e70fddd",
+    "5832d63a4497b48d54fa661a66472d2c335b42d745135d765827a4f0391e0d70",
+    "4ada72a3489a2b364e789874b3e4914485e67875e24554e9b44d3cae8f08a353",
+    "a202f6ff8975d35f7f65e2af7c3530257574b2c3bdaad58dc110b10078f883fc",
+    "0e307b05248c32a5396b16adbf4b69838cb743750a916ecdb1bc678c05537623",
+    "2fd8b694da9dc1fa1636759a339d90118c9017c1f7c46800555526a80c38ccd9",
+    "fcf10754839a283424cb8f901ac5761d9d1c665bc715bc85607a16e72fefa4c8",
+    "b8a629adef0a237f5d100a385a8f6a78a11ca065c29d5fbe8bc1511954ae42d7",
+    "9839b781c9b12ac195859df412f74224b39c435864efa73154f8a28d6b81a48d",
+    "a15e6947774925441c0c28cf06efc7e4cdf68b8be6f8c7f52e6bc78fffe74980",
+    "9101e141c391e8454ee82ff6df8ababde038154247ba2e1592c89d8581f14e35",
+    "3810ecaa6fa2c311c4716b5092cb2f688898f69dcaace555b266f754a07e42a5",
+    "0f3c64b539cbe7b6c9f5bd79f26f936fea80b58c4172a8839c96fb2d5f41abc6",
+    "fbae2a08f56f58fc28a04f480fb98e6d871f1f95c4a6feaf5bb8ede7fdd833e3",
+    "9c878de821e5e1245cfe256852b8d490f02a29962456c423420b263bd107436f",
+    "08c95e5b9d235676dfb7e0707192bfa7d24a00ac577f3dabbfe0d01b34f7ff5c",
+    "164405a226323ca9f56deada2a51aec49dd8ae3a2261aed84a3cbb7b88a3eb0e",
+    "559ff56d09528239cd1e74c6a2cb6128e857b85efcf252a91bc7ca338a932469",
+    "75457b5961a32bb222fe183112ea4481d4f65d895bb93854834b0157ae4f059c",
+    "b1a2351e16aad7b1c1ce05376113efe0861160da9f8d654523aa09bdfdea07c1",
+    "1ff1ae8739a79505c9e894d7512087b31072e4833a77a975620352b175c21806",
+    "c76a3c76dbcd07cc08c0856b4ab5c490352c10751700ea378f243275daae1f98",
+    "1358a9b5b7d866cc6c2cde48cdc29dd07de6514d1d85612b8727fe66317c23d0",
+    "3a98e8b39d0f7f0a744273a1c8f4caf11dc1b95420e0549f7ab8b486220a5aa2",
+    "b4e7c52478d74ff95c0527dde5535ab3f2c4ee8aefd73b7172911424884d5e95",
+    "050f59b9cf9de0faf3ddb374203c28a564cb247154253fdde5155182af50ba97",
+    "ab16a2fba5f099e06051d22d828a1557c2536ad4a2ffe1edd0ccb23bec72e0f9",
+    "402aa65dd5a698f1dc23aab78d3b02a66387db1f46aab0f68f86856669463393",
+})
+
+
+def _river_crossing(route, row, prior):
+    key = route["id"]
+    if (content_digest([key, row]) not in _RIVER_WALKS
+            or content_digest(prior) != "ac7bc662fecc931b2259ebfff7a144ce16ffdc67b5a13fa7a30d06f20352e4a5"):
+        raise ValueError(f"Unreviewed river walk: {key}")
+    gap, = route["receipt"]["gaps"]
+    left, right = route["parts"]
+    boundary = gap["boundary"]
+    for side, part, end in ((boundary["left"], left, -1), (boundary["right"], right, 0)):
+        if (route["sources"].get(side["map"] + ".json.gz") != side["digest"]
+                or part["faces"][end] != [side["file"], side["face"]]
+                or dist(*side["interval"]) < .9):
+            raise ValueError(f"Wrong riverbank: {key}")
+    a, b = left["points"][-1], right["points"][0]
+    if (gap["reason"] != "map_edge" or boundary["record"]["row"] != 71
+            or gap["end"] != a or gap["start"] != b or dist(a, b) >= .1):
+        raise ValueError(f"Wrong river crossing: {key}")
+    return transfer(gap, a, b, reversible_seam=True)
+
+
 def rebuild_detour(route, row, original, check_stances, check_stone):
     """Rebuild a path through lower ledges without opening an original one-way return.
     经较低的岩沿重建步行路径，保留原有单向限制。
@@ -389,6 +459,7 @@ def rebuild_detour(route, row, original, check_stances, check_stone):
     receipt = route["receipt"]
     prior = receipt["gaps"]
     steps, parts = detour["steps"], detour["parts"]
+    river = detour.get("boundary") is True
     sluice = "sluice" in detour
     jump = any(g["reason"] == "stone_steps" for g in steps)
     rubble = jump and len(prior) == len(steps) == 1 and prior[0]["reason"] == "stone_steps"
@@ -397,7 +468,8 @@ def rebuild_detour(route, row, original, check_stances, check_stone):
     if (not original["canDepart"] or not all(link["forward"] for link in original["links"])
             or not all(p["reverse"] for p in original["parts"]) or not prior or not steps
             or len(steps) + 1 != len(parts) or len(parts) != len(detour["anchors"])
-            or (not sluice and not rubble and any(g["reason"] != "native_transfer" for g in (prior if jump else prior + steps)))
+            or (not river and not sluice and not rubble
+                and any(g["reason"] != "native_transfer" for g in (prior if jump else prior + steps)))
             or not (_sluice_trigger(route, row) if sluice else _cave_encounter(route, row))
             or any(receipt.get(k) for k in ("walls", "locks", "portcullis", "crossMap", "approachOnly"))
             or route["guide"]["length"] != row["priorMeters"] or route.get("fieldVerified")
@@ -405,7 +477,7 @@ def rebuild_detour(route, row, original, check_stances, check_stone):
         raise ValueError(f"Unregistered low crossing: {key}")
 
     bypass = rubble or _rampart_bypass(route, row, prior, steps) or _return_bypass(route, row, prior, steps)
-    sources = route["sources"] if jump or bypass else _verified_sources(route, row, prior, steps)
+    sources = route["sources"] if river or jump or bypass else _verified_sources(route, row, prior, steps)
     floors = []
     for part, anchors in zip(parts, detour["anchors"], strict=True):
         points, faces, trace = part["points"], part["faces"], part["trace"]
@@ -425,7 +497,9 @@ def rebuild_detour(route, row, original, check_stances, check_stone):
                    joins=sum(len(p["joins"]) for p in parts))
     revised = dict(route, receipt=amended, guide=row["guide"], parts=parts, sources=sources)
     narrowed = False
-    if sluice:
+    if river:
+        links = [_river_crossing(revised, row, prior)]
+    elif sluice:
         links = _sluice_links(revised, prior, row, check_stances)
     elif jump and bypass:
         links = []

@@ -2227,6 +2227,9 @@ def register_pickups(records, catalog, featured, *, stationary=None):
         "37b13abe2e48df8251c5b4c92a0cc2915fdad46fafd280dce95d5b1c1e2cacb4",
     }:
         raise ValueError("Changed measured stone walks")
+    river = {key: row for key, row in records.items() if "boundary" in row.get("stepDetour", {})}
+    if river and content_digest(river) != "ae8c7daca7c87ab2003b74bf321ff190e2320959b9ff9f3149353efaaffd1af5":
+        raise ValueError("Changed riverbank detour roster")
     sluices = {key: row for key, row in records.items() if "sluice" in row.get("stepDetour", {})}
     if sluices and content_digest(sluices) != "d8468dbbc3d27b0941f72fbca3ea7292426dd6e6dd1dff10a32c43fd2db9e705":
         raise ValueError("Changed Starfall sluice roster")
@@ -2396,7 +2399,8 @@ def apply_pickup(route, stamp, proofs, row):
         elif "branch" in row:
             allowed = kind in {"native_transfer", "stone_steps", "ladder", "switch_door"} and not link["reverse"]
         elif "stepDetour" in row:
-            allowed = ((kind == "ladder" and "sluice" in row["stepDetour"] and not link["reverse"])
+            allowed = ((kind == "map_edge" and row["stepDetour"].get("boundary") is True and link["reverse"])
+                       or (kind == "ladder" and "sluice" in row["stepDetour"] and not link["reverse"])
                        or (kind == "stone_steps" and link["reverse"] == ("returnLeap" in gap or "returnSlope" in gap))
                        or (kind == "native_transfer" and gap["transition"]["flags"] == [20, 20 if link["reverse"] else 52]))
         elif "caveCrossings" in row:
