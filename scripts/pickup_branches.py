@@ -32,6 +32,11 @@ _APPROVED = frozenset({
     "f11daae2e055a674ad77e81ffb1666cb8f46f6001951b12bb1e5d80302189b1a",
 })
 _ROADSIDE = "grace_leyndell_royal_capital_subterranean_shunning_grounds_underground_roadside"
+_OLD_ALTUS = "grace_altus_plateau_main_old_altus_tunnel"
+_MINE_EXIT = "walk-1c5386b659dd99"
+# The survey includes both collision layers, the measured run-up and all 28 borrowers.
+# 签名覆盖两档碰撞、实测助跑及借用同一出口的 28 条路线。
+_MINE_SURVEY = "aa3ab0f6eeb1a75db09a3c40b5ee86826f7b443c60f7fef6050f7cc6f2f03817"
 # Each length stops at the last confirmed crossing before the pickup.
 # 每个长度都对应分岔前最后一个已经核实的动作。
 _PIPE = ("stone_steps", 2883, 35001560, "stone_steps", 35001586, 35001544, 3864, 35001588,
@@ -284,26 +289,38 @@ def rebuild_branch(route, row, original):
 
 
 def outlet_evidence(projected, connection, outlet):
-    """Bind a return to two entry points on a signed pickup branch.
-    将返程的两个入口绑定到已核准的取物轨迹。
+    """Expose only the reviewed entry points and the final grace.
+    只开放核准的返程入口和终点赐福。
     """
     raw, proof = outlet["raw"], outlet["proof"]
     check_connection(proof, content_digest(raw), raw)
-    if (projected["origin"] != _ROADSIDE or raw["origin"] != _ROADSIDE or raw["version"] != projected["version"]
+    mine = projected["id"] == _MINE_EXIT
+    origin = _OLD_ALTUS if mine else _ROADSIDE
+    if (projected["origin"] != origin or raw["origin"] != origin or raw["version"] != projected["version"]
             or raw["id"] != projected["id"] + "-exit" or proof["canDepart"]
-            or any(not link["forward"] or link["reverse"] for link in proof["links"])
-            or tuple(map(_action, raw["receipt"]["gaps"])) != (35001562, 35001588, 35001542)):
-        raise ValueError("Invalid pipe outlet direction")
+            or any(not link["forward"] or link["reverse"] for link in proof["links"])):
+        raise ValueError("Invalid pickup outlet direction")
+    if mine:
+        # The ladder belongs to the pickup. Start the outlet at its top without reversing the drop.
+        # 长梯沿用取物路线的正向攀爬。出口从梯顶开始，原跳落点保持单向。
+        if (content_digest(outlet) != _MINE_SURVEY
+                or content_digest(projected) != "33cbb25d0b5de5a489947c6d22bbfdeea2a35c353fed0b84afecd5cb76f9c048"
+                or [link["kind"] for link in connection["links"]] != ["stone_steps", "ladder"]
+                or any(not link["forward"] or link["reverse"] for link in connection["links"])):
+            raise ValueError("Changed Old Altus ladder or plank crossing")
+        joints = ((0, 2, 0), (1, 0, -1))
+    else:
+        if tuple(map(_action, raw["receipt"]["gaps"])) != (35001562, 35001588, 35001542):
+            raise ValueError("Invalid pipe outlet direction")
+        joints = ((0, 14, 0), (2, 8, 0), (3, 0, -1))
 
-    # Keep the complete measured path, but only join at the pipe, the ladder head and the grace.
-    # 保留完整实测路线，只在下层管道、梯顶和赐福接续，避免沿途反复换线。
     floors = [dict(part, anchors=[None] * len(part["anchors"])) for part in proof["parts"]]
-    for i, j, point in ((0, 14, 0), (2, 8, 0), (3, 0, -1)):
+    for i, j, point in joints:
         src, dst = proof["parts"][i], connection["parts"][j]
         anchor = src["anchors"][point]
         if (not anchor or anchor != dst["anchors"][0] or src["floor"] != dst["floor"]
                 or raw["parts"][i]["points"][point] != projected["parts"][j]["points"][0]):
-            raise ValueError("Shifted pipe outlet anchor")
+            raise ValueError("Shifted pickup outlet anchor")
         floors[i]["anchors"][point] = anchor
     return dict(proof, parts=floors)
 
@@ -328,16 +345,20 @@ def index_outlets(records, catalog, rules):
     outlets = [(key, row["outlet"]["via"]) for key, row in records.items() if "outlet" in row]
     if not outlets:
         return
-    eligible = {s["access"]["routeId"] for row in catalog["sources"] for s in row["sites"]
-                if s["access"]["level"] == "walk" and s["access"]["origin"] == _ROADSIDE}
-    eligible.intersection_update(rules["oneWay"])
-    for name in ("gates", "terrain", "thresholds"):
-        eligible.difference_update(rules.get(name, {}))
     index = rules.setdefault("returnVia", {})
     for owner, via in outlets:
+        mine = owner == _MINE_EXIT
+        if mine and content_digest(records[owner]["outlet"]) != _MINE_SURVEY:
+            raise ValueError("Changed Old Altus pickup group")
+        origin = _OLD_ALTUS if mine else _ROADSIDE
+        eligible = {s["access"]["routeId"] for row in catalog["sources"] for s in row["sites"]
+                    if s["access"]["level"] == "walk" and s["access"]["origin"] == origin}
+        eligible.intersection_update(rules["oneWay"])
+        for name in ("gates", "terrain", "thresholds", "returns"):
+            eligible.difference_update(rules.get(name, {}))
         members = set(via) | {owner}
         if (owner in via or not members <= eligible or members.intersection(index)
                 or any(owner not in refs or key in refs or refs != sorted(set(refs)) or not set(refs) <= members
                        for key, refs in via.items())):
-            raise ValueError("Unbound pipe return route")
+            raise ValueError("Unbound pickup return route")
         index.update(via)
