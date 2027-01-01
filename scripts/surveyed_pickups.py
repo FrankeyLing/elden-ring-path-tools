@@ -13,7 +13,7 @@ from evidence.lifts import validate_ride
 from scripts.connection_proofs import check_connection, return_climb, transfer, walk_meters, walk_relief
 from scripts.pickup_descents import LANDING_SURVEYS
 from scripts.pickup_detours import _measured_crossing, rebuild_detour
-from scripts.pickup_branches import rebuild_branch
+from scripts.pickup_branches import platform_approach, rebuild_branch
 from scripts.pickup_arcade import rebuild_arcade
 from scripts.pickup_floors import rebuild_floor
 from scripts.pickup_ground import rebuild_approach
@@ -1333,7 +1333,7 @@ def _check_lifts(route, proof, row):
             or any(receipt.get(k) for k in ("crossMap", "locks", "walls", "portcullis"))):
         raise ValueError(f"Unverified lift walk: {key}")
     if "platformSequence" in row or any("platformStep" in e or "compositeStop" in e or "timedDrop" in e for e in row["liftEvents"]):
-        _platform_sequence(route, proof, _cabin_departure(row))
+        _platform_sequence(route, proof, _cabin_departure(platform_approach(route["id"], row)))
     rides = 0
     for i, (gap, link, cue, record) in enumerate(zip(
             receipt["gaps"], proof["links"], steps, row["liftEvents"], strict=True)):
@@ -2181,7 +2181,7 @@ def register_pickups(records, catalog, featured, *, stationary=None):
     measured = {key: row for key, row in records.items() if "measuredFloor" in row}
     if measured and content_digest(measured) != "36429091e3995713779016dcf282d81a3e8150ce9a1909bfe745cbbd7afb2a41":
         raise ValueError("Changed measured pickup roster")
-    sequences = {key: row for key, row in records.items() if "platformSequence" in row}
+    sequences = {key: platform_approach(key, row) for key, row in records.items() if "platformSequence" in row}
     cabins = {key: row for key, row in sequences.items() if "returnRides" in row}
     if cabins:
         if content_digest(cabins) != "2ba3da80ce88e39537641c500baecebb7bfc75f5f171a53c6851d378ed6805d7":
