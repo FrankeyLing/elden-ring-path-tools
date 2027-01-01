@@ -13,7 +13,7 @@ from scripts.snapshot_reader import content_digest, read_manifest, within
 
 # Only the approval digest belongs in the tools package. The source edge list stays private.
 # 工具包只登记核验文件的摘要，原始连接清单留在私有资料仓。
-REVIEW_DIGEST = "72965e08240d1162f367c99169700254f27ffb9257c0d8bd575fc1a02d3c787e"
+REVIEW_DIGEST = "d9a17f7485fc3dea96d42f35df4fde91f2733d82bae30fdac851835478adcb4b"
 WALK_TAGS = {
     "walk", "cross_checked", "backtrack", "branch", "one_way", "vertical", "hazard", "optional",
     "surface", "underground", "lakebed", "rooftop", "legacy", "legacy_entrance", "entrance",
@@ -512,7 +512,7 @@ def register_approaches(records, registries, proofs, frames, *, pickups=None):
 # A one-way crossing can receive a pickup only on the signed downhill span.
 # 取物路线只能在通过核验的下坡路段接入单向通道。
 _PICKUP_OUTLETS = {
-    "grace-52dde6705aef97": "1b6d10d1a983f807f970ed2a2524191b52890ea49126b32e7575c5579ad41538",
+    "grace-52dde6705aef97": "8fd3c01d4bbcd112b9fffd74fcde8e2fcd9d999857e0f32faae37d9f91b2dd48",
     "grace-6849066c297629": "3a90afad4d615f75886e318232a5c0131852336bdf0bf41e82bd36cd1a0f5daf",
     "grace-494730aab532fa": "c8ebb55a372d510fcf6d2674e467dd8e249c02adade579f974f4f4984bba6dce",
     "grace-68fe3e44c9ad4f": "6d244936cb77e85b624e7ca01361b7c201e425954128b772bbf877f80a7c8317",
