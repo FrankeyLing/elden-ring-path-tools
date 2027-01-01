@@ -2227,14 +2227,16 @@ def register_pickups(records, catalog, featured, *, stationary=None):
         "37b13abe2e48df8251c5b4c92a0cc2915fdad46fafd280dce95d5b1c1e2cacb4",
     }:
         raise ValueError("Changed measured stone walks")
-    river = {key: row for key, row in records.items() if "boundary" in row.get("stepDetour", {})}
-    if river and content_digest(river) != "ae8c7daca7c87ab2003b74bf321ff190e2320959b9ff9f3149353efaaffd1af5":
-        raise ValueError("Changed riverbank detour roster")
+    seams = {key: row for key, row in records.items() if "boundary" in row.get("stepDetour", {})}
+    if seams and content_digest(seams) != "7ad6090a232b8000e4c8825dad8addd179bea8eb25da8bb48770d8b56557f053":
+        raise ValueError("Changed seam detour roster")
     sluices = {key: row for key, row in records.items() if "sluice" in row.get("stepDetour", {})}
     if sluices and content_digest(sluices) != "d8468dbbc3d27b0941f72fbca3ea7292426dd6e6dd1dff10a32c43fd2db9e705":
         raise ValueError("Changed Starfall sluice roster")
     drops = {key: row for key, row in records.items() if "oneWayDrop" in row.get("stepDetour", {})}
-    if drops and content_digest(drops) != "60a8e59009650e0a8c07910361c01c4c9fd9381669281a5473436e2df763b5bd":
+    expected_drops = ("a68845f3d28749a06c266caa532f1991f5c3e80642c53d0ef02229256868c945" if seams else
+                      "60a8e59009650e0a8c07910361c01c4c9fd9381669281a5473436e2df763b5bd")
+    if drops and content_digest(drops) != expected_drops:
         raise ValueError("Changed one-way drop roster")
     ramparts = {}
     stormhill = {}
