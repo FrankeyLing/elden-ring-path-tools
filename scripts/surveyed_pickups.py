@@ -610,6 +610,7 @@ def _projected_crossing(route, index, gap, event):
 # Verified crossings can be shared by routes that land on the same two faces.
 # 只有起落地形面完全相同的路线才能复用已核验的动作。
 _STONE_SURVEYS = LANDING_SURVEYS | frozenset({
+    "29bbe689f2c0ffdbac08fc2379743ee104117c1ab00e70201ff1e93f541706d9",
     "66767ad802d5d8f87f77daf39b1242df1ad1e76478fe4b3d1c2a79720de75c19",
     "df644b0b73e763728a19434c30e7a55d6a3d59d79736ab40672cee4e9e919a7e",
     "6228ba768a43d598310ec1315dbbd8dd2fc18fc5ce53e5e5177ec3600f79b39e",
@@ -802,6 +803,13 @@ def _stone_survey(route, index, gap, survey):
     terrain = route["sources"][tile + ".json.gz"]
     left, right = route["parts"][index:index + 2]
     ends = [left["faces"][-1], right["faces"][0]]
+    # Verify the two native meshes independently when a jump crosses a tile boundary.
+    # 跨地块跳跃时，起跳和落地须分别绑定所在的原始地形文件。
+    landing = survey.get("landingMap", tile)
+    if "landingMap" in survey:
+        if not isinstance(landing, str) or landing == tile or landing + ".json.gz" not in route["sources"]:
+            raise ValueError(f"Invalid landing map: {key}")
+        terrain = [terrain, route["sources"][landing + ".json.gz"]]
     offsets = survey["offsets"]
     a, b = gap["end"], gap["start"]
     legs = stones["legs"]
@@ -833,7 +841,8 @@ def _stone_survey(route, index, gap, survey):
             or a != left["points"][-1] or b != right["points"][0]
             or directions != cue[3:7] or not cue[4] or not cue[5]
             or any(type(n) is not int or n < 0 for n in offsets)
-            or any(not _stone_face(route, tile, name) for name, _ in ends)
+            or not _stone_face(route, tile, ends[0][0])
+            or not _stone_face(route, landing, ends[1][0])
             or faces != stones["faces"]):
         raise ValueError(f"Invalid stone landing: {key}")
     length = 0
@@ -2227,6 +2236,9 @@ def register_pickups(records, catalog, featured, *, stationary=None):
         "37b13abe2e48df8251c5b4c92a0cc2915fdad46fafd280dce95d5b1c1e2cacb4",
     }:
         raise ValueError("Changed measured stone walks")
+    snow = {key: row for key, row in records.items() if "snowLeap" in row.get("stepDetour", {})}
+    if snow and content_digest(snow) != "6a6bcd7a4dc1a52aa34fceea74ccafddbf0e489e47ab302fbd48f0ffe72be3a8":
+        raise ValueError("Changed snowfield detour roster")
     seams = {key: row for key, row in records.items() if "boundary" in row.get("stepDetour", {})}
     if seams and content_digest(seams) != "7ad6090a232b8000e4c8825dad8addd179bea8eb25da8bb48770d8b56557f053":
         raise ValueError("Changed seam detour roster")

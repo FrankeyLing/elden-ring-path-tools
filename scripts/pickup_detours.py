@@ -11,6 +11,7 @@ from scripts.pickup_approvals import (
     LOW_CROSSINGS as _LOW_CROSSINGS,
     PAIRED_JUMPS as _PAIRED_JUMPS,
     RETURN_BYPASSES as _RETURN_BYPASSES,
+    SNOW_WALKS as _SNOW_WALKS,
     SURVEYED_DESCENTS as _SURVEYED_DESCENTS,
 )
 from scripts.snapshot_reader import content_digest
@@ -78,6 +79,22 @@ def _ledge_jump(route, prior, steps, detour, row, check_stone):
     if not link["forward"] or link["reverse"] != paired:
         raise ValueError(f"Invalid ledge return: {key}")
     return [link], descent
+
+
+def _snow_bypass(route, row, prior, steps):
+    """Replace the old descent only at its verified valley bypass.
+    只有沿谷底绕行并通过核验的短跳才能用于返程。
+    """
+    detour = row["stepDetour"]
+    if "snowLeap" not in detour:
+        return False
+    key = route["id"]
+    if (detour["snowLeap"] is not True or content_digest([key, row]) not in _SNOW_WALKS
+            or route["origin"] != "grace_mountaintops_of_the_giants_ancient_snow_valley_ruins"
+            or content_digest(prior) != "1bdfbc68f5cf686026891bb2a5be3d51dadbef309404764a659ce0a17af17e3a"
+            or detour["adjoining"] or len(steps) != 1 or "returnLeap" not in steps[0]):
+        raise ValueError(f"Unreviewed snowfield bypass: {key}")
+    return True
 
 
 def _rampart_bypass(route, row, prior, steps):
@@ -499,7 +516,8 @@ def rebuild_detour(route, row, original, check_stances, check_stone):
             or route.get("returnParts") or route.get("retrace")):
         raise ValueError(f"Unregistered low crossing: {key}")
 
-    bypass = rubble or _rampart_bypass(route, row, prior, steps) or _return_bypass(route, row, prior, steps)
+    bypass = (rubble or _snow_bypass(route, row, prior, steps)
+              or _rampart_bypass(route, row, prior, steps) or _return_bypass(route, row, prior, steps))
     sources = route["sources"] if seam or jump or bypass else _verified_sources(route, row, prior, steps)
     floors = []
     for part, anchors in zip(parts, detour["anchors"], strict=True):
